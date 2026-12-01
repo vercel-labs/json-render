@@ -25,6 +25,36 @@ describe("onSuccess/onError schemas", () => {
     });
     expect(parsed).toEqual({ action: "toast", params: { message: "Failed" } });
   });
+
+  it("parses an array of onSuccess steps", () => {
+    const parsed = ActionOnSuccessSchema.parse([
+      { set: { "/isLoading": false } },
+      { action: "toast", params: { message: "Saved" } },
+      { navigate: "/done" },
+    ]);
+    expect(parsed).toEqual([
+      { set: { "/isLoading": false } },
+      { action: "toast", params: { message: "Saved" } },
+      { navigate: "/done" },
+    ]);
+  });
+
+  it("parses an array of onError steps", () => {
+    const parsed = ActionOnErrorSchema.parse([
+      { set: { "/page": 1, "/isLoading": false } },
+      { action: "toast", params: { message: "Failed" } },
+    ]);
+    expect(parsed).toEqual([
+      { set: { "/page": 1, "/isLoading": false } },
+      { action: "toast", params: { message: "Failed" } },
+    ]);
+  });
+
+  it("rejects a malformed step inside an onError array", () => {
+    expect(() =>
+      ActionOnErrorSchema.parse([{ set: { "/isLoading": false } }, { foo: 1 }]),
+    ).toThrow();
+  });
 });
 
 describe("interpolateString", () => {
@@ -286,6 +316,95 @@ describe("executeAction", () => {
         setState: vi.fn(),
       }),
     ).rejects.toThrow("Unhandled");
+  });
+
+  it("runs an array of onSuccess steps in order", async () => {
+    const calls: string[] = [];
+    const setState = vi.fn((path: string) => calls.push(`set:${path}`));
+    const navigate = vi.fn((path: string) => calls.push(`nav:${path}`));
+    const executeActionFn = vi.fn(async (b: { action: string }) => {
+      calls.push(`action:${b.action}`);
+    });
+
+    await executeAction({
+      action: {
+        action: "save",
+        params: {},
+        onSuccess: [
+          { set: { "/isLoading": false } },
+          { action: "toast", params: { message: "Saved" } },
+          { navigate: "/done" },
+        ],
+      },
+      handler: vi.fn().mockResolvedValue(undefined),
+      setState,
+      navigate,
+      executeAction: executeActionFn,
+    });
+
+    expect(calls).toEqual(["set:/isLoading", "action:toast", "nav:/done"]);
+  });
+
+  it("awaits each async onSuccess step before the next", async () => {
+    const order: string[] = [];
+    let resolveFirst!: () => void;
+    const firstDone = new Promise<void>((r) => (resolveFirst = r));
+    const executeActionFn = vi.fn(async (b: { action: string }) => {
+      if (b.action === "slow") {
+        await firstDone;
+        order.push("slow");
+      }
+    });
+    const setState = vi.fn(() => order.push("set"));
+
+    const promise = executeAction({
+      action: {
+        action: "save",
+        params: {},
+        onSuccess: [{ action: "slow" }, { set: { "/after": true } }],
+      },
+      handler: vi.fn().mockResolvedValue(undefined),
+      setState,
+      executeAction: executeActionFn,
+    });
+
+    // The second (set) step must not run until the slow action resolves.
+    expect(order).toEqual([]);
+    resolveFirst();
+    await promise;
+    expect(order).toEqual(["slow", "set"]);
+  });
+
+  it("runs an array of onError steps in order with $error.message", async () => {
+    const calls: Array<[string, unknown]> = [];
+    const setState = vi.fn((path: string, value: unknown) =>
+      calls.push([path, value]),
+    );
+    const executeActionFn = vi.fn();
+    const error = new Error("boom");
+
+    await executeAction({
+      action: {
+        action: "save",
+        params: {},
+        onError: [
+          { set: { "/page": 1, "/message": "$error.message" } },
+          { action: "toast", params: { message: "Failed" } },
+        ],
+      },
+      handler: vi.fn().mockRejectedValue(error),
+      setState,
+      executeAction: executeActionFn,
+    });
+
+    expect(calls).toEqual([
+      ["/page", 1],
+      ["/message", "boom"],
+    ]);
+    expect(executeActionFn).toHaveBeenCalledWith({
+      action: "toast",
+      params: { message: "Failed" },
+    });
   });
 });
 
