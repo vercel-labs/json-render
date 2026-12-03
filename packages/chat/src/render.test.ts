@@ -66,6 +66,17 @@ const report: Spec = {
 
 const clone = () => structuredClone(report) as any;
 
+// The action ids of every actions block in the serialized Slack message, so
+// tests assert what Slack receives rather than the card element shape.
+const slackActionIds = (card: CardElement | null): string[][] =>
+  cardToSlackBlocks(card as never)
+    .filter((b) => b.type === "actions")
+    .map((b) =>
+      (b as unknown as { elements: Array<{ action_id: string }> }).elements.map(
+        (e) => e.action_id,
+      ),
+    );
+
 describe("toCard", () => {
   it("renders one spec as native Slack blocks and a Teams Adaptive Card", () => {
     const card = toCard(report);
@@ -169,7 +180,7 @@ describe("toCard", () => {
     ]);
   });
 
-  it("does not treat LinkButtons as duplicate action button ids", () => {
+  it("renders LinkButtons with the same URL as distinct Slack action ids", () => {
     const spec = clone();
     spec.elements.link = {
       type: "LinkButton",
@@ -183,7 +194,95 @@ describe("toCard", () => {
     };
     spec.elements.actions.children = ["ack", "link", "link2"];
 
-    expect(() => toCard(spec)).not.toThrow();
+    const card = toCard(spec);
+    expect(slackActionIds(card)).toEqual([
+      [
+        "ack",
+        "link-https://example.com/docs",
+        "link-https://example.com/docs-2",
+      ],
+    ]);
+    // Both links keep their URL; only their action ids differ.
+    const actions = cardToSlackBlocks(card as never).find(
+      (b) => b.type === "actions",
+    ) as unknown as { elements: Array<{ action_id: string; url?: string }> };
+    expect(actions.elements.map((e) => e.url)).toEqual([
+      undefined,
+      "https://example.com/docs",
+      "https://example.com/docs",
+    ]);
+    // A rerender of the same spec repeats the same ids.
+    expect(slackActionIds(toCard(spec))).toEqual(slackActionIds(card));
+  });
+
+  it("keeps a Button id shaped like a derived link id distinct from that link", () => {
+    const spec = clone();
+    spec.elements.link = {
+      type: "LinkButton",
+      props: { label: "Docs", url: "https://example.com/docs" },
+      children: [],
+    };
+    spec.elements.ack.props = {
+      id: "link-https://example.com/docs",
+      label: "Open",
+    };
+    // The link comes first: the declared Button id is reserved either way.
+    spec.elements.actions.children = ["link", "ack"];
+
+    const card = toCard(spec);
+    expect(slackActionIds(card)).toEqual([
+      ["link-https://example.com/docs-2", "link-https://example.com/docs"],
+    ]);
+    const ids = slackActionIds(card).flat();
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("fits long derived link ids to 255 characters without colliding", () => {
+    const spec = clone();
+    const url = `https://example.com/${"a".repeat(300)}`;
+    spec.elements.link = {
+      type: "LinkButton",
+      props: { label: "Docs", url },
+      children: [],
+    };
+    spec.elements.link2 = {
+      type: "LinkButton",
+      props: { label: "Docs again", url },
+      children: [],
+    };
+    spec.elements.actions.children = ["link", "link2"];
+
+    const ids = slackActionIds(toCard(spec)).flat();
+    expect(ids).toHaveLength(2);
+    expect(ids.every((id) => id.length <= 255)).toBe(true);
+    expect(new Set(ids).size).toBe(2);
+  });
+
+  it("accepts a Button id of exactly 255 characters and keeps it intact", () => {
+    const spec = clone();
+    const id = "a".repeat(255);
+    spec.elements.ack.props.id = id;
+
+    expect(slackActionIds(toCard(spec))).toEqual([[id]]);
+  });
+
+  it("rejects Button ids longer than Slack's 255-character action_id limit", () => {
+    const spec = clone();
+    spec.elements.ack.props.id = "a".repeat(255) + "x";
+    expect(() => toCard(spec)).toThrow(/button id is 256 characters/);
+  });
+
+  it("rejects long Button ids that would collide after Slack truncation", () => {
+    const spec = clone();
+    spec.elements.ack.props.id = "a".repeat(255) + "x";
+    spec.elements.ack2 = {
+      type: "Button",
+      props: { id: "a".repeat(255) + "y", label: "Acknowledge again" },
+      children: [],
+    };
+    spec.elements.actions.children = ["ack", "ack2"];
+
+    expect(() => toCard(spec)).toThrow(/button id is 256 characters/);
   });
 
   it("enforces platform limits only when they are passed", () => {
@@ -225,6 +324,24 @@ describe("toPartialCard", () => {
       (b) => b.type === "actions",
     ) as unknown as { elements: Array<{ action_id: string }> };
     expect(actions.elements.map((e) => e.action_id)).toEqual(["ack"]);
+  });
+
+  it("omits a button whose id exceeds Slack's action_id limit", () => {
+    const spec = clone();
+    spec.elements.ack.props.id = "a".repeat(256);
+    spec.elements.link = {
+      type: "LinkButton",
+      props: { label: "Docs", url: "https://example.com/docs" },
+      children: [],
+    };
+    spec.elements.actions.children = ["ack", "link"];
+
+    // toCard rejects the spec, while the partial card keeps the valid sibling
+    // instead of posting an action_id Slack would truncate.
+    expect(() => toCard(spec)).toThrow(/button id is 256 characters/);
+    expect(slackActionIds(toPartialCard(spec))).toEqual([
+      ["link-https://example.com/docs"],
+    ]);
   });
 });
 
