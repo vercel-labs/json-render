@@ -156,6 +156,22 @@ function validateStructure(
           `${key}: Actions only holds Button and LinkButton elements`,
         );
     }
+    if (el.type === "Actions") {
+      // Slack rejects a block whose buttons repeat an action_id, and the
+      // whole message with it, so one Actions must use each id once.
+      const counts = new Map<string, number>();
+      for (const childKey of el.children) {
+        const child = elements[childKey];
+        if (child?.type !== "Button") continue;
+        const id = String(child.props.id);
+        counts.set(id, (counts.get(id) ?? 0) + 1);
+      }
+      for (const [id, count] of counts)
+        if (count > 1)
+          issues.push(
+            `${key}: button id ${JSON.stringify(id)} is used ${count} times in one Actions; give each button a distinct id`,
+          );
+    }
     if (el.type === "Table") {
       const width = el.props.headers.length;
       el.props.rows.forEach((row: string[], i: number) => {
@@ -461,12 +477,25 @@ function prune(elements: Record<string, Element>, rootKey: string) {
     const el = elements[key];
     if (!el) return false;
     const accepts = ACCEPTS[el.type];
-    el.children = el.children.filter(
-      (child) =>
-        elements[child] !== undefined &&
-        (!accepts || accepts.includes(elements[child]!.type)) &&
-        visit(child),
-    );
+    // A streaming card keeps the first button of each id in an Actions group,
+    // because a repeated group would otherwise post duplicate action_ids and
+    // Slack would reject the whole edit. toCard rejects the duplicates before
+    // it gets here, so only the partial card drops them.
+    const ids = new Set<string>();
+    el.children = el.children.filter((child) => {
+      const target = elements[child];
+      if (
+        target === undefined ||
+        (accepts && !accepts.includes(target.type)) ||
+        !visit(child)
+      )
+        return false;
+      if (el.type !== "Actions" || target.type !== "Button") return true;
+      const id = String(target.props.id);
+      if (ids.has(id)) return false;
+      ids.add(id);
+      return true;
+    });
     const keep =
       key === rootKey ||
       (GROUPS.has(el.type)

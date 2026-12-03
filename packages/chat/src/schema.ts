@@ -38,6 +38,7 @@ export const schema = defineSchema(
       'For a Table backed by state, set rows to { "$state": "/path" } where the path holds an array of rows (arrays or objects with one value per header).',
       "Text content uses markdown: **bold**, _italic_, `code` and [label](https://url). Do not use headings inside Text.",
       "Field elements MUST be children of a Fields element. Button and LinkButton elements MUST be children of an Actions element.",
+      "Button ids MUST be unique within one Actions element. For one button per item, repeat a Section that holds the Actions, keep a fixed id, and put the item's id in value.",
       "Every series in a bar, line or area Chart has exactly one value per category, in category order.",
       'Every element MUST include a "children" array. Leaf elements use "children": [].',
     ],

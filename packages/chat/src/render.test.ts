@@ -101,6 +101,91 @@ describe("toCard", () => {
     expect(() => toCard(spec)).toThrow(/expected 3/);
   });
 
+  it("rejects duplicate Button ids expanded by repeat in one Actions group", () => {
+    const spec = clone();
+    spec.state = { requests: [{ id: "first" }, { id: "second" }] };
+    spec.elements.actions.repeat = { statePath: "/requests" };
+
+    expect(() => toCard(spec)).toThrow(
+      /actions: button id "ack" is used 2 times in one Actions/,
+    );
+  });
+
+  it("rejects two Button elements that share an id in one Actions group", () => {
+    const spec = clone();
+    spec.elements.ack2 = {
+      type: "Button",
+      props: { id: "ack", label: "Acknowledge again" },
+      children: [],
+    };
+    spec.elements.actions.children = ["ack", "ack2"];
+
+    expect(() => toCard(spec)).toThrow(
+      /actions: button id "ack" is used 2 times in one Actions/,
+    );
+  });
+
+  it("renders distinct per-item button ids as unique Slack action ids", () => {
+    const spec = clone();
+    spec.state = { requests: [{ id: "first" }, { id: "second" }] };
+    spec.elements.actions.repeat = { statePath: "/requests" };
+    spec.elements.ack.props.id = { $item: "id" };
+
+    const blocks = cardToSlackBlocks(toCard(spec) as never);
+    expect(blocks).toContainEqual(
+      expect.objectContaining({
+        type: "actions",
+        elements: [
+          expect.objectContaining({ action_id: "first" }),
+          expect.objectContaining({ action_id: "second" }),
+        ],
+      }),
+    );
+  });
+
+  it("allows the same button id in separate Actions groups", () => {
+    const spec = clone();
+    spec.elements.ack2 = {
+      type: "Button",
+      props: { id: "ack", label: "Acknowledge again" },
+      children: [],
+    };
+    spec.elements.actions2 = {
+      type: "Actions",
+      props: {},
+      children: ["ack2"],
+    };
+    spec.elements.card.children.push("actions2");
+
+    const blocks = cardToSlackBlocks(toCard(spec) as never);
+    const actions = blocks.filter(
+      (b) => b.type === "actions",
+    ) as unknown as Array<{
+      elements: Array<{ action_id: string }>;
+    }>;
+    expect(actions.map((b) => b.elements.map((e) => e.action_id))).toEqual([
+      ["ack"],
+      ["ack"],
+    ]);
+  });
+
+  it("does not treat LinkButtons as duplicate action button ids", () => {
+    const spec = clone();
+    spec.elements.link = {
+      type: "LinkButton",
+      props: { label: "Docs", url: "https://example.com/docs" },
+      children: [],
+    };
+    spec.elements.link2 = {
+      type: "LinkButton",
+      props: { label: "Docs again", url: "https://example.com/docs" },
+      children: [],
+    };
+    spec.elements.actions.children = ["ack", "link", "link2"];
+
+    expect(() => toCard(spec)).not.toThrow();
+  });
+
   it("enforces platform limits only when they are passed", () => {
     const spec = clone();
     spec.elements.table2 = spec.elements.table;
@@ -128,6 +213,18 @@ describe("toPartialCard", () => {
       },
     } as Partial<Spec>);
     expect(card?.children.map((c) => c.type)).toEqual(["text"]);
+  });
+
+  it("keeps one button per id in an Actions group repeated over state", () => {
+    const spec = clone();
+    spec.state = { requests: [{ id: "first" }, { id: "second" }] };
+    spec.elements.actions.repeat = { statePath: "/requests" };
+
+    const card = toPartialCard(spec);
+    const actions = cardToSlackBlocks(card as never).find(
+      (b) => b.type === "actions",
+    ) as unknown as { elements: Array<{ action_id: string }> };
+    expect(actions.elements.map((e) => e.action_id)).toEqual(["ack"]);
   });
 });
 
