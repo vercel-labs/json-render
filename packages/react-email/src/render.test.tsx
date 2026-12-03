@@ -1,5 +1,6 @@
-import { describe, it, expect } from "vitest";
-import type { Spec } from "@json-render/core";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { defineDirective, type Spec } from "@json-render/core";
+import { z } from "zod";
 import { renderToHtml, renderToPlainText } from "./render";
 import { examples } from "./__fixtures__/examples";
 
@@ -404,4 +405,284 @@ describe("example specs", () => {
       });
     });
   }
+});
+
+// =============================================================================
+// $computed functions and custom directives
+// =============================================================================
+
+describe("functions and directives", () => {
+  const textSpec = (text: unknown) =>
+    minimalSpec({
+      text: { type: "Text", props: { text, style: null }, children: [] },
+    });
+
+  const functions = {
+    shout: (args: Record<string, unknown>) =>
+      `${String(args.value).toUpperCase()}!`,
+  };
+
+  const double = defineDirective({
+    name: "$double",
+    schema: z.object({ $double: z.number() }),
+    resolve: (value) => String(value.$double * 2),
+  });
+
+  it("resolves $computed with the functions option", async () => {
+    const spec = textSpec({ $computed: "shout", args: { value: "hola" } });
+    expect(await renderToHtml(spec, { functions })).toContain("HOLA!");
+    expect(await renderToPlainText(spec, { functions })).toContain("HOLA!");
+  });
+
+  it("resolves $computed args inside a repeat scope", async () => {
+    const spec: Spec = {
+      root: "html",
+      elements: {
+        html: {
+          type: "Html",
+          props: { lang: "en", dir: null },
+          children: ["head", "body"],
+        },
+        head: { type: "Head", props: {}, children: [] },
+        body: { type: "Body", props: { style: null }, children: ["sec"] },
+        sec: {
+          type: "Section",
+          props: { style: null },
+          children: ["name"],
+          repeat: { statePath: "/names" },
+        },
+        name: {
+          type: "Text",
+          props: {
+            text: { $computed: "shout", args: { value: { $item: "name" } } },
+            style: null,
+          },
+          children: [],
+        },
+      },
+      state: { names: [{ name: "ana" }, { name: "bo" }] },
+    };
+
+    const html = await renderToHtml(spec, { functions });
+    expect(html).toContain("ANA!");
+    expect(html).toContain("BO!");
+  });
+
+  it("resolves custom directives in HTML and plain text", async () => {
+    const spec = textSpec({ $double: 21 });
+    expect(await renderToHtml(spec, { directives: [double] })).toContain("42");
+    const text = await renderToPlainText(spec, { directives: [double] });
+    expect(text).toContain("42");
+  });
+});
+
+// =============================================================================
+// Warnings for content that would otherwise be dropped silently
+// =============================================================================
+
+describe("dropped content warnings", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("warns on an unknown component type", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await renderToHtml(
+      minimalSpec({ x: { type: "Nope", props: {}, children: [] } }),
+    );
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('Unknown component type "Nope"'),
+    );
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('"x"'));
+  });
+
+  it("warns when a standard leaf component has children", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const spec: Spec = {
+      root: "html",
+      elements: {
+        html: {
+          type: "Html",
+          props: { lang: "en", dir: null },
+          children: ["head", "body"],
+        },
+        head: { type: "Head", props: {}, children: [] },
+        body: { type: "Body", props: { style: null }, children: ["link"] },
+        link: {
+          type: "Link",
+          props: { text: "Site", href: "https://example.com", style: null },
+          children: ["img"],
+        },
+        img: {
+          type: "Image",
+          props: {
+            src: "https://example.com/a.png",
+            alt: null,
+            width: null,
+            height: null,
+            style: null,
+          },
+          children: [],
+        },
+      },
+    };
+
+    const html = await renderToHtml(spec);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('"Link" does not render children'),
+    );
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('"link"'));
+    expect(html).toContain("Site");
+    expect(html).not.toContain("a.png");
+  });
+
+  it("does not warn when a custom component renders children", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const html = await renderToHtml(
+      minimalSpec({
+        link: { type: "Link", props: { text: "Site" }, children: ["t"] },
+        t: {
+          type: "Text",
+          props: { text: "inner", style: null },
+          children: [],
+        },
+      }),
+      { registry: { Link: ({ children }) => <a href="#">{children}</a> } },
+    );
+    expect(html).toContain("inner");
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("does not warn for a valid spec", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await renderToHtml(examples[0]!.spec);
+    expect(warn).not.toHaveBeenCalled();
+  });
+});
+
+// =============================================================================
+// className and linked images
+// =============================================================================
+
+describe("className and Image href", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const imageSpec = (props: Record<string, unknown>) =>
+    minimalSpec({
+      img: {
+        type: "Image",
+        props: {
+          src: "https://example.com/logo.png",
+          alt: "Logo",
+          width: 120,
+          height: null,
+          style: null,
+          ...props,
+        },
+        children: [],
+      },
+    });
+
+  it("passes className to Section, Column and Image", async () => {
+    const html = await renderToHtml(
+      minimalSpec({
+        sec: {
+          type: "Section",
+          props: { style: null, className: "sec-m" },
+          children: ["row"],
+        },
+        row: { type: "Row", props: { style: null }, children: ["col"] },
+        col: {
+          type: "Column",
+          props: { style: null, className: "col-m" },
+          children: [],
+        },
+        pic: {
+          type: "Image",
+          props: {
+            src: "https://example.com/a.png",
+            alt: null,
+            width: null,
+            height: null,
+            style: null,
+            className: "img-m",
+          },
+          children: [],
+        },
+      }),
+    );
+    expect(html).toContain('class="sec-m"');
+    expect(html).toContain('class="col-m"');
+    expect(html).toContain('class="img-m"');
+  });
+
+  it("wraps a linked Image in an anchor", async () => {
+    const html = await renderToHtml(
+      imageSpec({ href: "https://example.com/promo" }),
+    );
+    expect(html).toMatch(
+      /<a[^>]+href="https:\/\/example\.com\/promo"[^>]*>[\s\S]*?<img/,
+    );
+  });
+
+  it("keeps safe non-http href schemes on an Image", async () => {
+    const html = await renderToHtml(
+      imageSpec({ href: "mailto:hi@example.com" }),
+    );
+    expect(html).toContain('href="mailto:hi@example.com"');
+    expect(html).toContain("<img");
+  });
+
+  it("renders a plain Image when href is absent", async () => {
+    const html = await renderToHtml(imageSpec({}));
+    expect(html).toContain("logo.png");
+    expect(html).not.toContain("<a ");
+  });
+
+  it("drops unsafe Image hrefs instead of rendering them", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const unsafe = [
+      "javascript:alert(1)",
+      " JaVaScRiPt:alert(1)",
+      "java\tscript:alert(1)",
+      "data:text/html,<script>alert(1)</script>",
+      "vbscript:msgbox(1)",
+      "file:///etc/passwd",
+    ];
+    for (const href of unsafe) {
+      const html = await renderToHtml(imageSpec({ href }));
+      expect(html).not.toContain("<a ");
+      expect(html).toContain("logo.png");
+    }
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("Blocked unsafe href"),
+    );
+  });
+
+  it("drops unsafe hrefs on Link and Button", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const html = await renderToHtml(
+      minimalSpec({
+        link: {
+          type: "Link",
+          props: { text: "Click", href: "javascript:alert(1)", style: null },
+          children: [],
+        },
+        btn: {
+          type: "Button",
+          props: {
+            text: "Go",
+            href: "data:text/html,<script>alert(1)</script>",
+            style: null,
+          },
+          children: [],
+        },
+      }),
+    );
+    expect(html).toContain("Click");
+    expect(html).toContain("Go");
+    expect(html).not.toMatch(/href="[^"]*javascript:/i);
+    expect(html).not.toMatch(/href="[^"]*data:/i);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("Blocked unsafe href"),
+    );
+  });
 });
