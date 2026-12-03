@@ -556,6 +556,107 @@ describe("dropped content warnings", () => {
     await renderToHtml(examples[0]!.spec);
     expect(warn).not.toHaveBeenCalled();
   });
+
+  it("does not resolve props or children of discarded elements", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const computed = vi.fn(() => "computed");
+
+    const spec: Spec = {
+      root: "html",
+      elements: {
+        html: {
+          type: "Html",
+          props: { lang: "en", dir: null },
+          children: ["head", "body"],
+        },
+        head: { type: "Head", props: {}, children: [] },
+        body: {
+          type: "Body",
+          props: { style: null },
+          children: ["ghost", "link"],
+        },
+        ghost: {
+          type: "Nope",
+          props: { text: { $computed: "computed" } },
+          children: [],
+        },
+        link: {
+          type: "Link",
+          props: { text: "Site", href: "https://example.com", style: null },
+          children: ["inner"],
+        },
+        inner: {
+          type: "Text",
+          props: { text: { $computed: "computed" }, style: null },
+          children: [],
+        },
+      },
+    };
+
+    const html = await renderToHtml(spec, { functions: { computed } });
+
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('Unknown component type "Nope"'),
+    );
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('"Link" does not render children'),
+    );
+    expect(computed).not.toHaveBeenCalled();
+    expect(html).toContain("Site");
+    expect(html).not.toContain("computed");
+  });
+
+  it("ignores prototype properties for components and $computed functions", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const toStringSpy = vi.spyOn(Object.prototype, "toString");
+    const shoot = () => "shoot";
+
+    const spec: Spec = {
+      root: "html",
+      elements: {
+        html: {
+          type: "Html",
+          props: { lang: "en", dir: null },
+          children: ["head", "body"],
+        },
+        head: { type: "Head", props: {}, children: [] },
+        body: {
+          type: "Body",
+          props: { style: null },
+          children: ["proto", "text"],
+        },
+        proto: { type: "toString", props: {}, children: [] },
+        text: {
+          type: "Text",
+          props: {
+            text: { $computed: "toString", args: { canary: 1 } },
+            style: null,
+          },
+          children: [],
+        },
+      },
+    };
+
+    const html = await renderToHtml(spec, { functions: { shoot } });
+
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('Unknown component type "toString"'),
+    );
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('Unknown $computed function: "toString"'),
+    );
+    // Object.prototype.toString is a normal function, so `$computed` must never
+    // reach it. Only an invocation receiving the resolved args is ours; React
+    // and jsdom call toString for their own reasons.
+    const invokedWithResolvedArgs = (
+      toStringSpy.mock.calls as unknown[][]
+    ).some((args) => {
+      const arg = args[0];
+      return typeof arg === "object" && arg !== null && "canary" in arg;
+    });
+    expect(invokedWithResolvedArgs).toBe(false);
+    expect(html).not.toContain("[object Object]");
+  });
 });
 
 // =============================================================================

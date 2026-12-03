@@ -106,6 +106,10 @@ const html = await renderToHtml(spec, { registry });
 | `Image` | Image from URL. Accepts `className`; set `href` to link it. |
 | `Hr` | Horizontal rule. |
 
+### Links
+
+`Image` (its `href` wrapper), `Link`, and `Button` only render `http:`, `https:`, `mailto:`, `tel:`, `sms:`, and relative URLs. Any other scheme, such as `javascript:` or `data:`, is dropped with a `console.warn` instead of being written into the email HTML.
+
 ### Utility
 
 | Component | Description |
