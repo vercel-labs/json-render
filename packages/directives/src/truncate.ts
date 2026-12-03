@@ -36,7 +36,10 @@ export const truncateDirective = defineDirective({
       end += text.codePointAt(end)! > 0xffff ? 2 : 1;
     }
 
-    if (end === text.length) return text;
+    // With a negative limit the text is always shortened, so the end-of-text
+    // fast path would drop the suffix (`{ $truncate: "", length: -1 }` must
+    // stay `"..."`, not `""`). NaN keeps its original behavior.
+    if (end === text.length && !(maxLength < 0)) return text;
     return text.slice(0, end) + suffix;
   },
 });

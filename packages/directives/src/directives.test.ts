@@ -330,6 +330,18 @@ describe("$truncate", () => {
       resolvePropValue({ $truncate: "\u{1F600}\u{1F600}", length: 2 }, ctx),
     ).toBe("\u{1F600}\u{1F600}");
   });
+
+  it("keeps the suffix for empty text with a negative length", () => {
+    const ctx = makeCtx();
+    expect(resolvePropValue({ $truncate: "", length: -1 }, ctx)).toBe("...");
+  });
+
+  it("counts a negative length back from the end of the text", () => {
+    const ctx = makeCtx();
+    expect(
+      resolvePropValue({ $truncate: "\u{1F600}\u{1F600}", length: -1 }, ctx),
+    ).toBe("\u{1F600}...");
+  });
 });
 
 // ============================================================================
@@ -488,6 +500,7 @@ describe("$t literal interpolation", () => {
       en: {
         greeting: "Hello, {{name}}!",
         price: "Total: {{amount}} ({{note}})",
+        "customer.braces": "Hello {{customer{primary}}}!",
       },
     },
   });
@@ -540,6 +553,23 @@ describe("$t literal interpolation", () => {
     expect(
       resolvePropValue({ $t: "price", params: { note: "gift" } }, ctx),
     ).toBe("Total: {{amount}} (gift)");
+  });
+
+  it("matches parameter keys containing braces", () => {
+    const ctx = makeLiteralCtx();
+    expect(
+      resolvePropValue(
+        { $t: "customer.braces", params: { "customer{primary}": "Ada" } },
+        ctx,
+      ),
+    ).toBe("Hello Ada!");
+  });
+
+  it("returns the template untouched without params", () => {
+    const ctx = makeLiteralCtx();
+    expect(resolvePropValue({ $t: "price", params: {} }, ctx)).toBe(
+      "Total: {{amount}} ({{note}})",
+    );
   });
 });
 

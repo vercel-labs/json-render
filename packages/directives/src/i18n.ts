@@ -54,11 +54,28 @@ export function createI18nDirective(config: I18nConfig): DirectiveDefinition {
         values.set(paramKey, resolved != null ? String(resolved) : "");
       }
 
+      if (values.size === 0) return template;
+
+      // Build one matcher from the provided keys instead of a
+      // `{{([^{}]*)}}` placeholder pattern, which cannot match keys that
+      // themselves contain braces (e.g. `{{customer{primary}}}`). Keys are
+      // regex-escaped so metacharacters never throw, and the longest keys are
+      // tried first so overlapping keys match deterministically.
+      const alternatives = [...values.keys()]
+        .sort((a, b) => b.length - a.length)
+        .map(escapeRegExp)
+        .join("|");
+      const matcher = new RegExp(`\\{\\{(?:${alternatives})\\}\\}`, "g");
+
       return template.replace(
-        /\{\{([^{}]*)\}\}/g,
-        (placeholder: string, paramKey: string) =>
-          values.get(paramKey) ?? placeholder,
+        matcher,
+        (placeholder: string) => values.get(placeholder.slice(2, -2))!,
       );
     },
   });
+}
+
+/** Escape a literal string so it can be used as regular expression source. */
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
