@@ -504,15 +504,42 @@ function buildZodType(schemaType: SchemaType, catalogData: unknown): z.ZodType {
     }
     case "object": {
       const shape = schemaType.inner as Record<string, SchemaType>;
+      const propsPairs = findPropsPairs(shape, catalogData);
+      const pairedPropsKeys = new Set(propsPairs.map((pair) => pair.propsKey));
       const zodShape: Record<string, z.ZodType> = {};
       for (const [key, value] of Object.entries(shape)) {
-        let zodType = buildZodType(value, catalogData);
+        // Props paired with a sibling ref are checked against the entry it
+        // selects; the field itself stays open here.
+        let zodType = pairedPropsKeys.has(key)
+          ? z.record(z.string(), z.unknown())
+          : buildZodType(value, catalogData);
         if (value.optional) {
           zodType = zodType.optional();
         }
         zodShape[key] = zodType;
       }
-      return z.object(zodShape);
+      const objectType = z.object(zodShape);
+      if (propsPairs.length === 0) {
+        return objectType;
+      }
+      return objectType.superRefine((value, ctx) => {
+        const fields = value as Record<string, unknown>;
+        for (const { refKey, propsKey, entries } of propsPairs) {
+          const selected = fields[refKey];
+          const props = fields[propsKey];
+          if (typeof selected !== "string" || props === undefined) continue;
+          if (!Object.prototype.hasOwnProperty.call(entries, selected)) {
+            continue;
+          }
+          const propsSchema = entries[selected]?.props;
+          if (!propsSchema) continue;
+          const parsed = propsSchema.safeParse(props);
+          if (parsed.success) continue;
+          for (const issue of parsed.error.issues) {
+            ctx.addIssue({ ...issue, path: [propsKey, ...issue.path] });
+          }
+        }
+      });
     }
     case "record": {
       const inner = buildZodType(schemaType.inner as SchemaType, catalogData);
@@ -540,7 +567,8 @@ function buildZodType(schemaType: SchemaType, catalogData: unknown): z.ZodType {
       if (propsSchemas.length === 1) {
         return propsSchemas[0]!;
       }
-      // For propsOf, we need to be lenient since type determines which props apply
+      // Unpaired props stay open here; the object case checks a props field
+      // against the entry its sibling ref selects.
       return z.record(z.string(), z.unknown());
     }
     default:
@@ -548,38 +576,75 @@ function buildZodType(schemaType: SchemaType, catalogData: unknown): z.ZodType {
   }
 }
 
-function getKeysFromPath(path: string, catalogData: unknown): string[] {
+type CatalogEntries = Record<string, { props?: z.ZodType } | undefined>;
+
+interface PropsPair {
+  /** Field holding the catalog entry name, for example `type`. */
+  refKey: string;
+  /** Field holding the props object, for example `props`. */
+  propsKey: string;
+  /** Entries the paired ref path resolves to. */
+  entries: CatalogEntries;
+}
+
+function getEntriesFromPath(
+  path: string,
+  catalogData: unknown,
+): CatalogEntries | undefined {
   const parts = path.split(".");
   let current: unknown = { catalog: catalogData };
   for (const part of parts) {
     if (current && typeof current === "object") {
       current = (current as Record<string, unknown>)[part];
     } else {
-      return [];
+      return undefined;
     }
   }
   if (current && typeof current === "object") {
-    return Object.keys(current);
+    return current as CatalogEntries;
   }
-  return [];
+  return undefined;
+}
+
+function getKeysFromPath(path: string, catalogData: unknown): string[] {
+  const entries = getEntriesFromPath(path, catalogData);
+  return entries ? Object.keys(entries) : [];
 }
 
 function getPropsFromPath(path: string, catalogData: unknown): z.ZodType[] {
-  const parts = path.split(".");
-  let current: unknown = { catalog: catalogData };
-  for (const part of parts) {
-    if (current && typeof current === "object") {
-      current = (current as Record<string, unknown>)[part];
-    } else {
-      return [];
-    }
+  const entries = getEntriesFromPath(path, catalogData);
+  if (!entries) {
+    return [];
   }
-  if (current && typeof current === "object") {
-    return Object.values(current as Record<string, { props?: z.ZodType }>)
-      .map((entry) => entry.props)
-      .filter((props): props is z.ZodType => props !== undefined);
+  return Object.values(entries)
+    .map((entry) => entry?.props)
+    .filter((props): props is z.ZodType => props !== undefined);
+}
+
+/**
+ * Pair each `propsOf` field with the single `ref` field in the same object
+ * that points at the same catalog path (for example `props` with `type`), so
+ * the props can be checked against the entry the ref selects. A single-entry
+ * catalog needs no pairing because `propsOf` already uses its schema.
+ */
+function findPropsPairs(
+  shape: Record<string, SchemaType>,
+  catalogData: unknown,
+): PropsPair[] {
+  const pairs: PropsPair[] = [];
+  const fields = Object.entries(shape);
+  for (const [propsKey, value] of fields) {
+    if (value.kind !== "propsOf") continue;
+    const path = value.inner as string;
+    const refKeys = fields
+      .filter(([, other]) => other.kind === "ref" && other.inner === path)
+      .map(([key]) => key);
+    if (refKeys.length !== 1) continue;
+    const entries = getEntriesFromPath(path, catalogData);
+    if (!entries || Object.keys(entries).length < 2) continue;
+    pairs.push({ refKey: refKeys[0]!, propsKey, entries });
   }
-  return [];
+  return pairs;
 }
 
 /**
