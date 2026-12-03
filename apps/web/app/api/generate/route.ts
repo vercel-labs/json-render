@@ -96,6 +96,16 @@ export async function POST(req: Request) {
   const { prompt, context, format, editModes, model } = await req.json();
   if (model === "typesafe-ai/jev")
     return createCompositionResponse(req, prompt, context?.previousSpec);
+  if (format === "compact") {
+    const { createCompactResponse } = await import("@/lib/compact-response");
+    return createCompactResponse(
+      req,
+      prompt,
+      context?.previousSpec,
+      process.env.AI_GATEWAY_MODEL || DEFAULT_MODEL,
+      PLAYGROUND_RULES,
+    );
+  }
   const isYaml = format === "yaml";
 
   const systemPrompt = getSystemPrompt(isYaml, editModes);
@@ -110,6 +120,7 @@ export async function POST(req: Request) {
 
   const result = streamText({
     model: process.env.AI_GATEWAY_MODEL || DEFAULT_MODEL,
+    providerOptions: { openai: { reasoningEffort: "none" } },
     abortSignal: req.signal,
     system: [
       {
