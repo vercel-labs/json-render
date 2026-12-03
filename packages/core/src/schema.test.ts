@@ -898,6 +898,184 @@ describe("catalog.validate", () => {
 });
 
 // =============================================================================
+// catalog.validate() with dynamic prop expressions
+// =============================================================================
+
+describe("catalog.validate dynamic prop expressions", () => {
+  const catalog = defineCatalog(testSchema, {
+    components: {
+      Text: {
+        props: z.object({ content: z.string() }),
+        description: "",
+        slots: [],
+      },
+      Card: {
+        props: z.object({
+          title: z.string(),
+          meta: z.object({ label: z.string() }),
+          tags: z.array(z.string()),
+        }),
+        description: "",
+        slots: ["default"],
+      },
+    },
+    actions: {},
+  });
+
+  const expressions: [string, Record<string, unknown>][] = [
+    ["$state", { $state: "/title" }],
+    ["$item", { $item: "label" }],
+    ["$index", { $index: true }],
+    ["$bindState", { $bindState: "/form/email" }],
+    ["$bindItem", { $bindItem: "value" }],
+    [
+      "$cond",
+      {
+        $cond: { $state: "/dark", eq: true },
+        $then: { $state: "/darkColor" },
+        $else: "#ffffff",
+      },
+    ],
+    ["$template", { $template: "Hello, ${/name}!" }],
+    [
+      "$computed",
+      { $computed: "fullName", args: { first: { $state: "/first" } } },
+    ],
+  ];
+
+  it("accepts built-in expressions where the schema expects a string", () => {
+    for (const [name, expression] of expressions) {
+      const result = catalog.validate({
+        root: "t",
+        elements: {
+          t: { type: "Text", props: { content: expression }, children: [] },
+        },
+      });
+      expect(result.success, `${name} expression`).toBe(true);
+      expect(result.data?.elements.t?.props).toEqual({ content: expression });
+    }
+  });
+
+  it("accepts a dynamic expression where the schema expects an array", () => {
+    const props = {
+      title: "List",
+      meta: { label: "Items" },
+      tags: { $state: "/tags" },
+    };
+    const result = catalog.validate({
+      root: "c",
+      elements: { c: { type: "Card", props, children: [] } },
+    });
+    expect(result.success).toBe(true);
+    expect(result.data?.elements.c?.props).toEqual(props);
+  });
+
+  it("accepts dynamic expressions nested in object and array props", () => {
+    const props = {
+      title: { $template: "Items: ${/cart/count}" },
+      meta: { label: { $state: "/label" } },
+      tags: [{ $item: "tag" }, { $index: true }, "static"],
+    };
+    const result = catalog.validate({
+      root: "c",
+      elements: { c: { type: "Card", props, children: [] } },
+    });
+    expect(result.success).toBe(true);
+    expect(result.data?.elements.c?.props).toEqual(props);
+  });
+
+  it("accepts a custom $-directive expression", () => {
+    const content = { $format: "date", value: { $state: "/createdAt" } };
+    const result = catalog.validate({
+      root: "t",
+      elements: { t: { type: "Text", props: { content }, children: [] } },
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it("rejects only the invalid concrete literal next to dynamic expressions", () => {
+    const result = catalog.validate({
+      root: "c",
+      elements: {
+        c: {
+          type: "Card",
+          props: {
+            title: { $state: "/title" },
+            meta: { label: { $template: "${/label}" } },
+            tags: "not-an-array",
+          },
+          children: [],
+        },
+      },
+    });
+    expect(result.success).toBe(false);
+    expect(result.error!.issues).toHaveLength(1);
+    expect(result.error!.issues[0]!.code).toBe("invalid_type");
+    expect(result.error!.issues[0]!.path).toEqual([
+      "elements",
+      "c",
+      "props",
+      "tags",
+    ]);
+  });
+
+  it("still rejects a concrete literal where an expression would be accepted", () => {
+    const result = catalog.validate({
+      root: "t",
+      elements: { t: { type: "Text", props: { content: 42 }, children: [] } },
+    });
+    expect(result.success).toBe(false);
+    expect(result.error!.issues.map((issue) => issue.path)).toEqual([
+      ["elements", "t", "props", "content"],
+    ]);
+  });
+
+  it("still reports missing required props next to dynamic expressions", () => {
+    const result = catalog.validate({
+      root: "c",
+      elements: {
+        c: {
+          type: "Card",
+          props: { title: { $state: "/title" } },
+          children: [],
+        },
+      },
+    });
+    expect(result.success).toBe(false);
+    expect(result.error!.issues.map((issue) => issue.path)).toEqual([
+      ["elements", "c", "props", "meta"],
+      ["elements", "c", "props", "tags"],
+    ]);
+  });
+
+  it("rejects malformed expressions and plain objects", () => {
+    for (const content of [{ $state: 42 }, { literal: "object" }]) {
+      const result = catalog.validate({
+        root: "t",
+        elements: { t: { type: "Text", props: { content }, children: [] } },
+      });
+      expect(result.success).toBe(false);
+      expect(result.error!.issues.map((issue) => issue.path)).toEqual([
+        ["elements", "t", "props", "content"],
+      ]);
+    }
+  });
+
+  it("rejects an expression as the whole props object", () => {
+    const result = catalog.validate({
+      root: "t",
+      elements: {
+        t: { type: "Text", props: { $state: "/props" }, children: [] },
+      },
+    });
+    expect(result.success).toBe(false);
+    expect(result.error!.issues.map((issue) => issue.path)).toEqual([
+      ["elements", "t", "props", "content"],
+    ]);
+  });
+});
+
+// =============================================================================
 // catalog.jsonSchema()
 // =============================================================================
 

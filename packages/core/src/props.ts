@@ -1,7 +1,11 @@
 import type { VisibilityCondition, StateModel } from "./types";
 import { getByPath } from "./types";
 import { evaluateVisibility, type VisibilityContext } from "./visibility";
-import { findDirective, type DirectiveRegistry } from "./directives";
+import {
+  BUILT_IN_PROP_EXPRESSION_KEYS,
+  findDirective,
+  type DirectiveRegistry,
+} from "./directives";
 
 // =============================================================================
 // Prop Expression Types
@@ -146,6 +150,37 @@ function isTemplateExpression(value: unknown): value is { $template: string } {
     value !== null &&
     "$template" in value &&
     typeof (value as Record<string, unknown>).$template === "string"
+  );
+}
+
+/**
+ * Whether a prop value is a dynamic expression that resolves at runtime
+ * instead of a concrete value.
+ *
+ * Recognizes the built-in expressions above plus custom directives: an object
+ * with a `$`-prefixed key that does not shadow a built-in key (see
+ * `defineDirective`), next to whatever fields the directive schema defines.
+ * Malformed built-ins, such as `{ $state: 42 }`, are not expressions and
+ * still fail validation as invalid concrete values.
+ */
+export function isPropExpression(value: unknown): boolean {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  if (
+    isStateExpression(value) ||
+    isItemExpression(value) ||
+    isIndexExpression(value) ||
+    isBindStateExpression(value) ||
+    isBindItemExpression(value) ||
+    isCondExpression(value) ||
+    isComputedExpression(value) ||
+    isTemplateExpression(value)
+  ) {
+    return true;
+  }
+  return Object.keys(value).some(
+    (key) => key.startsWith("$") && !BUILT_IN_PROP_EXPRESSION_KEYS.has(key),
   );
 }
 

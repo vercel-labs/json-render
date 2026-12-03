@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { EditMode } from "./edit-modes";
 import { buildEditInstructions } from "./edit-modes";
 import type { DirectiveDefinition } from "./directives";
+import { isPropExpression } from "./props";
 
 /**
  * Schema builder primitives
@@ -533,9 +534,10 @@ function buildZodType(schemaType: SchemaType, catalogData: unknown): z.ZodType {
           }
           const propsSchema = entries[selected]?.props;
           if (!propsSchema) continue;
-          const parsed = propsSchema.safeParse(props);
-          if (parsed.success) continue;
-          for (const issue of parsed.error.issues) {
+          for (const issue of validatePropsAllowingExpressions(
+            propsSchema,
+            props,
+          )) {
             ctx.addIssue({ ...issue, path: [propsKey, ...issue.path] });
           }
         }
@@ -645,6 +647,88 @@ function findPropsPairs(
     pairs.push({ refKey: refKeys[0]!, propsKey, entries });
   }
   return pairs;
+}
+
+/**
+ * Validate a props object against its component's Zod schema while accepting
+ * dynamic prop expressions.
+ *
+ * Expressions such as `{ $state: "/title" }` only resolve at runtime, so the
+ * concrete prop schema cannot check them. Every expression leaf is treated as
+ * valid, while everything else (missing required props, invalid literals,
+ * malformed expressions) is still reported at its usual path.
+ */
+function validatePropsAllowingExpressions(
+  propsSchema: z.ZodType,
+  props: unknown,
+): z.ZodError["issues"][number][] {
+  const parsed = propsSchema.safeParse(props);
+  if (parsed.success) {
+    return [];
+  }
+  const expressionPaths = findExpressionPaths(props);
+  if (expressionPaths.length === 0) {
+    return parsed.error.issues;
+  }
+  return parsed.error.issues.filter(
+    (issue) => !isExpressionIssue(issue, expressionPaths),
+  );
+}
+
+/**
+ * Paths of every dynamic expression inside a props object, so the issues they
+ * cause can be told apart from issues about concrete values. Stops at the
+ * outermost expression of a branch.
+ *
+ * The root itself is never treated as an expression: element props resolve
+ * key by key, so a whole props object holding an expression is not a value
+ * the runtime can resolve.
+ */
+function findExpressionPaths(
+  value: unknown,
+  path: PropertyKey[] = [],
+  found: PropertyKey[][] = [],
+): PropertyKey[][] {
+  if (isPropExpression(value)) {
+    if (path.length > 0) {
+      found.push(path);
+    }
+  } else if (Array.isArray(value)) {
+    value.forEach((item, index) =>
+      findExpressionPaths(item, [...path, index], found),
+    );
+  } else if (value !== null && typeof value === "object") {
+    for (const [key, item] of Object.entries(value)) {
+      findExpressionPaths(item, [...path, key], found);
+    }
+  }
+  return found;
+}
+
+/** Whether `prefix` is `path` or one of its ancestors. */
+function isPathPrefix(prefix: PropertyKey[], path: PropertyKey[]): boolean {
+  return (
+    prefix.length <= path.length &&
+    prefix.every((segment, index) => segment === path[index])
+  );
+}
+
+/**
+ * Whether a schema issue is caused by a dynamic expression rather than a
+ * concrete value. Issues pointing at or inside an expression are ignored.
+ * Unions report at their own path, so a union that fails only because it
+ * contains an expression may still resolve at runtime and is ignored too.
+ */
+function isExpressionIssue(
+  issue: z.ZodError["issues"][number],
+  expressionPaths: PropertyKey[][],
+): boolean {
+  return expressionPaths.some(
+    (expressionPath) =>
+      isPathPrefix(expressionPath, issue.path) ||
+      (issue.code === "invalid_union" &&
+        isPathPrefix(issue.path, expressionPath)),
+  );
 }
 
 /**
