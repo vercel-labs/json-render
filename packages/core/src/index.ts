@@ -198,6 +198,7 @@ export type {
   JsonSchemaOptions,
   PromptOptions,
   PromptContext,
+  ValidateOptions,
   SpecValidationResult,
   InferCatalogInput,
   InferSpec,

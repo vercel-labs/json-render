@@ -149,6 +149,46 @@ function isTemplateExpression(value: unknown): value is { $template: string } {
   );
 }
 
+/**
+ * Whether a prop value is a dynamic expression that resolves at runtime
+ * instead of a concrete value.
+ *
+ * Recognizes the built-in expressions above plus custom directives registered
+ * in `directives`. Arbitrary unregistered `$`-prefixed keys are NOT treated as
+ * expressions (runtime resolution leaves them as plain objects), and malformed
+ * built-ins such as `{ $state: 42 }` still fail validation as concrete values.
+ */
+export function isPropExpression(
+  value: unknown,
+  directives?: DirectiveRegistry,
+): boolean {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  if (
+    isStateExpression(value) ||
+    isItemExpression(value) ||
+    isIndexExpression(value) ||
+    isBindStateExpression(value) ||
+    isBindItemExpression(value) ||
+    isCondExpression(value) ||
+    isComputedExpression(value) ||
+    isTemplateExpression(value)
+  ) {
+    return true;
+  }
+  if (!directives || directives.size === 0) {
+    return false;
+  }
+  try {
+    return (
+      findDirective(value as Record<string, unknown>, directives) !== undefined
+    );
+  } catch {
+    return false;
+  }
+}
+
 // Module-level set to avoid spamming console.warn on every render for the same
 // unknown $computed function name. Once the set reaches WARNED_COMPUTED_MAX,
 // new names are no longer deduplicated (warnings still fire) but the set stops

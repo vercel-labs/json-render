@@ -1,7 +1,12 @@
 import { z } from "zod";
 import type { EditMode } from "./edit-modes";
 import { buildEditInstructions } from "./edit-modes";
-import type { DirectiveDefinition } from "./directives";
+import {
+  createDirectiveRegistry,
+  type DirectiveDefinition,
+  type DirectiveRegistry,
+} from "./directives";
+import { isPropExpression } from "./props";
 
 /**
  * Schema builder primitives
@@ -97,11 +102,22 @@ export interface Catalog<
   /** Export as JSON Schema for structured outputs */
   jsonSchema(options?: JsonSchemaOptions): object;
   /** Validate a spec against this catalog */
-  validate(spec: unknown): SpecValidationResult<InferSpec<TDef, TCatalog>>;
+  validate(
+    spec: unknown,
+    options?: ValidateOptions,
+  ): SpecValidationResult<InferSpec<TDef, TCatalog>>;
   /** Get the Zod schema for the spec */
   zodSchema(): z.ZodType<InferSpec<TDef, TCatalog>>;
   /** Type helper for the spec type */
   readonly _specType: InferSpec<TDef, TCatalog>;
+}
+
+/**
+ * Options for spec validation
+ */
+export interface ValidateOptions {
+  /** Custom directives registered for runtime resolution */
+  directives?: DirectiveDefinition[];
 }
 
 /**
@@ -457,8 +473,18 @@ function createCatalogFromSchema<TDef extends SchemaDefinition, TCatalog>(
       return zodToJsonSchema(zodSchema, options.strict ?? false);
     },
 
-    validate(spec: unknown): SpecValidationResult<InferSpec<TDef, TCatalog>> {
-      const result = zodSchema.safeParse(spec);
+    validate(
+      spec: unknown,
+      options?: ValidateOptions,
+    ): SpecValidationResult<InferSpec<TDef, TCatalog>> {
+      const activeSchema = options?.directives?.length
+        ? buildZodSchemaFromDefinition(
+            schema.definition,
+            catalogData,
+            createDirectiveRegistry(options.directives),
+          )
+        : zodSchema;
+      const result = activeSchema.safeParse(spec);
       if (result.success) {
         return {
           success: true,
@@ -484,11 +510,16 @@ function createCatalogFromSchema<TDef extends SchemaDefinition, TCatalog>(
 function buildZodSchemaFromDefinition(
   definition: SchemaDefinition,
   catalogData: unknown,
+  directives?: DirectiveRegistry,
 ): z.ZodType {
-  return buildZodType(definition.spec, catalogData);
+  return buildZodType(definition.spec, catalogData, directives);
 }
 
-function buildZodType(schemaType: SchemaType, catalogData: unknown): z.ZodType {
+function buildZodType(
+  schemaType: SchemaType,
+  catalogData: unknown,
+  directives?: DirectiveRegistry,
+): z.ZodType {
   switch (schemaType.kind) {
     case "string":
       return z.string();
@@ -499,23 +530,60 @@ function buildZodType(schemaType: SchemaType, catalogData: unknown): z.ZodType {
     case "any":
       return z.any();
     case "array": {
-      const inner = buildZodType(schemaType.inner as SchemaType, catalogData);
+      const inner = buildZodType(
+        schemaType.inner as SchemaType,
+        catalogData,
+        directives,
+      );
       return z.array(inner);
     }
     case "object": {
       const shape = schemaType.inner as Record<string, SchemaType>;
+      const propsPairs = findPropsPairs(shape, catalogData);
+      const pairedPropsKeys = new Set(propsPairs.map((pair) => pair.propsKey));
       const zodShape: Record<string, z.ZodType> = {};
       for (const [key, value] of Object.entries(shape)) {
-        let zodType = buildZodType(value, catalogData);
+        // Props paired with a sibling ref are checked against the entry it
+        // selects; the field itself stays open here.
+        let zodType = pairedPropsKeys.has(key)
+          ? z.record(z.string(), z.unknown())
+          : buildZodType(value, catalogData, directives);
         if (value.optional) {
           zodType = zodType.optional();
         }
         zodShape[key] = zodType;
       }
-      return z.object(zodShape);
+      const objectType = z.object(zodShape);
+      if (propsPairs.length === 0) {
+        return objectType;
+      }
+      return objectType.superRefine((value, ctx) => {
+        const fields = value as Record<string, unknown>;
+        for (const { refKey, propsKey, entries } of propsPairs) {
+          const selected = fields[refKey];
+          const props = fields[propsKey];
+          if (typeof selected !== "string" || props === undefined) continue;
+          if (!Object.prototype.hasOwnProperty.call(entries, selected)) {
+            continue;
+          }
+          const propsSchema = entries[selected]?.props;
+          if (!propsSchema) continue;
+          for (const issue of validatePropsAllowingExpressions(
+            propsSchema,
+            props,
+            directives,
+          )) {
+            ctx.addIssue({ ...issue, path: [propsKey, ...issue.path] });
+          }
+        }
+      });
     }
     case "record": {
-      const inner = buildZodType(schemaType.inner as SchemaType, catalogData);
+      const inner = buildZodType(
+        schemaType.inner as SchemaType,
+        catalogData,
+        directives,
+      );
       return z.record(z.string(), inner);
     }
     case "ref": {
@@ -540,7 +608,8 @@ function buildZodType(schemaType: SchemaType, catalogData: unknown): z.ZodType {
       if (propsSchemas.length === 1) {
         return propsSchemas[0]!;
       }
-      // For propsOf, we need to be lenient since type determines which props apply
+      // Unpaired props stay open here; the object case checks a props field
+      // against the entry its sibling ref selects.
       return z.record(z.string(), z.unknown());
     }
     default:
@@ -548,38 +617,178 @@ function buildZodType(schemaType: SchemaType, catalogData: unknown): z.ZodType {
   }
 }
 
-function getKeysFromPath(path: string, catalogData: unknown): string[] {
+type CatalogEntries = Record<string, { props?: z.ZodType } | undefined>;
+
+interface PropsPair {
+  /** Field holding the catalog entry name, for example `type`. */
+  refKey: string;
+  /** Field holding the props object, for example `props`. */
+  propsKey: string;
+  /** Entries the paired ref path resolves to. */
+  entries: CatalogEntries;
+}
+
+function getEntriesFromPath(
+  path: string,
+  catalogData: unknown,
+): CatalogEntries | undefined {
   const parts = path.split(".");
   let current: unknown = { catalog: catalogData };
   for (const part of parts) {
     if (current && typeof current === "object") {
       current = (current as Record<string, unknown>)[part];
     } else {
-      return [];
+      return undefined;
     }
   }
   if (current && typeof current === "object") {
-    return Object.keys(current);
+    return current as CatalogEntries;
   }
-  return [];
+  return undefined;
+}
+
+function getKeysFromPath(path: string, catalogData: unknown): string[] {
+  const entries = getEntriesFromPath(path, catalogData);
+  return entries ? Object.keys(entries) : [];
 }
 
 function getPropsFromPath(path: string, catalogData: unknown): z.ZodType[] {
-  const parts = path.split(".");
-  let current: unknown = { catalog: catalogData };
-  for (const part of parts) {
-    if (current && typeof current === "object") {
-      current = (current as Record<string, unknown>)[part];
-    } else {
-      return [];
+  const entries = getEntriesFromPath(path, catalogData);
+  if (!entries) {
+    return [];
+  }
+  return Object.values(entries)
+    .map((entry) => entry?.props)
+    .filter((props): props is z.ZodType => props !== undefined);
+}
+
+/**
+ * Pair each `propsOf` field with the single `ref` field in the same object
+ * that points at the same catalog path (for example `props` with `type`), so
+ * the props can be checked against the entry the ref selects. A single-entry
+ * catalog needs no pairing because `propsOf` already uses its schema.
+ */
+function findPropsPairs(
+  shape: Record<string, SchemaType>,
+  catalogData: unknown,
+): PropsPair[] {
+  const pairs: PropsPair[] = [];
+  const fields = Object.entries(shape);
+  for (const [propsKey, value] of fields) {
+    if (value.kind !== "propsOf") continue;
+    const path = value.inner as string;
+    const refKeys = fields
+      .filter(([, other]) => other.kind === "ref" && other.inner === path)
+      .map(([key]) => key);
+    if (refKeys.length !== 1) continue;
+    const entries = getEntriesFromPath(path, catalogData);
+    if (!entries || Object.keys(entries).length < 2) continue;
+    pairs.push({ refKey: refKeys[0]!, propsKey, entries });
+  }
+  return pairs;
+}
+
+/**
+ * Validate a props object against its component's Zod schema while accepting
+ * dynamic prop expressions.
+ *
+ * Expressions such as `{ $state: "/title" }` only resolve at runtime, so the
+ * concrete prop schema cannot check them. Every expression leaf is treated as
+ * valid, while everything else (missing required props, invalid literals,
+ * malformed expressions) is still reported at its usual path.
+ */
+function validatePropsAllowingExpressions(
+  propsSchema: z.ZodType,
+  props: unknown,
+  directives?: DirectiveRegistry,
+): z.ZodError["issues"][number][] {
+  const parsed = propsSchema.safeParse(props);
+  if (parsed.success) {
+    return [];
+  }
+  const expressionPaths = findExpressionPaths(props, directives);
+  if (expressionPaths.length === 0) {
+    return parsed.error.issues;
+  }
+  return parsed.error.issues.filter(
+    (issue) => !isExpressionIssue(issue, expressionPaths),
+  );
+}
+
+/**
+ * Paths of every dynamic expression inside a props object, so the issues they
+ * cause can be told apart from issues about concrete values. Stops at the
+ * outermost expression of a branch.
+ *
+ * The root itself is never treated as an expression: element props resolve
+ * key by key, so a whole props object holding an expression is not a value
+ * the runtime can resolve.
+ */
+function findExpressionPaths(
+  value: unknown,
+  directives?: DirectiveRegistry,
+  path: PropertyKey[] = [],
+  found: PropertyKey[][] = [],
+): PropertyKey[][] {
+  if (isPropExpression(value, directives)) {
+    if (path.length > 0) {
+      found.push(path);
+    }
+  } else if (Array.isArray(value)) {
+    value.forEach((item, index) =>
+      findExpressionPaths(item, directives, [...path, index], found),
+    );
+  } else if (value !== null && typeof value === "object") {
+    for (const [key, item] of Object.entries(value)) {
+      findExpressionPaths(item, directives, [...path, key], found);
     }
   }
-  if (current && typeof current === "object") {
-    return Object.values(current as Record<string, { props?: z.ZodType }>)
-      .map((entry) => entry.props)
-      .filter((props): props is z.ZodType => props !== undefined);
+  return found;
+}
+
+/** Whether `prefix` is `path` or one of its ancestors. */
+function isPathPrefix(prefix: PropertyKey[], path: PropertyKey[]): boolean {
+  return (
+    prefix.length <= path.length &&
+    prefix.every((segment, index) => segment === path[index])
+  );
+}
+
+/**
+ * Whether a schema issue is caused by a dynamic expression rather than a
+ * concrete value. Issues pointing at or inside an expression are ignored.
+ * For unions, the union issue is ignored only when at least one branch fails
+ * exclusively on dynamic expressions (so invalid or missing concrete sibling
+ * props on every branch are still reported).
+ */
+function isExpressionIssue(
+  issue: z.ZodError["issues"][number],
+  expressionPaths: PropertyKey[][],
+  basePath: PropertyKey[] = [],
+): boolean {
+  const fullPath =
+    basePath.length === 0 ? issue.path : [...basePath, ...issue.path];
+  if (
+    expressionPaths.some((expressionPath) =>
+      isPathPrefix(expressionPath, fullPath),
+    )
+  ) {
+    return true;
   }
-  return [];
+  if (issue.code === "invalid_union" && "errors" in issue) {
+    const branches = issue.errors as z.ZodError["issues"][];
+    return (
+      branches.length > 0 &&
+      branches.some(
+        (branchIssues) =>
+          branchIssues.length > 0 &&
+          branchIssues.every((sub) =>
+            isExpressionIssue(sub, expressionPaths, fullPath),
+          ),
+      )
+    );
+  }
+  return false;
 }
 
 /**
