@@ -152,6 +152,24 @@ export interface ActionDefinition<TParams = Record<string, unknown>> {
 }
 
 /**
+ * The step budget of one chain of action executions.
+ *
+ * A chained step runs from the same budget as the execution that dispatched
+ * it, so a handler list that branches into nested lists cannot reset the cap.
+ */
+export interface ActionStepBudget {
+  /** Steps this chain may still run */
+  remaining: number;
+  /** Steps this chain may run, for the warning */
+  limit: number;
+  /** Whether the limit was already reported for this chain */
+  reported: boolean;
+}
+
+/** Budgets of chained steps, keyed by the object core handed to a provider. */
+const chainedStepBudgets = new WeakMap<object, ActionStepBudget>();
+
+/**
  * Resolved action with all dynamic values resolved
  */
 export interface ResolvedAction {
@@ -160,6 +178,12 @@ export interface ResolvedAction {
   confirm?: ActionConfirm;
   onSuccess?: ActionOnSuccess;
   onError?: ActionOnError;
+  /**
+   * The step budget of the chain this action was dispatched in, when core
+   * dispatched it as a chained step. A chained execution reuses this budget
+   * instead of starting a new one.
+   */
+  stepBudget?: ActionStepBudget;
 }
 
 /**
@@ -187,12 +211,17 @@ export function resolveAction(
     };
   }
 
+  // A chained step keeps the budget of the execution that dispatched it, so a
+  // provider that resolves the step hands the same budget to the executor.
+  const stepBudget = chainedStepBudgets.get(binding);
+
   return {
     action: binding.action,
     params: resolvedParams,
     confirm,
     onSuccess: binding.onSuccess,
     onError: binding.onError,
+    ...(stepBudget ? { stepBudget } : {}),
   };
 }
 
@@ -210,6 +239,14 @@ export function interpolateString(
 }
 
 /**
+ * The most steps one action execution may run.
+ *
+ * A handler list can repeat the same step, and a watch fires on every state
+ * change, so an unbounded list would run all of those steps from one change.
+ */
+export const DEFAULT_MAX_ACTION_STEPS = 64;
+
+/**
  * Context for action execution
  */
 export interface ActionExecutionContext {
@@ -217,6 +254,11 @@ export interface ActionExecutionContext {
   action: ResolvedAction;
   /** The action handler from the host */
   handler: ActionHandler;
+  /**
+   * Steps this execution may run, including chained steps.
+   * Default: {@link DEFAULT_MAX_ACTION_STEPS}.
+   */
+  maxSteps?: number;
   /** Function to update state model */
   setState: (path: string, value: unknown) => void;
   /** Function to navigate */
@@ -241,10 +283,52 @@ function toSteps<TStep>(handler: TStep | TStep[]): TStep[] {
 }
 
 /**
+ * The budget an execution runs from.
+ *
+ * A chained step reuses the budget of the execution that dispatched it, so
+ * nested handler lists share one cap. `maxSteps` can only narrow a shared
+ * budget, never widen it.
+ */
+function budgetFor(
+  action: ResolvedAction,
+  maxSteps: number | undefined,
+): ActionStepBudget {
+  const shared = chainedStepBudgets.get(action) ?? action.stepBudget;
+  if (shared) {
+    if (maxSteps !== undefined) {
+      const limit = Math.max(0, maxSteps);
+      shared.remaining = Math.min(shared.remaining, limit);
+      shared.limit = Math.min(shared.limit, limit);
+    }
+    return shared;
+  }
+  const limit = Math.max(0, maxSteps ?? DEFAULT_MAX_ACTION_STEPS);
+  return { remaining: limit, limit, reported: false };
+}
+
+/**
+ * Hand one chained step to the host with the budget of this execution.
+ *
+ * The step is copied for every call, so two executions of the same spec object
+ * never share the copy that carries the budget.
+ */
+async function runChainedStep(
+  step: ActionBinding,
+  budget: ActionStepBudget,
+  ctx: ActionStepContext,
+): Promise<void> {
+  if (!ctx.executeAction) return;
+  const chainedStep = { ...step };
+  chainedStepBudgets.set(chainedStep, budget);
+  await ctx.executeAction(chainedStep);
+}
+
+/**
  * Run a single success handler step
  */
 async function runOnSuccessStep(
   step: ActionOnSuccessStep,
+  budget: ActionStepBudget,
   ctx: ActionStepContext,
 ): Promise<void> {
   if ("navigate" in step) {
@@ -253,8 +337,8 @@ async function runOnSuccessStep(
     for (const [path, value] of Object.entries(step.set)) {
       ctx.setState(path, value);
     }
-  } else if (ctx.executeAction) {
-    await ctx.executeAction(step);
+  } else {
+    await runChainedStep(step, budget, ctx);
   }
 }
 
@@ -265,6 +349,7 @@ async function runOnSuccessStep(
 async function runOnErrorStep(
   step: ActionOnErrorStep,
   error: unknown,
+  budget: ActionStepBudget,
   ctx: ActionStepContext,
 ): Promise<void> {
   if ("set" in step) {
@@ -276,8 +361,8 @@ async function runOnErrorStep(
           : value;
       ctx.setState(path, resolvedValue);
     }
-  } else if (ctx.executeAction) {
-    await ctx.executeAction(step);
+  } else {
+    await runChainedStep(step, budget, ctx);
   }
 }
 
@@ -289,6 +374,25 @@ export async function executeAction(
 ): Promise<void> {
   const { action, handler, setState, navigate, executeAction } = ctx;
   const stepContext: ActionStepContext = { setState, navigate, executeAction };
+  const budget = budgetFor(action, ctx.maxSteps);
+
+  // Each step draws from the chain's budget, so a handler list that repeats a
+  // step, or a step whose own handlers list more steps, cannot run more of them
+  // than the budget allows. A chained step starts from the budget of the
+  // execution that dispatched it, so nesting does not reset the cap.
+  function takeStep(): boolean {
+    if (budget.remaining > 0) {
+      budget.remaining -= 1;
+      return true;
+    }
+    if (!budget.reported) {
+      budget.reported = true;
+      console.warn(
+        `[json-render] Stopped action "${action.action}" after ${budget.limit} steps; its handlers keep chaining steps.`,
+      );
+    }
+    return false;
+  }
 
   try {
     await handler(action.params);
@@ -296,14 +400,16 @@ export async function executeAction(
     // Handle success, running one step or a list of steps in order
     if (action.onSuccess) {
       for (const step of toSteps(action.onSuccess)) {
-        await runOnSuccessStep(step, stepContext);
+        if (!takeStep()) return;
+        await runOnSuccessStep(step, budget, stepContext);
       }
     }
   } catch (error) {
     // Handle error, running one step or a list of steps in order
     if (action.onError) {
       for (const step of toSteps(action.onError)) {
-        await runOnErrorStep(step, error, stepContext);
+        if (!takeStep()) return;
+        await runOnErrorStep(step, error, budget, stepContext);
       }
     } else {
       throw error;

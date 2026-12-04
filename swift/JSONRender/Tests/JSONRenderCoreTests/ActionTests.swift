@@ -176,6 +176,122 @@ final class ActionTests: XCTestCase {
         XCTAssertEqual(order.value, ["action:check", "nav:/done"])
     }
 
+    func testChainedStepsStopAtTheChainBudget() async throws {
+        let recorder = WarningRecorder()
+        let (dispatcher, store) = makeDispatcher(
+            handlers: ["save": { _ in }],
+            state: ["list": .array([])]
+        )
+        dispatcher.maxChainSteps = 8
+
+        // A handler list that repeats one push a thousand times would run every
+        // copy from a single dispatch without a budget.
+        let steps = (0..<1000).map { _ in
+            ActionOnSuccessStep.action(
+                ActionOnSuccessStepAction(
+                    action: "pushState",
+                    params: [
+                        "statePath": .value(.string("/list")),
+                        "value": .value(.string("x")),
+                    ]
+                )
+            )
+        }
+
+        await dispatcher.dispatch(
+            ActionBinding(action: "save", onSuccess: .array(steps))
+        )
+
+        XCTAssertEqual(
+            store.get("/list")?.arrayValue?.count,
+            8,
+            "The list stops at the chain budget"
+        )
+        XCTAssertEqual(
+            recorder.messages.filter { $0.contains("Stopped chained steps") }.count,
+            1,
+            "Cutting a handler list short warns once"
+        )
+    }
+
+    func testZeroAndNegativeChainLimitsRunOnlyTheHandler() async throws {
+        for limit in [0, -1] {
+            let recorder = WarningRecorder()
+            let (dispatcher, store) = makeDispatcher(
+                handlers: ["save": { _ in }],
+                state: ["list": .array([])]
+            )
+            dispatcher.maxChainSteps = limit
+
+            let steps = (0..<10).map { _ in
+                ActionOnSuccessStep.action(
+                    ActionOnSuccessStepAction(
+                        action: "pushState",
+                        params: [
+                            "statePath": .value(.string("/list")),
+                            "value": .value(.string("x")),
+                        ]
+                    )
+                )
+            }
+
+            await dispatcher.dispatch(
+                ActionBinding(action: "save", onSuccess: .array(steps))
+            )
+
+            XCTAssertEqual(
+                store.get("/list")?.arrayValue?.count,
+                0,
+                "A limit of \(limit) allows no chained step"
+            )
+            XCTAssertEqual(
+                recorder.messages.filter { $0.contains("Stopped chained steps") }.count,
+                1,
+                "A limit of \(limit) warns once"
+            )
+        }
+    }
+
+    func testChainedErrorStepsStopAtTheChainBudget() async throws {
+        struct Failure: LocalizedError {
+            var errorDescription: String? { "boom" }
+        }
+
+        let recorder = WarningRecorder()
+        let (dispatcher, store) = makeDispatcher(
+            handlers: ["save": { _ in throw Failure() }],
+            state: ["list": .array([])]
+        )
+        dispatcher.maxChainSteps = 4
+
+        let steps = (0..<100).map { _ in
+            ActionOnErrorStep.action(
+                ActionOnErrorStepAction(
+                    action: "pushState",
+                    params: [
+                        "statePath": .value(.string("/list")),
+                        "value": .value(.string("x")),
+                    ]
+                )
+            )
+        }
+
+        await dispatcher.dispatch(
+            ActionBinding(action: "save", onError: .array(steps))
+        )
+
+        XCTAssertEqual(
+            store.get("/list")?.arrayValue?.count,
+            4,
+            "Error steps share the chain budget"
+        )
+        XCTAssertEqual(
+            recorder.messages.filter { $0.contains("Stopped chained steps") }.count,
+            1,
+            "Cutting an error list short warns once"
+        )
+    }
+
     func testErrorStepsRunInOrder() async {
         struct Failure: LocalizedError {
             var errorDescription: String? { "boom" }

@@ -113,6 +113,7 @@ export type {
   ActionHandler,
   ActionDefinition,
   ResolvedAction,
+  ActionStepBudget,
   ActionExecutionContext,
 } from "./actions";
 
@@ -137,6 +138,7 @@ export {
 } from "./devtools-flag";
 
 export {
+  DEFAULT_MAX_ACTION_STEPS,
   ActionBindingSchema,
   /** @deprecated Use ActionBindingSchema instead */
   ActionSchema,
