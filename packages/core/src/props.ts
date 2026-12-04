@@ -1,11 +1,7 @@
 import type { VisibilityCondition, StateModel } from "./types";
 import { getByPath } from "./types";
 import { evaluateVisibility, type VisibilityContext } from "./visibility";
-import {
-  BUILT_IN_PROP_EXPRESSION_KEYS,
-  findDirective,
-  type DirectiveRegistry,
-} from "./directives";
+import { findDirective, type DirectiveRegistry } from "./directives";
 
 // =============================================================================
 // Prop Expression Types
@@ -157,13 +153,15 @@ function isTemplateExpression(value: unknown): value is { $template: string } {
  * Whether a prop value is a dynamic expression that resolves at runtime
  * instead of a concrete value.
  *
- * Recognizes the built-in expressions above plus custom directives: an object
- * with a `$`-prefixed key that does not shadow a built-in key (see
- * `defineDirective`), next to whatever fields the directive schema defines.
- * Malformed built-ins, such as `{ $state: 42 }`, are not expressions and
- * still fail validation as invalid concrete values.
+ * Recognizes the built-in expressions above plus custom directives registered
+ * in `directives`. Arbitrary unregistered `$`-prefixed keys are NOT treated as
+ * expressions (runtime resolution leaves them as plain objects), and malformed
+ * built-ins such as `{ $state: 42 }` still fail validation as concrete values.
  */
-export function isPropExpression(value: unknown): boolean {
+export function isPropExpression(
+  value: unknown,
+  directives?: DirectiveRegistry,
+): boolean {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return false;
   }
@@ -179,9 +177,16 @@ export function isPropExpression(value: unknown): boolean {
   ) {
     return true;
   }
-  return Object.keys(value).some(
-    (key) => key.startsWith("$") && !BUILT_IN_PROP_EXPRESSION_KEYS.has(key),
-  );
+  if (!directives || directives.size === 0) {
+    return false;
+  }
+  try {
+    return (
+      findDirective(value as Record<string, unknown>, directives) !== undefined
+    );
+  } catch {
+    return false;
+  }
 }
 
 // Module-level set to avoid spamming console.warn on every render for the same

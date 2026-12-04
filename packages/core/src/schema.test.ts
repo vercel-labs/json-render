@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
 import { defineSchema, defineCatalog } from "./schema";
+import { defineDirective } from "./directives";
 import type { Spec } from "./types";
 
 // =============================================================================
@@ -984,13 +985,180 @@ describe("catalog.validate dynamic prop expressions", () => {
     expect(result.data?.elements.c?.props).toEqual(props);
   });
 
-  it("accepts a custom $-directive expression", () => {
+  it("rejects unregistered $-prefixed keys and accepts registered custom directives", () => {
     const content = { $format: "date", value: { $state: "/createdAt" } };
-    const result = catalog.validate({
+    const spec = {
       root: "t",
       elements: { t: { type: "Text", props: { content }, children: [] } },
+    };
+
+    const withoutDirectives = catalog.validate(spec);
+    expect(withoutDirectives.success).toBe(false);
+    expect(withoutDirectives.error!.issues.map((issue) => issue.path)).toEqual([
+      ["elements", "t", "props", "content"],
+    ]);
+
+    const formatDirective = defineDirective({
+      name: "$format",
+      schema: z.object({ $format: z.string(), value: z.unknown() }),
+      resolve: (val) => String(val.value ?? ""),
     });
-    expect(result.success).toBe(true);
+    const withDirectives = catalog.validate(spec, {
+      directives: [formatDirective],
+    });
+    expect(withDirectives.success).toBe(true);
+  });
+
+  it("does not let an unregistered $-key bypass concrete constraints on nested objects", () => {
+    const boundedCatalog = defineCatalog(testSchema, {
+      components: {
+        Text: {
+          props: z.object({ content: z.string() }),
+          description: "",
+          slots: [],
+        },
+        Table: {
+          props: z.object({
+            columns: z.array(
+              z.object({
+                header: z.string(),
+                width: z.number().int().min(1).max(200),
+              }),
+            ),
+          }),
+          description: "",
+          slots: [],
+        },
+      },
+      actions: {},
+    });
+
+    const result = boundedCatalog.validate({
+      root: "tbl",
+      elements: {
+        tbl: {
+          type: "Table",
+          props: {
+            columns: [{ header: "Name", width: 9999, $bogus: true }],
+          },
+          children: [],
+        },
+      },
+    });
+    expect(result.success).toBe(false);
+    expect(result.error!.issues.map((issue) => issue.path)).toEqual([
+      ["elements", "tbl", "props", "columns", 0, "width"],
+    ]);
+  });
+
+  it("validates concrete sibling props inside unions alongside dynamic expressions", () => {
+    const unionCatalog = defineCatalog(testSchema, {
+      components: {
+        Text: {
+          props: z.object({ content: z.string() }),
+          description: "",
+          slots: [],
+        },
+        Action: {
+          props: z.object({
+            item: z.union([
+              z.object({
+                kind: z.literal("a"),
+                label: z.string(),
+                count: z.number(),
+              }),
+              z.object({
+                kind: z.literal("b"),
+                url: z.string(),
+              }),
+            ]),
+          }),
+          description: "",
+          slots: [],
+        },
+        TypedAction: {
+          props: z.object({
+            item: z.discriminatedUnion("kind", [
+              z.object({
+                kind: z.literal("a"),
+                label: z.string(),
+                count: z.number(),
+              }),
+              z.object({
+                kind: z.literal("b"),
+                url: z.string(),
+              }),
+            ]),
+          }),
+          description: "",
+          slots: [],
+        },
+      },
+      actions: {},
+    });
+
+    // Valid concrete siblings + dynamic label passes
+    const valid = unionCatalog.validate({
+      root: "a",
+      elements: {
+        a: {
+          type: "Action",
+          props: {
+            item: { kind: "a", label: { $state: "/label" }, count: 3 },
+          },
+          children: [],
+        },
+      },
+    });
+    expect(valid.success).toBe(true);
+
+    // Invalid concrete sibling next to dynamic label fails
+    const invalidSibling = unionCatalog.validate({
+      root: "a",
+      elements: {
+        a: {
+          type: "Action",
+          props: {
+            item: { kind: "a", label: { $state: "/label" }, count: "bad" },
+          },
+          children: [],
+        },
+      },
+    });
+    expect(invalidSibling.success).toBe(false);
+
+    // Missing required concrete sibling next to dynamic label fails
+    const missingSibling = unionCatalog.validate({
+      root: "a",
+      elements: {
+        a: {
+          type: "Action",
+          props: {
+            item: { kind: "a", label: { $state: "/label" } },
+          },
+          children: [],
+        },
+      },
+    });
+    expect(missingSibling.success).toBe(false);
+
+    // Discriminated union still rejects invalid concrete sibling
+    const invalidDisc = unionCatalog.validate({
+      root: "a",
+      elements: {
+        a: {
+          type: "TypedAction",
+          props: {
+            item: { kind: "a", label: { $state: "/label" }, count: "bad" },
+          },
+          children: [],
+        },
+      },
+    });
+    expect(invalidDisc.success).toBe(false);
+    expect(invalidDisc.error!.issues.map((issue) => issue.path)).toEqual([
+      ["elements", "a", "props", "item", "count"],
+    ]);
   });
 
   it("rejects only the invalid concrete literal next to dynamic expressions", () => {

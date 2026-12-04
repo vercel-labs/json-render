@@ -46,7 +46,7 @@ export interface DirectiveDefinition<TSchema extends z.ZodType = z.ZodType> {
 export type DirectiveRegistry = Map<string, DirectiveDefinition>;
 
 /** Keys handled by built-in prop resolution — directives must not shadow these. */
-export const BUILT_IN_PROP_EXPRESSION_KEYS: ReadonlySet<string> = new Set([
+const BUILT_IN_KEYS = new Set([
   "$state",
   "$item",
   "$index",
@@ -72,7 +72,7 @@ export function defineDirective<TSchema extends z.ZodType>(
       `Directive name must start with "$": got "${definition.name}"`,
     );
   }
-  if (BUILT_IN_PROP_EXPRESSION_KEYS.has(definition.name)) {
+  if (BUILT_IN_KEYS.has(definition.name)) {
     throw new Error(
       `Directive name "${definition.name}" conflicts with a built-in prop expression key`,
     );
