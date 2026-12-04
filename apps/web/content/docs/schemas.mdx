@@ -49,9 +49,14 @@ See the [Custom Schema guide](/docs/custom-schema) to learn how to implement sup
       "props": { "label": "Click me" },
       "children": []
     }
+  },
+  "state": {
+    "user": { "name": "Ada" }
   }
 }
 ```
+
+The optional `state` object supplies initial values for bindings such as `/user/name`. Pass it to `JSONUIProvider` as `initialState` so components can read and write those paths. Use `catalog.jsonSchema()` to export the schema for structured generation.
 
 ## Schema Components
 
