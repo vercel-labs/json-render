@@ -12,6 +12,12 @@ MCP Apps integration for [json-render](https://github.com/vercel-labs/json-rende
 npm install @json-render/mcp @json-render/core @modelcontextprotocol/sdk
 ```
 
+The Quick Start below also uses React and shadcn.
+
+```bash
+npm install @json-render/react @json-render/shadcn react react-dom
+```
+
 ## Quick Start
 
 ### 1. Define your catalog
@@ -34,7 +40,7 @@ import { createMcpApp } from "@json-render/mcp";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import fs from "node:fs";
 
-const server = createMcpApp({
+const server = await createMcpApp({
   name: "My Dashboard",
   version: "1.0.0",
   catalog,
@@ -89,15 +95,15 @@ Add to `.cursor/mcp.json` or Claude Desktop config:
 
 #### `createMcpApp(options)`
 
-Creates a fully-configured `McpServer` with a json-render tool and UI resource.
+Creates a fully-configured `McpServer` with a json-render tool and UI resource. Returns a `Promise<McpServer>` that resolves once both are registered, so await it before connecting a transport.
 
-| Option | Type | Description |
-|--------|------|-------------|
-| `name` | `string` | Server name shown in client UIs |
-| `version` | `string` | Server version |
-| `catalog` | `Catalog` | json-render catalog defining available components |
-| `html` | `string` | Bundled HTML for the iframe UI |
-| `tool` | `McpToolOptions` | Optional tool name/title/description overrides |
+| Option    | Type             | Description                                       |
+| --------- | ---------------- | ------------------------------------------------- |
+| `name`    | `string`         | Server name shown in client UIs                   |
+| `version` | `string`         | Server version                                    |
+| `catalog` | `Catalog`        | json-render catalog defining available components |
+| `html`    | `string`         | Bundled HTML for the iframe UI                    |
+| `tool`    | `McpToolOptions` | Optional tool name/title/description overrides    |
 
 #### `registerJsonRenderTool(server, options)`
 
@@ -112,6 +118,8 @@ Register a json-render UI resource on an existing `McpServer`.
 #### `useJsonRenderApp(options?)`
 
 React hook for the iframe-side app. Connects to the MCP host, receives tool results, and maintains the current json-render spec.
+
+The hook accepts a spec directly or wrapped as `{ spec }`. It looks for a JSON spec in the first text block, then checks `structuredContent` from a successful tool result.
 
 Returns `{ spec, loading, connected, connecting, error, app, callServerTool }`.
 
