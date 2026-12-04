@@ -4,7 +4,7 @@ import {
   type Schema,
   type SchemaType,
 } from "@json-render/core";
-import type { ZodObject } from "zod";
+import { ZodError, type ZodObject } from "zod";
 
 /**
  * The schema for @json-render/react
@@ -170,11 +170,17 @@ schema.createCatalog = function createRuntimeCatalog<
     const result = validateGeneration(input, options);
     const state = stateShape.safeParse(input);
     if (!result.success) {
-      // Report `state` issues next to generation issues, matching what the
-      // public `zodSchema()` reports for the same input.
-      return state.success
-        ? result
-        : (getRuntimeSchema().safeParse(input) as typeof result);
+      if (state.success) return result;
+      // `validateGeneration` already ran with `options`, so keep its issues and
+      // add the `state` issues instead of re-parsing the whole input without
+      // `options`: dropping them would report valid custom directive
+      // expressions as prop errors. For inputs that do not rely on `options`
+      // the combined paths match the public `zodSchema()`.
+      const generationIssues = result.error?.issues ?? [];
+      return {
+        success: false,
+        error: new ZodError([...generationIssues, ...state.error.issues]),
+      };
     }
     if (!state.success) return { success: false, error: state.error };
     const data = result.data;

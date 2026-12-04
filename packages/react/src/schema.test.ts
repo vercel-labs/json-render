@@ -1,4 +1,8 @@
-import { defineCatalog, defineSchema } from "@json-render/core";
+import {
+  defineCatalog,
+  defineDirective,
+  defineSchema,
+} from "@json-render/core";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { schema } from "./schema";
@@ -197,5 +201,60 @@ describe("React catalog runtime state", () => {
       issuePaths(parsed.error!.issues),
     );
     expect(issuePaths(validated.error!.issues)).toEqual([["root"], ["state"]]);
+  });
+
+  it("keeps custom directives valid when state and another field fail", () => {
+    const format = defineDirective({
+      name: "$format",
+      schema: z.object({ $format: z.string(), value: z.unknown() }),
+      resolve: (value) => String(value.value ?? ""),
+    });
+    const catalog = defineCatalog(schema, {
+      components: {
+        Text: {
+          props: z.object({
+            text: z.string(),
+            tone: z.enum(["plain", "loud"]),
+          }),
+          description: "Show a value",
+        },
+        Label: {
+          props: z.object({ text: z.string() }),
+          description: "Show a label",
+        },
+      },
+      actions: {},
+    });
+    const input = {
+      root: 42,
+      elements: {
+        text: {
+          type: "Text",
+          props: {
+            text: { $format: "date", value: { $state: "/createdAt" } },
+            tone: "plain",
+          },
+          children: [],
+        },
+      },
+      state: null,
+    };
+    const issuePaths = (issues: readonly { path: PropertyKey[] }[]) =>
+      issues.map((issue) => issue.path);
+    const propPath = ["elements", "text", "props", "text"];
+
+    // Without the directive the prop is genuinely invalid, so the checks below
+    // are about `options` being kept, not about the prop schema being open.
+    const withoutDirectives = catalog.validate(input);
+    expect(withoutDirectives.success).toBe(false);
+    expect(issuePaths(withoutDirectives.error!.issues)).toContainEqual(
+      propPath,
+    );
+
+    const validated = catalog.validate(input, { directives: [format] });
+    expect(validated.success).toBe(false);
+    expect(issuePaths(validated.error!.issues)).toContainEqual(["root"]);
+    expect(issuePaths(validated.error!.issues)).toContainEqual(["state"]);
+    expect(issuePaths(validated.error!.issues)).not.toContainEqual(propPath);
   });
 });
