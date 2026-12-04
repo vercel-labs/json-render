@@ -307,6 +307,41 @@ describe("$truncate", () => {
       ),
     ).toBe("hello world…");
   });
+
+  it("counts length in unicode code points", () => {
+    const ctx = makeCtx();
+    expect(
+      resolvePropValue(
+        { $truncate: "Great day \u{1F600} yes", length: 11 },
+        ctx,
+      ),
+    ).toBe("Great day \u{1F600}...");
+    expect(
+      resolvePropValue(
+        { $truncate: "Great day \u{1F600} yes", length: 10 },
+        ctx,
+      ),
+    ).toBe("Great day ...");
+  });
+
+  it("does not truncate text whose code point length fits", () => {
+    const ctx = makeCtx();
+    expect(
+      resolvePropValue({ $truncate: "\u{1F600}\u{1F600}", length: 2 }, ctx),
+    ).toBe("\u{1F600}\u{1F600}");
+  });
+
+  it("keeps the suffix for empty text with a negative length", () => {
+    const ctx = makeCtx();
+    expect(resolvePropValue({ $truncate: "", length: -1 }, ctx)).toBe("...");
+  });
+
+  it("counts a negative length back from the end of the text", () => {
+    const ctx = makeCtx();
+    expect(
+      resolvePropValue({ $truncate: "\u{1F600}\u{1F600}", length: -1 }, ctx),
+    ).toBe("\u{1F600}...");
+  });
 });
 
 // ============================================================================
@@ -455,6 +490,86 @@ describe("createI18nDirective", () => {
         ctx,
       ),
     ).toBe("3 items in cart");
+  });
+});
+
+describe("$t literal interpolation", () => {
+  const tDirective = createI18nDirective({
+    locale: "en",
+    messages: {
+      en: {
+        greeting: "Hello, {{name}}!",
+        price: "Total: {{amount}} ({{note}})",
+        "customer.braces": "Hello {{customer{primary}}}!",
+      },
+    },
+  });
+
+  function makeLiteralCtx(): PropResolutionContext {
+    return {
+      stateModel: {},
+      directives: createDirectiveRegistry([tDirective]),
+    };
+  }
+
+  it("inserts parameter values without replacement patterns", () => {
+    const ctx = makeLiteralCtx();
+    expect(
+      resolvePropValue({ $t: "greeting", params: { name: "$& and $'" } }, ctx),
+    ).toBe("Hello, $& and $'!");
+    expect(
+      resolvePropValue({ $t: "greeting", params: { name: "$` and $$" } }, ctx),
+    ).toBe("Hello, $` and $$!");
+  });
+
+  it("does not re-substitute placeholders inside parameter values", () => {
+    const ctx = makeLiteralCtx();
+    expect(
+      resolvePropValue(
+        { $t: "price", params: { amount: "$$5.00", note: "gift" } },
+        ctx,
+      ),
+    ).toBe("Total: $$5.00 (gift)");
+    expect(
+      resolvePropValue(
+        { $t: "price", params: { amount: "{{note}}", note: "gift" } },
+        ctx,
+      ),
+    ).toBe("Total: {{note}} (gift)");
+  });
+
+  it("matches parameter keys literally", () => {
+    const ctx = makeLiteralCtx();
+    expect(
+      resolvePropValue({ $t: "greeting", params: { "na(me": "x" } }, ctx),
+    ).toBe("Hello, {{name}}!");
+    expect(
+      resolvePropValue({ $t: "greeting", params: { "n.me": "x" } }, ctx),
+    ).toBe("Hello, {{name}}!");
+  });
+
+  it("leaves unresolved placeholders untouched", () => {
+    const ctx = makeLiteralCtx();
+    expect(
+      resolvePropValue({ $t: "price", params: { note: "gift" } }, ctx),
+    ).toBe("Total: {{amount}} (gift)");
+  });
+
+  it("matches parameter keys containing braces", () => {
+    const ctx = makeLiteralCtx();
+    expect(
+      resolvePropValue(
+        { $t: "customer.braces", params: { "customer{primary}": "Ada" } },
+        ctx,
+      ),
+    ).toBe("Hello Ada!");
+  });
+
+  it("returns the template untouched without params", () => {
+    const ctx = makeLiteralCtx();
+    expect(resolvePropValue({ $t: "price", params: {} }, ctx)).toBe(
+      "Total: {{amount}} ({{note}})",
+    );
   });
 });
 
