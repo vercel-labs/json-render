@@ -14,19 +14,29 @@ export interface ActionConfirm {
 }
 
 /**
- * Action success handler
+ * A single success handler step
  */
-export type ActionOnSuccess =
+export type ActionOnSuccessStep =
   | { navigate: string }
   | { set: Record<string, unknown> }
   | { action: string; params?: Record<string, DynamicValue> };
 
 /**
- * Action error handler
+ * Action success handler — a single step, or a list of steps run in order.
  */
-export type ActionOnError =
+export type ActionOnSuccess = ActionOnSuccessStep | ActionOnSuccessStep[];
+
+/**
+ * A single error handler step
+ */
+export type ActionOnErrorStep =
   | { set: Record<string, unknown> }
   | { action: string; params?: Record<string, DynamicValue> };
+
+/**
+ * Action error handler — a single step, or a list of steps run in order.
+ */
+export type ActionOnError = ActionOnErrorStep | ActionOnErrorStep[];
 
 /**
  * Action binding — maps an event to an action invocation.
@@ -43,9 +53,9 @@ export interface ActionBinding {
   params?: Record<string, DynamicValue>;
   /** Confirmation dialog before execution */
   confirm?: ActionConfirm;
-  /** Handler after successful execution */
+  /** Handler steps to run after successful execution */
   onSuccess?: ActionOnSuccess;
-  /** Handler after failed execution */
+  /** Handler steps to run after failed execution */
   onError?: ActionOnError;
   /** Whether to prevent default browser behavior (e.g. navigation on links) */
   preventDefault?: boolean;
@@ -68,9 +78,9 @@ export const ActionConfirmSchema = z.object({
 });
 
 /**
- * Schema for success handlers
+ * Schema for a single success handler step
  */
-export const ActionOnSuccessSchema = z.union([
+export const ActionOnSuccessStepSchema = z.union([
   z.object({ navigate: z.string() }),
   z.object({ set: z.record(z.string(), z.unknown()) }),
   z.object({
@@ -80,14 +90,30 @@ export const ActionOnSuccessSchema = z.union([
 ]);
 
 /**
- * Schema for error handlers
+ * Schema for success handlers — a single step, or a list of steps.
  */
-export const ActionOnErrorSchema = z.union([
+export const ActionOnSuccessSchema = z.union([
+  ActionOnSuccessStepSchema,
+  z.array(ActionOnSuccessStepSchema),
+]);
+
+/**
+ * Schema for a single error handler step
+ */
+export const ActionOnErrorStepSchema = z.union([
   z.object({ set: z.record(z.string(), z.unknown()) }),
   z.object({
     action: z.string(),
     params: z.record(z.string(), DynamicValueSchema).optional(),
   }),
+]);
+
+/**
+ * Schema for error handlers — a single step, or a list of steps.
+ */
+export const ActionOnErrorSchema = z.union([
+  ActionOnErrorStepSchema,
+  z.array(ActionOnErrorStepSchema),
 ]);
 
 /**
@@ -200,42 +226,84 @@ export interface ActionExecutionContext {
 }
 
 /**
+ * Context needed to run a single success or error step
+ */
+type ActionStepContext = Pick<
+  ActionExecutionContext,
+  "setState" | "navigate" | "executeAction"
+>;
+
+/**
+ * Normalize a handler into the ordered list of steps to run
+ */
+function toSteps<TStep>(handler: TStep | TStep[]): TStep[] {
+  return Array.isArray(handler) ? handler : [handler];
+}
+
+/**
+ * Run a single success handler step
+ */
+async function runOnSuccessStep(
+  step: ActionOnSuccessStep,
+  ctx: ActionStepContext,
+): Promise<void> {
+  if ("navigate" in step) {
+    ctx.navigate?.(step.navigate);
+  } else if ("set" in step) {
+    for (const [path, value] of Object.entries(step.set)) {
+      ctx.setState(path, value);
+    }
+  } else if (ctx.executeAction) {
+    await ctx.executeAction(step);
+  }
+}
+
+/**
+ * Run a single error handler step, resolving `$error.message` in `set` values
+ * to the thrown error's message
+ */
+async function runOnErrorStep(
+  step: ActionOnErrorStep,
+  error: unknown,
+  ctx: ActionStepContext,
+): Promise<void> {
+  if ("set" in step) {
+    for (const [path, value] of Object.entries(step.set)) {
+      // Replace $error.message with actual error
+      const resolvedValue =
+        typeof value === "string" && value === "$error.message"
+          ? (error as Error).message
+          : value;
+      ctx.setState(path, resolvedValue);
+    }
+  } else if (ctx.executeAction) {
+    await ctx.executeAction(step);
+  }
+}
+
+/**
  * Execute an action with all callbacks
  */
 export async function executeAction(
   ctx: ActionExecutionContext,
 ): Promise<void> {
   const { action, handler, setState, navigate, executeAction } = ctx;
+  const stepContext: ActionStepContext = { setState, navigate, executeAction };
 
   try {
     await handler(action.params);
 
-    // Handle success
+    // Handle success, running one step or a list of steps in order
     if (action.onSuccess) {
-      if ("navigate" in action.onSuccess && navigate) {
-        navigate(action.onSuccess.navigate);
-      } else if ("set" in action.onSuccess) {
-        for (const [path, value] of Object.entries(action.onSuccess.set)) {
-          setState(path, value);
-        }
-      } else if ("action" in action.onSuccess && executeAction) {
-        await executeAction(action.onSuccess);
+      for (const step of toSteps(action.onSuccess)) {
+        await runOnSuccessStep(step, stepContext);
       }
     }
   } catch (error) {
-    // Handle error
+    // Handle error, running one step or a list of steps in order
     if (action.onError) {
-      if ("set" in action.onError) {
-        for (const [path, value] of Object.entries(action.onError.set)) {
-          // Replace $error.message with actual error
-          const resolvedValue =
-            typeof value === "string" && value === "$error.message"
-              ? (error as Error).message
-              : value;
-          setState(path, resolvedValue);
-        }
-      } else if ("action" in action.onError && executeAction) {
-        await executeAction(action.onError);
+      for (const step of toSteps(action.onError)) {
+        await runOnErrorStep(step, error, stepContext);
       }
     } else {
       throw error;
