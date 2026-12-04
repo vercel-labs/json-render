@@ -156,14 +156,16 @@ public struct ActionExecutionContext {
     public var handler: ActionHandler
     public var setState: (String, JSONValue) -> Void
     public var navigate: ((String) -> Void)?
-    public var executeAction: ((ActionBinding) async -> Void)?
+    /// Runs another action binding. A step that throws reaches the enclosing
+    /// handler's `onError` steps, the way core's `executeAction` propagates.
+    public var executeAction: ((ActionBinding) async throws -> Void)?
 
     public init(
         action: ResolvedAction,
         handler: @escaping ActionHandler,
         setState: @escaping (String, JSONValue) -> Void,
         navigate: ((String) -> Void)? = nil,
-        executeAction: ((ActionBinding) async -> Void)? = nil
+        executeAction: ((ActionBinding) async throws -> Void)? = nil
     ) {
         self.action = action
         self.handler = handler
@@ -173,37 +175,86 @@ public struct ActionExecutionContext {
     }
 }
 
-/// Runs a handler and then its `onSuccess` or `onError` handler. Errors are
-/// rethrown when the binding has no `onError`, the same way core behaves.
+extension ActionOnSuccess {
+    /// The ordered steps this handler runs, normalizing a single step and a
+    /// list of steps the way core's `toSteps` does.
+    public var steps: [ActionOnSuccessStep] {
+        switch self {
+        case .actionOnSuccessStep(let step):
+            return [step]
+        case .array(let steps):
+            return steps
+        }
+    }
+}
+
+extension ActionOnError {
+    /// The ordered steps this handler runs, normalizing a single step and a
+    /// list of steps the way core's `toSteps` does.
+    public var steps: [ActionOnErrorStep] {
+        switch self {
+        case .actionOnErrorStep(let step):
+            return [step]
+        case .array(let steps):
+            return steps
+        }
+    }
+}
+
+/// Runs one success step: `navigate`, `set`, or a chained action.
+func runOnSuccessStep(_ step: ActionOnSuccessStep, context: ActionExecutionContext) async throws {
+    switch step {
+    case .navigate(let path):
+        context.navigate?(path)
+    case .set(let values):
+        for (path, value) in values {
+            context.setState(path, value)
+        }
+    case .action(let chained):
+        try await context.executeAction?(ActionBinding(action: chained.action, params: chained.params))
+    }
+}
+
+/// Runs one error step, resolving a `$error.message` value to the thrown
+/// error's message.
+func runOnErrorStep(
+    _ step: ActionOnErrorStep,
+    error: Error,
+    context: ActionExecutionContext
+) async throws {
+    switch step {
+    case .set(let values):
+        for (path, value) in values {
+            let resolved: JSONValue
+            if value == .string("$error.message") {
+                resolved = .string(error.localizedDescription)
+            } else {
+                resolved = value
+            }
+            context.setState(path, resolved)
+        }
+    case .action(let chained):
+        try await context.executeAction?(ActionBinding(action: chained.action, params: chained.params))
+    }
+}
+
+/// Runs a handler and then its `onSuccess` or `onError` steps, in order.
+///
+/// A single step and a list of steps take the same path, matching core's
+/// `toSteps`. A step that throws stops the remaining success steps and runs the
+/// error steps; a throwing error step propagates. Errors are rethrown when the
+/// binding has no `onError`, the same way core behaves.
 public func executeAction(_ context: ActionExecutionContext) async throws {
     do {
         try await context.handler(context.action.params)
         guard let onSuccess = context.action.onSuccess else { return }
-        switch onSuccess {
-        case .navigate(let path):
-            context.navigate?(path)
-        case .set(let values):
-            for (path, value) in values {
-                context.setState(path, value)
-            }
-        case .action(let chained):
-            await context.executeAction?(ActionBinding(action: chained.action, params: chained.params))
+        for step in onSuccess.steps {
+            try await runOnSuccessStep(step, context: context)
         }
     } catch {
         guard let onError = context.action.onError else { throw error }
-        switch onError {
-        case .set(let values):
-            for (path, value) in values {
-                let resolved: JSONValue
-                if value == .string("$error.message") {
-                    resolved = .string(error.localizedDescription)
-                } else {
-                    resolved = value
-                }
-                context.setState(path, resolved)
-            }
-        case .action(let chained):
-            await context.executeAction?(ActionBinding(action: chained.action, params: chained.params))
+        for step in onError.steps {
+            try await runOnErrorStep(step, error: error, context: context)
         }
     }
 }
@@ -265,7 +316,23 @@ public final class ActionDispatcher: @unchecked Sendable {
     }
 
     /// Resolves and runs one binding.
+    ///
+    /// A failure the binding does not handle is logged, so a spec cannot
+    /// unbalance the host.
     public func dispatch(_ binding: ActionBinding, resolvedParams: [String: JSONValue]? = nil) async {
+        do {
+            try await perform(binding, resolvedParams: resolvedParams)
+        } catch {
+            JSONRenderLog.warn("Action \"\(binding.action)\" failed: \(error.localizedDescription)")
+        }
+    }
+
+    /// Resolves and runs one binding, letting a failure reach the caller.
+    ///
+    /// Chained `onSuccess` and `onError` steps run through this path, so a step
+    /// that throws stops the remaining success steps and hands the error to the
+    /// enclosing `onError` handler.
+    func perform(_ binding: ActionBinding, resolvedParams: [String: JSONValue]? = nil) async throws {
         let resolved = resolveAction(binding, stateModel: store.snapshot, resolvedParams: resolvedParams)
 
         if let confirm = resolved.confirm, let requestConfirmation {
@@ -274,11 +341,20 @@ public final class ActionDispatcher: @unchecked Sendable {
         }
 
         onDispatch?(resolved)
-        await run(resolved)
+        try await runAction(resolved)
     }
 
-    /// Runs an already resolved action.
+    /// Runs an already resolved action. A failure the action does not handle is
+    /// logged.
     public func run(_ resolved: ResolvedAction) async {
+        do {
+            try await runAction(resolved)
+        } catch {
+            JSONRenderLog.warn("Action \"\(resolved.action)\" failed: \(error.localizedDescription)")
+        }
+    }
+
+    private func runAction(_ resolved: ResolvedAction) async throws {
         if runBuiltIn(resolved) { return }
 
         guard let handler = handlers[resolved.action] else {
@@ -298,15 +374,11 @@ public final class ActionDispatcher: @unchecked Sendable {
                 }
             },
             executeAction: { [weak self] binding in
-                await self?.dispatch(binding)
+                try await self?.perform(binding)
             }
         )
 
-        do {
-            try await executeAction(context)
-        } catch {
-            JSONRenderLog.warn("Action \"\(resolved.action)\" failed: \(error.localizedDescription)")
-        }
+        try await executeAction(context)
     }
 
     /// Whether a value fits the state write limits.
