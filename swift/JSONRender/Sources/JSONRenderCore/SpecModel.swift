@@ -501,7 +501,7 @@ public struct ActionConfirm: Codable, Equatable, Sendable {
 }
 
 /// Generated from packages/core (inline object type).
-public struct ActionOnSuccessAction: Codable, Equatable, Sendable {
+public struct ActionOnSuccessStepAction: Codable, Equatable, Sendable {
     public var action: String
     public var params: [String: DynamicValue]?
 
@@ -529,10 +529,10 @@ public struct ActionOnSuccessAction: Codable, Equatable, Sendable {
 }
 
 /// Generated from packages/core (union type).
-public indirect enum ActionOnSuccess: Codable, Equatable, Sendable {
+public indirect enum ActionOnSuccessStep: Codable, Equatable, Sendable {
     case navigate(String)
     case set([String: JSONValue])
-    case action(ActionOnSuccessAction)
+    case action(ActionOnSuccessStepAction)
 
     public init(from decoder: Decoder) throws {
         if let container = try? decoder.container(keyedBy: DynamicCodingKey.self) {
@@ -545,14 +545,14 @@ public indirect enum ActionOnSuccess: Codable, Equatable, Sendable {
                 return
             }
             if container.contains(DynamicCodingKey("action")) {
-                self = .action(try ActionOnSuccessAction(from: decoder))
+                self = .action(try ActionOnSuccessStepAction(from: decoder))
                 return
             }
         }
         let single = try decoder.singleValueContainer()
         throw DecodingError.dataCorruptedError(
             in: single,
-            debugDescription: "ActionOnSuccess does not match any known shape"
+            debugDescription: "ActionOnSuccessStep does not match any known shape"
         )
     }
 
@@ -570,8 +570,41 @@ public indirect enum ActionOnSuccess: Codable, Equatable, Sendable {
     }
 }
 
+/// Generated from packages/core (union type).
+public indirect enum ActionOnSuccess: Codable, Equatable, Sendable {
+    case actionOnSuccessStep(ActionOnSuccessStep)
+    case array([ActionOnSuccessStep])
+
+    public init(from decoder: Decoder) throws {
+        let single = try decoder.singleValueContainer()
+        if let value = try? single.decode(ActionOnSuccessStep.self) {
+            self = .actionOnSuccessStep(value)
+            return
+        }
+        if let value = try? single.decode([ActionOnSuccessStep].self) {
+            self = .array(value)
+            return
+        }
+        throw DecodingError.dataCorruptedError(
+            in: single,
+            debugDescription: "ActionOnSuccess does not match any known shape"
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case .actionOnSuccessStep(let value):
+            var container = encoder.singleValueContainer()
+            try container.encode(value)
+        case .array(let value):
+            var container = encoder.singleValueContainer()
+            try container.encode(value)
+        }
+    }
+}
+
 /// Generated from packages/core (inline object type).
-public struct ActionOnErrorAction: Codable, Equatable, Sendable {
+public struct ActionOnErrorStepAction: Codable, Equatable, Sendable {
     public var action: String
     public var params: [String: DynamicValue]?
 
@@ -599,9 +632,9 @@ public struct ActionOnErrorAction: Codable, Equatable, Sendable {
 }
 
 /// Generated from packages/core (union type).
-public indirect enum ActionOnError: Codable, Equatable, Sendable {
+public indirect enum ActionOnErrorStep: Codable, Equatable, Sendable {
     case set([String: JSONValue])
-    case action(ActionOnErrorAction)
+    case action(ActionOnErrorStepAction)
 
     public init(from decoder: Decoder) throws {
         if let container = try? decoder.container(keyedBy: DynamicCodingKey.self) {
@@ -610,14 +643,14 @@ public indirect enum ActionOnError: Codable, Equatable, Sendable {
                 return
             }
             if container.contains(DynamicCodingKey("action")) {
-                self = .action(try ActionOnErrorAction(from: decoder))
+                self = .action(try ActionOnErrorStepAction(from: decoder))
                 return
             }
         }
         let single = try decoder.singleValueContainer()
         throw DecodingError.dataCorruptedError(
             in: single,
-            debugDescription: "ActionOnError does not match any known shape"
+            debugDescription: "ActionOnErrorStep does not match any known shape"
         )
     }
 
@@ -628,6 +661,39 @@ public indirect enum ActionOnError: Codable, Equatable, Sendable {
             try container.encode(value, forKey: DynamicCodingKey("set"))
         case .action(let value):
             try value.encode(to: encoder)
+        }
+    }
+}
+
+/// Generated from packages/core (union type).
+public indirect enum ActionOnError: Codable, Equatable, Sendable {
+    case actionOnErrorStep(ActionOnErrorStep)
+    case array([ActionOnErrorStep])
+
+    public init(from decoder: Decoder) throws {
+        let single = try decoder.singleValueContainer()
+        if let value = try? single.decode(ActionOnErrorStep.self) {
+            self = .actionOnErrorStep(value)
+            return
+        }
+        if let value = try? single.decode([ActionOnErrorStep].self) {
+            self = .array(value)
+            return
+        }
+        throw DecodingError.dataCorruptedError(
+            in: single,
+            debugDescription: "ActionOnError does not match any known shape"
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case .actionOnErrorStep(let value):
+            var container = encoder.singleValueContainer()
+            try container.encode(value)
+        case .array(let value):
+            var container = encoder.singleValueContainer()
+            try container.encode(value)
         }
     }
 }
