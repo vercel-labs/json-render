@@ -19,6 +19,24 @@ import {
 import type { ComponentRenderProps } from "../renderer";
 import type { ComponentRegistry } from "../renderer";
 import type { StandardComponentProps } from "../catalog";
+import { sanitizeHref } from "../href";
+
+/**
+ * Sanitize a spec-provided `href` and warn when an unsafe scheme is dropped.
+ * Empty values mean "no link" and do not warn.
+ */
+function safeHref(
+  href: string | null | undefined,
+  elementType: string,
+): string | undefined {
+  const safe = sanitizeHref(href);
+  if (safe === undefined && typeof href === "string" && href.trim()) {
+    console.warn(
+      `[json-render/react-email] Blocked unsafe href on "${elementType}" element; only http, https, mailto, tel, and sms links are rendered`,
+    );
+  }
+  return safe;
+}
 
 // =============================================================================
 // Document Structure
@@ -69,7 +87,14 @@ function SectionComponent({
 }: ComponentRenderProps<StandardComponentProps<"Section">>) {
   const p = element.props;
 
-  return <EmailSection style={p.style ?? undefined}>{children}</EmailSection>;
+  return (
+    <EmailSection
+      style={p.style ?? undefined}
+      className={p.className ?? undefined}
+    >
+      {children}
+    </EmailSection>
+  );
 }
 
 function RowComponent({
@@ -87,7 +112,14 @@ function ColumnComponent({
 }: ComponentRenderProps<StandardComponentProps<"Column">>) {
   const p = element.props;
 
-  return <EmailColumn style={p.style ?? undefined}>{children}</EmailColumn>;
+  return (
+    <EmailColumn
+      style={p.style ?? undefined}
+      className={p.className ?? undefined}
+    >
+      {children}
+    </EmailColumn>
+  );
 }
 
 // =============================================================================
@@ -120,7 +152,7 @@ function LinkComponent({
   const p = element.props;
 
   return (
-    <EmailLink href={p.href} style={p.style ?? undefined}>
+    <EmailLink href={safeHref(p.href, "Link")} style={p.style ?? undefined}>
       {p.text}
     </EmailLink>
   );
@@ -132,7 +164,7 @@ function ButtonComponent({
   const p = element.props;
 
   return (
-    <EmailButton href={p.href} style={p.style ?? undefined}>
+    <EmailButton href={safeHref(p.href, "Button")} style={p.style ?? undefined}>
       {p.text}
     </EmailButton>
   );
@@ -143,15 +175,19 @@ function ImageComponent({
 }: ComponentRenderProps<StandardComponentProps<"Image">>) {
   const p = element.props;
 
-  return (
+  const img = (
     <EmailImg
       src={p.src}
       alt={p.alt ?? undefined}
       width={p.width ?? undefined}
       height={p.height ?? undefined}
       style={p.style ?? undefined}
+      className={p.className ?? undefined}
     />
   );
+
+  const href = safeHref(p.href, "Image");
+  return href ? <EmailLink href={href}>{img}</EmailLink> : img;
 }
 
 function HrComponent({
