@@ -97,6 +97,48 @@ describe("MCP tool result formats", () => {
     expect(result.current.spec).toEqual(spec);
   });
 
+  it("prefers a structured spec over non-UI JSON in the text block", async () => {
+    const { result } = renderHook(() => useJsonRenderApp());
+
+    await act(async () => {
+      sessions[0]?.ontoolresult?.({
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              root: "workspace",
+              elements: { workspace: { kind: "directory" } },
+            }),
+          },
+        ],
+        structuredContent: { spec },
+      });
+    });
+
+    expect(result.current.spec).toEqual(spec);
+    expect(result.current.loading).toBe(false);
+  });
+
+  it("ignores non-UI JSON in the text block without structured content", async () => {
+    const { result } = renderHook(() => useJsonRenderApp());
+
+    await act(async () => {
+      sessions[0]?.ontoolresult?.({
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              root: "workspace",
+              elements: { workspace: { kind: "directory" } },
+            }),
+          },
+        ],
+      });
+    });
+
+    expect(result.current.spec).toBeNull();
+  });
+
   it("keeps the current spec when a failed tool returns structured data", async () => {
     const { result } = renderHook(() => useJsonRenderApp());
     await act(async () => {
