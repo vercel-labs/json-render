@@ -171,11 +171,14 @@ schema.createCatalog = function createRuntimeCatalog<
     const state = stateShape.safeParse(input);
     if (!result.success) {
       if (state.success) return result;
-      // `validateGeneration` already ran with `options`, so keep its issues and
-      // add the `state` issues instead of re-parsing the whole input without
-      // `options`: dropping them would report valid custom directive
-      // expressions as prop errors. For inputs that do not rely on `options`
-      // the combined paths match the public `zodSchema()`.
+      // A non-object input already fails once at the root, so parsing it for
+      // `state` would only duplicate that issue.
+      if (typeof input !== "object" || input === null || Array.isArray(input)) {
+        return result;
+      }
+      // Keep the issues from the directive-aware parse and append the `state`
+      // issues; re-parsing without `options` would flag valid custom
+      // directive expressions as prop errors.
       const generationIssues = result.error?.issues ?? [];
       return {
         success: false,

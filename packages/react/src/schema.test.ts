@@ -201,6 +201,16 @@ describe("React catalog runtime state", () => {
       issuePaths(parsed.error!.issues),
     );
     expect(issuePaths(validated.error!.issues)).toEqual([["root"], ["state"]]);
+
+    // Non-object input fails once at the root, so the `state` pass must not
+    // duplicate that issue.
+    for (const raw of [null, 42, "spec", []]) {
+      const rawValidated = catalog.validate(raw);
+      const rawParsed = catalog.zodSchema().safeParse(raw);
+      expect(issuePaths(rawValidated.error!.issues)).toEqual(
+        issuePaths(rawParsed.error!.issues),
+      );
+    }
   });
 
   it("keeps custom directives valid when state and another field fail", () => {
@@ -253,8 +263,8 @@ describe("React catalog runtime state", () => {
 
     const validated = catalog.validate(input, { directives: [format] });
     expect(validated.success).toBe(false);
-    expect(issuePaths(validated.error!.issues)).toContainEqual(["root"]);
-    expect(issuePaths(validated.error!.issues)).toContainEqual(["state"]);
-    expect(issuePaths(validated.error!.issues)).not.toContainEqual(propPath);
+    // Only the real `root` and `state` issues remain: the registered `$format`
+    // directive prop is not re-parsed as a plain prop.
+    expect(issuePaths(validated.error!.issues)).toEqual([["root"], ["state"]]);
   });
 });
