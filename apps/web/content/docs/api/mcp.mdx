@@ -31,14 +31,14 @@ MCP Apps let MCP servers return interactive HTML UIs that render directly inside
 
 ### createMcpApp
 
-Create a fully-configured MCP server. This is the main entry point.
+Create a fully-configured MCP server. This is the main entry point. Returns a `Promise<McpServer>` that resolves once the tool and UI resource are registered, so await it before connecting a transport.
 
 ```typescript
 import { createMcpApp } from "@json-render/mcp";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import fs from "node:fs";
 
-const server = createMcpApp({
+const server = await createMcpApp({
   name: "My Dashboard",
   version: "1.0.0",
   catalog: myCatalog,
@@ -89,12 +89,12 @@ await server.connect(new StdioServerTransport());
 
 ### registerJsonRenderTool
 
-Register a json-render tool on an existing `McpServer`. Use this when you need to add json-render to a server that has other tools.
+Register a json-render tool on an existing `McpServer`. Use this when you need to add json-render to a server that has other tools. Returns a `Promise<void>`, so await it before connecting a transport.
 
 ```typescript
 import { registerJsonRenderTool } from "@json-render/mcp";
 
-registerJsonRenderTool(server, {
+await registerJsonRenderTool(server, {
   catalog,
   name: "render-ui",
   title: "Render UI",
@@ -105,12 +105,12 @@ registerJsonRenderTool(server, {
 
 ### registerJsonRenderResource
 
-Register the UI resource that serves the bundled HTML.
+Register the UI resource that serves the bundled HTML. Returns a `Promise<void>`, so await it before connecting a transport.
 
 ```typescript
 import { registerJsonRenderResource } from "@json-render/mcp";
 
-registerJsonRenderResource(server, {
+await registerJsonRenderResource(server, {
   resourceUri: "ui://render-ui/view.html",
   html: bundledHtml,
 });

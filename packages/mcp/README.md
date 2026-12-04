@@ -107,11 +107,11 @@ Creates a fully-configured `McpServer` with a json-render tool and UI resource. 
 
 #### `registerJsonRenderTool(server, options)`
 
-Register a json-render tool on an existing `McpServer`.
+Register a json-render tool on an existing `McpServer`. Returns a `Promise<void>` that resolves once the tool is registered.
 
 #### `registerJsonRenderResource(server, options)`
 
-Register a json-render UI resource on an existing `McpServer`.
+Register a json-render UI resource on an existing `McpServer`. Returns a `Promise<void>` that resolves once the resource is registered.
 
 ### Client Side (`@json-render/mcp/app`)
 
