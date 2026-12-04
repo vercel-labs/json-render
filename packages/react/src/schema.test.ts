@@ -22,6 +22,9 @@ const spec = {
   },
 };
 
+type Expect<T extends true> = T;
+type IsAssignable<A, B> = [A] extends [B] ? true : false;
+
 describe("React catalog runtime state", () => {
   it("preserves initial state through validation and the public Zod schema", () => {
     const catalog = defineCatalog(schema, catalogData);
@@ -151,5 +154,48 @@ describe("React catalog runtime state", () => {
     expect(derivedCatalog.schema).toBe(derived);
     expect(derivedCatalog.validate(input)).toEqual(catalog.validate(input));
     expect(derivedCatalog.zodSchema().parse(input)).toEqual(input);
+  });
+
+  it("types the optional state on validate and zodSchema output", () => {
+    const catalog = defineCatalog(schema, { components: {}, actions: {} });
+    const input = { root: "root", elements: {}, state: { count: 1 } };
+
+    const validated = catalog.validate(input);
+    const parsed = catalog.zodSchema().parse(input);
+
+    // Compile-time assertion: both outputs expose the optional state record.
+    // These index accesses stop compiling (TS2339) if `state` is missing.
+    type RuntimeSpec = NonNullable<ReturnType<typeof catalog.validate>["data"]>;
+    type _StateIsOptionalRecord = Expect<
+      IsAssignable<RuntimeSpec["state"], Record<string, unknown> | undefined>
+    >;
+    const stateIsOptionalRecord: _StateIsOptionalRecord = true;
+
+    const validatedState: Record<string, unknown> | undefined =
+      validated.data?.state;
+    const parsedState: Record<string, unknown> | undefined = parsed.state;
+
+    expect(stateIsOptionalRecord).toBe(true);
+    expect(validatedState).toEqual({ count: 1 });
+    expect(parsedState).toEqual({ count: 1 });
+  });
+
+  it("reports state errors alongside root errors", () => {
+    const catalog = defineCatalog(schema, catalogData);
+    const input = { ...spec, root: 42, state: null };
+
+    const validated = catalog.validate(input);
+    const parsed = catalog.zodSchema().safeParse(input);
+    const issuePaths = (issues: readonly { path: PropertyKey[] }[]) =>
+      issues.map((issue) => issue.path);
+
+    expect(validated.success).toBe(false);
+    expect(parsed.success).toBe(false);
+    expect(validated.error).toBeDefined();
+    expect(parsed.error).toBeDefined();
+    expect(issuePaths(validated.error!.issues)).toEqual(
+      issuePaths(parsed.error!.issues),
+    );
+    expect(issuePaths(validated.error!.issues)).toEqual([["root"], ["state"]]);
   });
 });
