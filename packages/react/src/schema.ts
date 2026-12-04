@@ -1,4 +1,5 @@
-import { defineSchema } from "@json-render/core";
+import { defineSchema, type Catalog } from "@json-render/core";
+import type { ZodObject } from "zod";
 
 /**
  * The schema for @json-render/react
@@ -99,6 +100,51 @@ export const schema = defineSchema(
     ],
   },
 );
+
+// The runtime spec accepts optional initial state. Structured generation keeps
+// the original definition, so `jsonSchema()` and `prompt()` are unchanged;
+// only validation learns about the optional `state` object.
+const stateShape = defineSchema((s) => ({
+  spec: s.object({
+    state: { ...s.record(s.any()), ...s.optional() },
+  }),
+  catalog: s.object({}),
+}))
+  .createCatalog({})
+  .zodSchema() as ZodObject;
+
+const createGenerationCatalog = schema.createCatalog;
+
+schema.createCatalog = function createRuntimeCatalog<
+  TCatalog extends Parameters<typeof createGenerationCatalog>[0],
+>(this: ReactSchema, data: TCatalog) {
+  const catalog = createGenerationCatalog.call(
+    this,
+    data,
+  ) as unknown as Catalog<typeof schema.definition, TCatalog>;
+  // A schema built from a custom definition owns its own state handling.
+  if (this.definition !== schema.definition) return catalog;
+
+  const generationSchema = catalog.zodSchema() as unknown as ZodObject;
+  let runtimeSchema: ZodObject | undefined;
+  const getRuntimeSchema = () =>
+    (runtimeSchema ??= generationSchema.extend(stateShape.shape));
+  const validateGeneration = catalog.validate;
+
+  catalog.validate = (input, options) => {
+    const result = validateGeneration(input, options);
+    if (!result.success) return result;
+    const data = result.data;
+    if (!data) return result;
+    const state = stateShape.safeParse(input);
+    if (!state.success) return { success: false, error: state.error };
+    if (!("state" in state.data)) return result;
+    return { success: true, data: { ...data, state: state.data.state } };
+  };
+
+  catalog.zodSchema = getRuntimeSchema as unknown as typeof catalog.zodSchema;
+  return catalog;
+};
 
 /**
  * Type for the React schema
