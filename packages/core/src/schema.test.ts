@@ -544,6 +544,30 @@ describe("catalog.prompt", () => {
     expect(prompt).toContain("DYNAMIC PROPS:");
     expect(prompt).toContain("RULES:");
   });
+
+  it("documents $value conditions and directive comparison operands", () => {
+    const catalog = defineCatalog(testSchema, {
+      components: {
+        Text: {
+          props: z.object({ content: z.string() }),
+          description: "",
+          slots: [],
+        },
+      },
+      actions: {},
+    });
+    const scale = defineDirective({
+      name: "$scale",
+      schema: z.object({ $scale: z.number(), arg: z.number().optional() }),
+      resolve: (value) => value,
+    });
+
+    const prompt = catalog.prompt({ directives: [scale] });
+
+    expect(prompt).toContain('"$value": <expression>');
+    expect(prompt).toContain("Comparison operands");
+    expect(prompt).toContain('{ "$scale": ... }');
+  });
 });
 
 // =============================================================================

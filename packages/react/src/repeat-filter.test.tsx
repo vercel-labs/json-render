@@ -236,4 +236,34 @@ describe("per-item filters evaluate inside the repeat item scope", () => {
     const texts = screen.getAllByTestId("text").map((n) => n.textContent);
     expect(texts).toEqual(["Auth flow", "Dark mode"]);
   });
+
+  it("keeps a literal operand's nested $item in the container gate", () => {
+    mount({
+      root: "column",
+      state: { tasks, showTasks: true },
+      elements: {
+        column: {
+          type: "Stack",
+          props: {},
+          repeat: { statePath: "/tasks", key: "id" },
+          visible: {
+            $state: "/showTasks",
+            eq: { note: { $item: "qty" } },
+          },
+          children: ["card"],
+        },
+        card: {
+          type: "Text",
+          props: { text: { $item: "title" } },
+          children: [],
+        },
+      },
+    });
+
+    // The comparison is a literal object, so it is false for every row and
+    // the container gate hides the whole section instead of rendering an
+    // empty list shell.
+    expect(screen.queryAllByTestId("stack")).toHaveLength(0);
+    expect(screen.queryAllByTestId("text")).toHaveLength(0);
+  });
 });

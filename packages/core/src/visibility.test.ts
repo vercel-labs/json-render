@@ -935,6 +935,63 @@ describe("conditionUsesItemScope with $value", () => {
       false,
     );
   });
+
+  it("follows resolvePropValue's dispatch order for mixed expression keys", () => {
+    // `$cond` resolves before `$template`, so the item-reading branch is the
+    // one resolution evaluates and the unused template is ignored.
+    expect(
+      conditionUsesItemScope({
+        $value: {
+          $cond: true,
+          $then: { $item: "qty" },
+          $else: 0,
+          $template: "unused",
+        },
+        gt: 0,
+      }),
+    ).toBe(true);
+    expect(
+      conditionUsesItemScope({
+        $value: {
+          $template: "unused",
+          $cond: true,
+          $then: { $item: "qty" },
+          $else: 0,
+        },
+        gt: 0,
+      }),
+    ).toBe(true);
+
+    // The reverse: state resolves before `$template`, so an item-reading
+    // template that resolution never interpolates does not count.
+    expect(
+      conditionUsesItemScope({
+        $value: { $template: "${qty}", $state: "/qty" },
+        gt: 0,
+      }),
+    ).toBe(false);
+    // `$computed` resolves before `$template` too.
+    expect(
+      conditionUsesItemScope({
+        $value: {
+          $computed: "pick",
+          args: { value: { $state: "/n" } },
+          $template: "${qty}",
+        },
+        gt: 0,
+      }),
+    ).toBe(false);
+    expect(
+      conditionUsesItemScope({
+        $value: {
+          $computed: "pick",
+          args: { value: { $item: "qty" } },
+          $template: "${/n}",
+        },
+        gt: 0,
+      }),
+    ).toBe(true);
+  });
 });
 
 describe("conditionUsesItemScope with comparison operands", () => {
@@ -972,6 +1029,27 @@ describe("conditionUsesItemScope with comparison operands", () => {
     expect(
       conditionUsesItemScope({ $value: { $template: "total ${/n}" }, eq: "2" }),
     ).toBe(false);
+  });
+
+  it("ignores a $item key nested inside a literal operand object", () => {
+    const condition = {
+      $state: "/show",
+      eq: { note: { $item: "qty" } },
+    } as never;
+    expect(conditionUsesItemScope(condition)).toBe(false);
+    expect(splitRepeatVisibility(condition)).toEqual({
+      container: condition,
+      itemFilter: undefined,
+    });
+  });
+
+  it("still follows a $item nested inside an evaluated operand expression", () => {
+    expect(
+      conditionUsesItemScope({
+        $state: "/n",
+        eq: { $computed: "pick", args: { value: { $item: "qty" } } },
+      }),
+    ).toBe(true);
   });
 });
 

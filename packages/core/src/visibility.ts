@@ -151,32 +151,83 @@ function templateUsesItemScope(template: string): boolean {
 
 /**
  * True when a prop expression reads the repeat-item scope (`$item`, `$index`,
- * `$bindItem`, or an item-relative `${field}` template) anywhere inside it.
+ * `$bindItem`, or an item-relative `${field}` template) where resolution
+ * actually evaluates it.
+ *
+ * Only the parts resolution visits are walked, in the same order
+ * `resolvePropValue` dispatches on them: `$state` and `$bindState` return
+ * before their other keys are read, `$computed` resolves `args`, `$cond`
+ * evaluates its condition and one branch, and `$template` interpolates only
+ * when no earlier shape matched. A plain object is resolved member by member,
+ * so its values are walked.
  */
-function expressionUsesItemScope(value: unknown): boolean {
-  if (Array.isArray(value)) return value.some(expressionUsesItemScope);
+function expressionUsesItemScope(
+  value: unknown,
+  directives?: DirectiveRegistry,
+): boolean {
+  if (Array.isArray(value)) {
+    return value.some((item) => expressionUsesItemScope(item, directives));
+  }
   if (typeof value !== "object" || value === null) return false;
   const record = value as Record<string, unknown>;
-  if (
-    typeof record.$template === "string" &&
-    templateUsesItemScope(record.$template)
-  ) {
-    return true;
+  // The checks below follow `resolvePropValue`'s dispatch order: the first
+  // shape it recognizes decides the expression, so keys it never reads
+  // cannot make the expression item-scoped. `{ $cond, $then, $else,
+  // $template }` resolves the condition and ignores `$template`, while
+  // `{ $template, $state }` reads state and never interpolates.
+  if (typeof record.$state === "string") return false;
+  if (typeof record.$item === "string") return true;
+  if (record.$index === true) return true;
+  if (typeof record.$bindState === "string") return false;
+  if (typeof record.$bindItem === "string") return true;
+  if ("$cond" in record && "$then" in record && "$else" in record) {
+    return (
+      conditionUsesItemScope(record.$cond as VisibilityCondition, directives) ||
+      expressionUsesItemScope(record.$then, directives) ||
+      expressionUsesItemScope(record.$else, directives)
+    );
   }
-  return Object.entries(record).some(
-    ([key, child]) =>
-      key === "$item" ||
-      key === "$index" ||
-      key === "$bindItem" ||
-      expressionUsesItemScope(child),
+  if (typeof record.$computed === "string") {
+    const args = record.args;
+    if (typeof args !== "object" || args === null || Array.isArray(args)) {
+      return false;
+    }
+    return Object.values(args).some((arg) =>
+      expressionUsesItemScope(arg, directives),
+    );
+  }
+  if (typeof record.$template === "string") {
+    return templateUsesItemScope(record.$template);
+  }
+  return Object.values(record).some((child) =>
+    expressionUsesItemScope(child, directives),
+  );
+}
+
+/**
+ * True when an `eq` / `neq` operand is a prop expression that reads the item
+ * scope. A literal operand is returned unchanged by evaluation, so it is
+ * never item-scoped even when a nested value uses a `$` key.
+ */
+function operandUsesItemScope(
+  value: unknown,
+  directives?: DirectiveRegistry,
+): boolean {
+  return (
+    isPropExpression(value, directives) &&
+    expressionUsesItemScope(value, directives)
   );
 }
 
 /** True when any comparison operand of a single condition reads the item scope. */
-function operandsUseItemScope(condition: Record<string, unknown>): boolean {
+function operandsUseItemScope(
+  condition: Record<string, unknown>,
+  directives?: DirectiveRegistry,
+): boolean {
   return COMPARISON_OPERAND_KEYS.some(
     (key) =>
-      condition[key] !== undefined && expressionUsesItemScope(condition[key]),
+      condition[key] !== undefined &&
+      operandUsesItemScope(condition[key], directives),
   );
 }
 
@@ -189,23 +240,29 @@ function operandsUseItemScope(condition: Record<string, unknown>): boolean {
  */
 export function conditionUsesItemScope(
   condition: VisibilityCondition | undefined,
+  directives?: DirectiveRegistry,
 ): boolean {
   if (condition === undefined || typeof condition === "boolean") return false;
-  if (Array.isArray(condition)) return condition.some(conditionUsesItemScope);
+  if (Array.isArray(condition)) {
+    return condition.some((child) => conditionUsesItemScope(child, directives));
+  }
   if (typeof condition !== "object" || condition === null) return false;
   if ("$item" in condition || "$index" in condition) return true;
-  if ("$value" in condition && expressionUsesItemScope(condition.$value)) {
+  if (
+    "$value" in condition &&
+    expressionUsesItemScope(condition.$value, directives)
+  ) {
     return true;
   }
   if ("$and" in condition)
-    return (condition as { $and: VisibilityCondition[] }).$and.some(
-      conditionUsesItemScope,
+    return (condition as { $and: VisibilityCondition[] }).$and.some((child) =>
+      conditionUsesItemScope(child, directives),
     );
   if ("$or" in condition)
-    return (condition as { $or: VisibilityCondition[] }).$or.some(
-      conditionUsesItemScope,
+    return (condition as { $or: VisibilityCondition[] }).$or.some((child) =>
+      conditionUsesItemScope(child, directives),
     );
-  return operandsUseItemScope(condition as Record<string, unknown>);
+  return operandsUseItemScope(condition as Record<string, unknown>, directives);
 }
 
 /**
@@ -218,16 +275,24 @@ export function conditionUsesItemScope(
  */
 export function splitRepeatVisibility(
   condition: VisibilityCondition | undefined,
+  directives?: DirectiveRegistry,
 ): {
   container: VisibilityCondition | undefined;
   itemFilter: VisibilityCondition | undefined;
 } {
-  if (condition === undefined || !conditionUsesItemScope(condition)) {
+  if (
+    condition === undefined ||
+    !conditionUsesItemScope(condition, directives)
+  ) {
     return { container: condition, itemFilter: undefined };
   }
   const partition = (parts: VisibilityCondition[]) => {
-    const container = parts.filter((part) => !conditionUsesItemScope(part));
-    const item = parts.filter((part) => conditionUsesItemScope(part));
+    const container = parts.filter(
+      (part) => !conditionUsesItemScope(part, directives),
+    );
+    const item = parts.filter((part) =>
+      conditionUsesItemScope(part, directives),
+    );
     return {
       container: container.length > 0 ? { $and: container } : undefined,
       itemFilter: item.length > 0 ? { $and: item } : undefined,

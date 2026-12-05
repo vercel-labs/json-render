@@ -505,7 +505,7 @@ function ReactiveElementRenderer({
   // container itself so a false gate hides the shell, not just the items.
   const repeatVisibility =
     element.repeat !== undefined && repeatScope == null
-      ? splitRepeatVisibility(element.visible)
+      ? splitRepeatVisibility(element.visible, directives)
       : { container: element.visible, itemFilter: undefined };
   const repeatItemFilter = repeatVisibility.itemFilter;
 
@@ -999,7 +999,10 @@ export function JSONUIProvider({
       initialState={initialState}
       onStateChange={onStateChange}
     >
-      <VisibilityProvider>
+      <VisibilityProvider
+        functions={functions ?? EMPTY_FUNCTIONS}
+        directives={directiveRegistry}
+      >
         <ValidationProvider customFunctions={validationFunctions}>
           <ActionProvider handlers={handlers} navigate={navigate}>
             <FunctionsContext.Provider value={functions ?? EMPTY_FUNCTIONS}>
@@ -1314,7 +1317,10 @@ export function createRenderer<
         initialState={state}
         onStateChange={onStateChange}
       >
-        <VisibilityProvider>
+        <VisibilityProvider
+          functions={functions ?? EMPTY_FUNCTIONS}
+          directives={directiveRegistry}
+        >
           <ValidationProvider>
             <ActionProvider handlers={actionHandlers}>
               <FunctionsContext.Provider value={functions ?? EMPTY_FUNCTIONS}>

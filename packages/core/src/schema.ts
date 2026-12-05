@@ -1133,7 +1133,16 @@ Note: state patches appear right after the elements that use them, so the UI fil
     '- `{ "$state": "/path", "neq": "value" }` - visible when state does not equal value',
   );
   lines.push(
+    '- `{ "$value": <expression>, "eq": ... }` - compares the result of any prop expression, for example `{ "$value": { "$item": "qty" }, "gte": 1 }` or `{ "$value": { "$state": "/total" }, "gt": 0 }`',
+  );
+  lines.push(
+    '- `{ "$item": "<field>", ... }` and `{ "$index": true, ... }` - per-item conditions inside a repeat scope; on a repeat container they filter the list',
+  );
+  lines.push(
     '- `{ "$state": "/path", "gt": N }` / `gte` / `lt` / `lte` - numeric comparisons',
+  );
+  lines.push(
+    '- Comparison operands after `eq`, `neq`, `gt`, `gte`, `lt`, or `lte` may be prop expressions such as `{ "$item": "qty" }`, `{ "$state": "/limit" }`, `{ "$template": "${qty}" }`, or `{ "$computed": "fn" }`',
   );
   lines.push(
     "- Use ONE operator per condition (eq, neq, gt, gte, lt, lte). Do not combine multiple operators.",
@@ -1234,6 +1243,10 @@ Note: state patches appear right after the elements that use them, so the UI fil
     lines.push("");
     lines.push(
       "Directives compose: any value field can contain another directive or a $state expression, resolved inside-out.",
+    );
+    const sampleDirective = directives[0]?.name ?? "$directive";
+    lines.push(
+      `Directives can be condition sources and comparison operands: { "$value": { "${sampleDirective}": ... }, "eq": ... } or { "$state": "/total", "gt": { "${sampleDirective}": ... } }.`,
     );
     lines.push("");
   }
