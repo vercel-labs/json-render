@@ -177,6 +177,21 @@ describe("@json-render/react schema", () => {
   });
 });
 
+describe("React default prompt visibility rule", () => {
+  it("names $value alongside $state, $item, and $index as condition sources", () => {
+    const prompt = catalog.prompt();
+    const rule = prompt
+      .split("\n")
+      .find((line) =>
+        line.includes("A visible condition object must use exactly one of"),
+      );
+    expect(rule).toBeDefined();
+    for (const source of ["$state", "$item", "$index", "$value"]) {
+      expect(rule).toContain(source);
+    }
+  });
+});
+
 const catalogData = {
   components: {
     Text: {
