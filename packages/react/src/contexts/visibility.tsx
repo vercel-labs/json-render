@@ -8,6 +8,8 @@ import React, {
 } from "react";
 import {
   evaluateVisibility,
+  type ComputedFunction,
+  type DirectiveRegistry,
   type VisibilityCondition,
   type VisibilityContext as CoreVisibilityContext,
 } from "@json-render/core";
@@ -30,6 +32,10 @@ const VisibilityContext = createContext<VisibilityContextValue | null>(null);
  */
 export interface VisibilityProviderProps {
   children: ReactNode;
+  /** Named functions for `$computed` expressions inside conditions. */
+  functions?: Record<string, ComputedFunction>;
+  /** Custom directives available to condition operands. */
+  directives?: DirectiveRegistry;
 }
 
 /**
@@ -37,14 +43,20 @@ export interface VisibilityProviderProps {
  */
 export function VisibilityProvider({
   children,
+  functions,
+  directives,
 }: VisibilityProviderProps): React.ReactElement {
   const { state } = useStateStore();
 
+  // Conditions can read `$value` and directive operands, so this context
+  // carries the same registries the renderer resolves props with.
   const ctx: CoreVisibilityContext = useMemo(
     () => ({
       stateModel: state,
+      functions,
+      directives,
     }),
-    [state],
+    [state, functions, directives],
   );
 
   const isVisible = useMemo(

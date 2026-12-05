@@ -12,6 +12,8 @@ export type {
   StateCondition,
   ItemCondition,
   IndexCondition,
+  ValueCondition,
+  ComparisonValue,
   SingleCondition,
   AndCondition,
   OrCondition,

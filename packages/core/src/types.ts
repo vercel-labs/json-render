@@ -96,6 +96,22 @@ export interface FlatElement<
 }
 
 /**
+ * Operand of a comparison operator: a number, a prop expression such as
+ * `{ $state }`, `{ $item }`, or `{ $template }`, or a custom directive such as
+ * `{ "$count": ... }`. Custom directives may carry ordinary sibling arguments
+ * (`{ "$scale": 2, arg: 2 }`).
+ *
+ * Resolved at evaluation time against the visibility context. Spec validation
+ * requires either a valid built-in expression shape or at least one
+ * non-reserved `$`-prefixed key, so malformed objects such as
+ * `{ "$index": false }` are rejected there.
+ */
+export type ComparisonValue =
+  | number
+  | { $state: string }
+  | Record<string, unknown>;
+
+/**
  * Shared comparison operators for visibility conditions.
  *
  * Use at most ONE comparison operator per condition. If multiple are
@@ -104,14 +120,17 @@ export interface FlatElement<
  *
  * `not` inverts the final result of whichever operator (or truthiness
  * check) is used.
+ *
+ * `eq`/`neq` accept any value or prop expression; the ordering operators take
+ * a {@link ComparisonValue}.
  */
 type ComparisonOperators = {
   eq?: unknown;
   neq?: unknown;
-  gt?: number | { $state: string };
-  gte?: number | { $state: string };
-  lt?: number | { $state: string };
-  lte?: number | { $state: string };
+  gt?: ComparisonValue;
+  gte?: ComparisonValue;
+  lt?: ComparisonValue;
+  lte?: ComparisonValue;
   not?: true;
 };
 
@@ -139,8 +158,25 @@ export type ItemCondition = { $item: string } & ComparisonOperators;
  */
 export type IndexCondition = { $index: true } & ComparisonOperators;
 
-/** A single visibility condition (state, item, or index). */
-export type SingleCondition = StateCondition | ItemCondition | IndexCondition;
+/**
+ * A condition whose left-hand side is any prop expression — a literal,
+ * `$state`, `$item`, `$index`, `$computed`, or a custom directive — resolved
+ * the same way props are resolved before the operator is applied.
+ *
+ * Use exactly one source per condition object.
+ *
+ * @example { $value: { $cartCount: {} }, gt: 0 }
+ */
+export type ValueCondition = { $value: unknown } & ComparisonOperators;
+
+/**
+ * A single visibility condition (state, item, index, or value).
+ */
+export type SingleCondition =
+  | StateCondition
+  | ItemCondition
+  | IndexCondition
+  | ValueCondition;
 
 /**
  * AND wrapper — all child conditions must be true.
@@ -157,7 +193,7 @@ export type OrCondition = { $or: VisibilityCondition[] };
 /**
  * Visibility condition types.
  * - `boolean` — always/never
- * - `SingleCondition` — single condition (`$state`, `$item`, or `$index`)
+ * - `SingleCondition` — single condition (`$state`, `$item`, `$index`, or `$value`)
  * - `SingleCondition[]` — implicit AND (all must be true)
  * - `AndCondition` — `{ $and: [...] }`, explicit AND (all must be true)
  * - `OrCondition` — `{ $or: [...] }`, at least one must be true

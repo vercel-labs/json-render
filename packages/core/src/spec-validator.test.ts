@@ -547,6 +547,18 @@ describe("visible condition validation", () => {
     expect(result.valid).toBe(false);
     expect(result.issues[0]!.code).toBe("invalid_visible");
   });
+
+  it("names $value among the condition sources in the invalid_visible message", () => {
+    const result = validateSpec(base({ when: "/tasks", is: "todo" }));
+    const issue = result.issues.find(
+      (candidate) => candidate.code === "invalid_visible",
+    );
+    expect(issue).toBeDefined();
+    for (const source of ["$state", "$item", "$index", "$value"]) {
+      expect(issue!.message).toContain(source);
+    }
+    expect(issue!.message).not.toContain("one of $state, $item, or $index");
+  });
 });
 
 describe("autoFixSpec", () => {
