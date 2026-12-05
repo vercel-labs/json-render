@@ -31,6 +31,29 @@ export interface StartAppProviderProps {
   children: ReactNode;
 }
 
+const SAFE_ROUTE_BASE = "https://json-render.invalid";
+
+function normalizeSafeRouteHref(href: unknown): string | null {
+  if (typeof href !== "string") return null;
+  const trimmed = href.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f\\]/.test(trimmed)) return null;
+  if (trimmed.startsWith("?") || trimmed.startsWith("#")) return trimmed;
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return null;
+  try {
+    const url = new URL(trimmed, SAFE_ROUTE_BASE);
+    if (
+      url.origin !== SAFE_ROUTE_BASE ||
+      !url.pathname.startsWith("/") ||
+      url.pathname.startsWith("//")
+    ) {
+      return null;
+    }
+    return `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return null;
+  }
+}
+
 /** Provide rendering dependencies, route fallbacks, and TanStack navigation. */
 export function StartAppProvider({
   registry,
@@ -43,7 +66,8 @@ export function StartAppProvider({
   const pathname = useLocation({ select: (location) => location.pathname });
   const navigate = React.useCallback(
     (href: string) => {
-      void router.navigate({ to: href });
+      const safeHref = normalizeSafeRouteHref(href);
+      if (safeHref) void router.navigate({ to: safeHref });
     },
     [router],
   );
