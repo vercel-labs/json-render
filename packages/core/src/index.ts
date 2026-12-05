@@ -225,14 +225,6 @@ export type {
 
 export { defineCatalog } from "./schema";
 
-export type {
-  BuiltCatalogSpecSchema,
-  CatalogSpecKind,
-  SpecDefIds,
-} from "./spec-schema";
-
-export { buildSpecZodSchema, classifyCatalogSchema } from "./spec-schema";
-
 // User Prompt Builder
 export type { UserPromptOptions } from "./prompt";
 

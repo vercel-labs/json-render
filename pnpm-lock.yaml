@@ -2246,12 +2246,6 @@ importers:
       '@internal/typescript-config':
         specifier: workspace:*
         version: link:../typescript-config
-      '@json-render/react':
-        specifier: workspace:*
-        version: link:../react
-      '@json-render/shadcn':
-        specifier: workspace:*
-        version: link:../shadcn
       '@types/react':
         specifier: 19.2.3
         version: 19.2.3
