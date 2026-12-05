@@ -1522,6 +1522,41 @@ describe("catalog.jsonSchema event bindings", () => {
     return Object.values(value).some(findPropertyNames);
   }
 
+  // Checks a value against the strict JSON Schema subset this package emits:
+  // objects, arrays, anyOf, enum, and primitive types.
+  function accepts(schema: JsonObject, value: unknown): boolean {
+    if (schema.anyOf) {
+      return schema.anyOf.some((option: JsonObject) => accepts(option, value));
+    }
+    if (schema.enum) return schema.enum.includes(value);
+    if (schema.type === "null") return value === null;
+    if (schema.type === "string") return typeof value === "string";
+    if (schema.type === "boolean") return typeof value === "boolean";
+    if (schema.type === "array") {
+      return (
+        Array.isArray(value) &&
+        value.every((item) => accepts(schema.items, item))
+      );
+    }
+    if (schema.type !== "object") return true;
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      return false;
+    }
+    const record = value as JsonObject;
+    const required: string[] = schema.required ?? [];
+    if (!required.every((key) => key in record)) return false;
+    const properties = schema.properties ?? {};
+    if (
+      schema.additionalProperties === false &&
+      !Object.keys(record).every((key) => key in properties)
+    ) {
+      return false;
+    }
+    return Object.entries(record).every(
+      ([key, item]) => !(key in properties) || accepts(properties[key], item),
+    );
+  }
+
   it("describes the element-level on field keyed by declared events", () => {
     const schema = eventCatalog().jsonSchema() as JsonObject;
     expect(JSON.stringify(schema)).toContain('"on"');
@@ -1739,6 +1774,81 @@ describe("catalog.jsonSchema event bindings", () => {
         type: "Button",
         props: { label: "Go" },
         on: { press: { action: "go" } },
+      },
+    });
+  });
+
+  it("round-trips a strict confirm with null optional fields", () => {
+    const catalog = defineCatalog(flatEventSchema, {
+      components: {
+        Button: {
+          props: z.object({ label: z.string() }),
+          description: "",
+          events: ["press"],
+        },
+      },
+      actions: { remove: { description: "" } },
+    });
+    const schema = catalog.jsonSchema({ strict: true }) as JsonObject;
+    const on = schema.properties.element.properties.on as JsonObject;
+    const eventValue = on.anyOf[0].properties.press.anyOf[0] as JsonObject;
+    const binding = eventValue.anyOf[0] as JsonObject;
+    const confirm = binding.properties.confirm as JsonObject;
+    // Optional dialog fields are required nullable placeholders in strict mode.
+    expect(confirm.anyOf[0].required).toEqual([
+      "title",
+      "message",
+      "confirmLabel",
+      "cancelLabel",
+      "variant",
+    ]);
+    for (const field of ["confirmLabel", "cancelLabel", "variant"]) {
+      expect(confirm.anyOf[0].properties[field].anyOf).toContainEqual({
+        type: "null",
+      });
+    }
+
+    // The strict shape as a structured-output client sends it, including the
+    // nullable placeholders of nested handler steps.
+    const strictPayload = {
+      element: {
+        type: "Button",
+        props: { label: "Delete" },
+        on: {
+          press: {
+            action: "remove",
+            params: null,
+            confirm: {
+              title: "Delete?",
+              message: "Sure?",
+              confirmLabel: null,
+              cancelLabel: null,
+              variant: null,
+            },
+            onSuccess: { action: "remove", params: null },
+            onError: [{ action: "remove", params: null }],
+            preventDefault: null,
+          },
+        },
+      },
+    };
+    expect(accepts(schema, strictPayload)).toBe(true);
+
+    const result = catalog.validate(strictPayload);
+    expect(result.success).toBe(true);
+    // Null placeholders are normalized away, keeping the dialog text.
+    expect(result.data).toEqual({
+      element: {
+        type: "Button",
+        props: { label: "Delete" },
+        on: {
+          press: {
+            action: "remove",
+            confirm: { title: "Delete?", message: "Sure?" },
+            onSuccess: { action: "remove" },
+            onError: [{ action: "remove" }],
+          },
+        },
       },
     });
   });

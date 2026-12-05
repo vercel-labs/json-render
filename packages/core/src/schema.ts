@@ -678,10 +678,19 @@ function buildEventsSchema(
     z.object({ set: z.record(z.string(), z.unknown()) }),
     invocation,
   ]);
+  // The dialog's optional labels are required nullable placeholders in strict
+  // JSON Schema, so accept null for them and drop it before validation.
+  const confirm = ActionConfirmSchema.extend({
+    confirmLabel: z.string().nullish(),
+    cancelLabel: z.string().nullish(),
+    variant: z.enum(["default", "danger"]).nullish(),
+  })
+    .transform(stripNullPlaceholders)
+    .nullish();
   const binding = ActionBindingSchema.extend({
     action,
     params,
-    confirm: ActionConfirmSchema.nullish(),
+    confirm,
     onSuccess: z.union([successStep, z.array(successStep)]).nullish(),
     onError: z.union([errorStep, z.array(errorStep)]).nullish(),
     preventDefault: z.boolean().nullish(),
