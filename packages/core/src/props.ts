@@ -60,10 +60,6 @@ export type ComputedFunction = (args: Record<string, unknown>) => unknown;
 export interface PropResolutionContext extends VisibilityContext {
   /** Absolute state path to the current repeat item (e.g. "/todos/0"). Set inside repeat scopes. */
   repeatBasePath?: string;
-  /** Named functions available for `$computed` expressions. */
-  functions?: Record<string, ComputedFunction>;
-  /** Custom directive registry for user-defined `$`-prefixed dynamic values. */
-  directives?: DirectiveRegistry;
 }
 
 // =============================================================================

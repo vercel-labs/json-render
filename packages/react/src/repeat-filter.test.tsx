@@ -1,7 +1,13 @@
 import { describe, it, expect } from "vitest";
 import React from "react";
 import { render, screen } from "@testing-library/react";
-import type { Spec } from "@json-render/core";
+import { z } from "zod";
+import { defineDirective } from "@json-render/core";
+import type {
+  ComputedFunction,
+  DirectiveDefinition,
+  Spec,
+} from "@json-render/core";
 import {
   JSONUIProvider,
   Renderer,
@@ -25,9 +31,19 @@ const tasks = [
   { id: "4", title: "App icon", status: "done" },
 ];
 
-function mount(spec: Spec) {
+function mount(
+  spec: Spec,
+  options: {
+    functions?: Record<string, ComputedFunction>;
+    directives?: DirectiveDefinition[];
+  } = {},
+) {
   return render(
-    <JSONUIProvider registry={registry} initialState={spec.state ?? {}}>
+    <JSONUIProvider
+      registry={registry}
+      initialState={spec.state ?? {}}
+      {...options}
+    >
       <Renderer spec={spec} registry={registry} />
     </JSONUIProvider>,
   );
@@ -158,6 +174,65 @@ describe("mixed container/item visibility on repeat containers", () => {
   it("filters items when the $state gate is true", () => {
     mount(mixedSpec(true));
     expect(screen.getAllByTestId("stack")).toHaveLength(1);
+    const texts = screen.getAllByTestId("text").map((n) => n.textContent);
+    expect(texts).toEqual(["Auth flow", "Dark mode"]);
+  });
+});
+
+describe("per-item filters evaluate inside the repeat item scope", () => {
+  const filterSpec = (visible: Spec["elements"][string]["visible"]): Spec => ({
+    root: "column",
+    state: { tasks },
+    elements: {
+      column: {
+        type: "Stack",
+        props: {},
+        repeat: { statePath: "/tasks", key: "id" },
+        visible,
+        children: ["card"],
+      },
+      card: {
+        type: "Text",
+        props: { text: { $item: "title" } },
+        children: [],
+      },
+    },
+  });
+
+  it("resolves $computed in a per-item filter", () => {
+    mount(
+      filterSpec({
+        $value: {
+          $computed: "statusOf",
+          args: { status: { $item: "status" } },
+        },
+        eq: "todo",
+      }),
+      {
+        functions: {
+          statusOf: (args) => args.status,
+        },
+      },
+    );
+    const texts = screen.getAllByTestId("text").map((n) => n.textContent);
+    expect(texts).toEqual(["Auth flow", "Dark mode"]);
+  });
+
+  it("resolves a custom directive in a per-item filter", () => {
+    const todo = defineDirective({
+      name: "$todo",
+      schema: z.object({ $todo: z.unknown() }),
+      resolve: () => "todo",
+    });
+    mount(filterSpec({ $value: { $todo: true }, eq: { $item: "status" } }), {
+      directives: [todo],
+    });
+    const texts = screen.getAllByTestId("text").map((n) => n.textContent);
+    expect(texts).toEqual(["Auth flow", "Dark mode"]);
+  });
+
+  it("resolves $bindItem against the item's repeat base path", () => {
+    mount(filterSpec({ $value: { $bindItem: "status" }, eq: "todo" }));
     const texts = screen.getAllByTestId("text").map((n) => n.textContent);
     expect(texts).toEqual(["Auth flow", "Dark mode"]);
   });

@@ -731,6 +731,8 @@ function ReactiveElementRenderer({
       loading={loading}
       fallback={fallback}
       itemFilter={repeatItemFilter}
+      functions={functions}
+      directives={directives}
       signatures={signatures}
     />
   ) : resolvedElement.children ? (
@@ -813,6 +815,8 @@ function RepeatChildren({
   fallback,
   signatures,
   itemFilter,
+  functions,
+  directives,
 }: {
   element: UIElement;
   spec: Spec;
@@ -821,6 +825,8 @@ function RepeatChildren({
   fallback?: ComponentRenderer;
   signatures: Record<string, number>;
   itemFilter?: UIElement["visible"];
+  functions?: Record<string, ComputedFunction>;
+  directives?: DirectiveRegistry;
 }) {
   const { state } = useStateStore();
   const { ctx } = useVisibility();
@@ -841,7 +847,9 @@ function RepeatChildren({
 
   // Per-item filter from the container's own $item/$index visible condition.
   // Original indices are preserved so item state paths still point at the
-  // right array entry.
+  // right array entry. The filter runs inside the item scope, so it receives
+  // the item's `repeatBasePath` (for `$bindItem`) plus the renderer's
+  // `$computed` functions and custom directives.
   const entries = items
     .map((itemValue, index) => ({ itemValue, index }))
     .filter(
@@ -851,6 +859,9 @@ function RepeatChildren({
           ...ctx,
           repeatItem: itemValue,
           repeatIndex: index,
+          repeatBasePath: resolveRepeatItemStatePath(statePath, index),
+          functions,
+          directives,
         }),
     );
 
