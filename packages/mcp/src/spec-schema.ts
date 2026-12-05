@@ -33,6 +33,18 @@ interface CatalogData {
   functions?: Record<string, unknown>;
 }
 
+const FLAT_SPEC_KEYS = new Set(["root", "elements", "state"]);
+const FLAT_ELEMENT_KEYS = new Set([
+  "type",
+  "props",
+  "children",
+  "slots",
+  "visible",
+  "on",
+  "watch",
+  "repeat",
+]);
+
 const SKIP_WRAP = new Set([
   "optional",
   "nullable",
@@ -140,11 +152,15 @@ export function buildMcpSpecSchema(catalog: Catalog): BuiltCatalogSpecSchema {
   );
 
   const isFlatTree =
-    specShape?.root?.kind === "string" &&
-    elShape?.type?.kind === "ref" &&
+    specShape !== undefined &&
+    elShape !== undefined &&
+    specShape.root?.kind === "string" &&
+    elShape.type?.kind === "ref" &&
     elShape.type.inner === "catalog.components" &&
-    elShape?.props?.kind === "propsOf" &&
+    elShape.props?.kind === "propsOf" &&
     elShape.props.inner === "catalog.components" &&
+    Object.keys(specShape).every((k) => FLAT_SPEC_KEYS.has(k)) &&
+    Object.keys(elShape).every((k) => FLAT_ELEMENT_KEYS.has(k)) &&
     components.length > 0;
   if (!isFlatTree) return { kind: "custom", schema: catalog.zodSchema() };
 
@@ -282,7 +298,7 @@ export function buildMcpSpecSchema(catalog: Catalog): BuiltCatalogSpecSchema {
     if (value.description) literal = literal.describe(value.description);
     result = SKIP_WRAP.has(def.type as string)
       ? literal
-      : z.union([literal, expression]);
+      : z.union([expression, literal]);
     cache.set(value, result);
     return result;
   };

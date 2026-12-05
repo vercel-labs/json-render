@@ -294,5 +294,83 @@ describe("@json-render/mcp server", () => {
     } finally {
       await custom.close();
     }
+
+    const extendedFlat = await connect(
+      defineCatalog(
+        defineSchema((s) => ({
+          spec: s.object({
+            root: s.string(),
+            theme: s.string(),
+            elements: s.record(
+              s.object({
+                type: s.ref("catalog.components"),
+                props: s.propsOf("catalog.components"),
+                children: s.array(s.string()),
+                meta: { ...s.any(), ...s.optional() },
+              }),
+            ),
+          }),
+          catalog: s.object({
+            components: s.map({ props: s.zod(), description: s.string() }),
+          }),
+        })),
+        {
+          components: {
+            Box: { props: z.object({}), description: "Box" },
+          },
+        },
+      ),
+    );
+    try {
+      const ok = await extendedFlat.call({
+        root: "b",
+        theme: "dark",
+        elements: {
+          b: { type: "Box", props: {}, children: [], meta: { id: 1 } },
+        },
+      });
+      expect(ok.isError).toBe(false);
+      expect(JSON.parse(ok.text)).toMatchObject({
+        theme: "dark",
+        elements: { b: { meta: { id: 1 } } },
+      });
+      const missingRequired = await extendedFlat.call({
+        root: "b",
+        elements: { b: { type: "Box", props: {}, children: [] } },
+      });
+      expect(missingRequired.isError).toBe(true);
+    } finally {
+      await extendedFlat.close();
+    }
+
+    const permissive = await connect(
+      defineCatalog(reactSchema, {
+        components: {
+          Widget: {
+            props: z.object({
+              config: z.object({ title: z.string().optional() }),
+              enabled: z.coerce.boolean(),
+            }),
+            description: "Widget",
+          },
+        },
+        actions: {},
+      }),
+    );
+    try {
+      const res = await permissive.call(
+        one("Widget", {
+          config: { $state: "/cfg" },
+          enabled: { $state: "/on" },
+        }),
+      );
+      expect(res.isError).toBe(false);
+      expect(JSON.parse(res.text).elements.a.props).toEqual({
+        config: { $state: "/cfg" },
+        enabled: { $state: "/on" },
+      });
+    } finally {
+      await permissive.close();
+    }
   });
 });
