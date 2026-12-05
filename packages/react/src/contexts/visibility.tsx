@@ -35,7 +35,9 @@ export interface VisibilityProviderProps {
 /**
  * Provider for visibility evaluation
  */
-export function VisibilityProvider({ children }: VisibilityProviderProps) {
+export function VisibilityProvider({
+  children,
+}: VisibilityProviderProps): React.ReactElement {
   const { state } = useStateStore();
 
   const ctx: CoreVisibilityContext = useMemo(

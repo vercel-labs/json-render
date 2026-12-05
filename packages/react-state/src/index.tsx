@@ -78,7 +78,7 @@ export function StateProvider({
   initialState = {},
   onStateChange,
   children,
-}: StateProviderProps) {
+}: StateProviderProps): React.ReactElement {
   const internalStoreRef = useRef<StateStore | undefined>(undefined);
   if (!externalStore && !internalStoreRef.current) {
     internalStoreRef.current = createStateStore(initialState);
