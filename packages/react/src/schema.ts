@@ -4,7 +4,7 @@ import {
   type Schema,
   type SchemaType,
 } from "@json-render/core";
-import { ZodError, type ZodObject } from "zod";
+import type { ZodObject } from "zod";
 
 /**
  * The schema for @json-render/react
@@ -178,12 +178,12 @@ schema.createCatalog = function createRuntimeCatalog<
       }
       // Keep the issues from the directive-aware parse and append the `state`
       // issues; re-parsing without `options` would flag valid custom
-      // directive expressions as prop errors.
-      const generationIssues = result.error?.issues ?? [];
-      return {
-        success: false,
-        error: new ZodError([...generationIssues, ...state.error.issues]),
-      };
+      // directive expressions as prop errors. Appending to the error from that
+      // parse keeps `zod` a type-only import instead of a runtime dependency.
+      const error = result.error;
+      if (!error) return result;
+      error.addIssues(state.error.issues);
+      return result;
     }
     if (!state.success) return { success: false, error: state.error };
     const data = result.data;

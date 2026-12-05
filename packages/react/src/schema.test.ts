@@ -4,7 +4,7 @@ import {
   defineSchema,
 } from "@json-render/core";
 import { describe, expect, it } from "vitest";
-import { z } from "zod";
+import { z, ZodError } from "zod";
 import { schema } from "./schema";
 
 const catalogData = {
@@ -197,6 +197,7 @@ describe("React catalog runtime state", () => {
     expect(parsed.success).toBe(false);
     expect(validated.error).toBeDefined();
     expect(parsed.error).toBeDefined();
+    expect(validated.error).toBeInstanceOf(ZodError);
     expect(issuePaths(validated.error!.issues)).toEqual(
       issuePaths(parsed.error!.issues),
     );
