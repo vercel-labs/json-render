@@ -185,8 +185,11 @@ private func buildElement<Render>(
     // than hiding the container, unless the container is already inside a
     // repeat scope.
     let split = element.repeat != nil && scope == nil
-    let containerVisibility = split ? splitRepeatVisibility(element.visible).container : element.visible
-    let itemFilter = split ? splitRepeatVisibility(element.visible).itemFilter : nil
+    let splitVisibility = split
+        ? splitRepeatVisibility(element.visible, directives: registry.directives)
+        : (container: element.visible, itemFilter: nil as VisibilityCondition?)
+    let containerVisibility = splitVisibility.container
+    let itemFilter = splitVisibility.itemFilter
 
     var baseContext = PropResolutionContext(
         stateModel: state,
@@ -200,9 +203,11 @@ private func buildElement<Render>(
     // so repeated props cannot each take the whole limit.
     baseContext.expansionBudget = budget.resolutionBudget
 
-    guard evaluateVisibility(containerVisibility, baseContext.visibility) else {
-        return nil
-    }
+    let containerVisible = evaluateVisibility(containerVisibility, baseContext.visibility)
+    // A condition's `$value` or comparison operand can expand templates, so
+    // the build stops when that spending exhausts the shared budget.
+    guard budget.resolutionFits() else { return nil }
+    guard containerVisible else { return nil }
 
     guard registry.canRender(element.type) else {
         JSONRenderLog.warn("No renderer for component type: \(element.type)")
@@ -392,16 +397,24 @@ private func buildRepeatChildren<Render>(
     var rendered: [RenderedElement<Render>] = []
     for (index, item) in items.enumerated() {
         guard !budget.isExhausted else { break }
+        let basePath = resolveRepeatItemStatePath(statePath, index: index)
         if let itemFilter {
-            let filterContext = VisibilityContext(
+            var filterContext = VisibilityContext(
                 stateModel: state,
                 repeatItem: item,
-                repeatIndex: index
+                repeatIndex: index,
+                repeatBasePath: basePath,
+                functions: registry.functions,
+                directives: registry.directives
             )
-            guard evaluateVisibility(itemFilter, filterContext) else { continue }
+            // A filter expression draws from the same cumulative budget as the
+            // rest of the build.
+            filterContext.expansionBudget = budget.resolutionBudget
+            let itemVisible = evaluateVisibility(itemFilter, filterContext)
+            guard budget.resolutionFits() else { break }
+            guard itemVisible else { continue }
         }
 
-        let basePath = resolveRepeatItemStatePath(statePath, index: index)
         let itemScope = RepeatScope(
             item: item,
             index: index,

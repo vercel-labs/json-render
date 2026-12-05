@@ -12,8 +12,10 @@ public indirect enum DynamicValue: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         if let container = try? decoder.container(keyedBy: DynamicCodingKey.self) {
             if container.contains(DynamicCodingKey("$state")) {
-                self = .state(try container.decode(String.self, forKey: DynamicCodingKey("$state")))
-                return
+                if let value = try? container.decode(String.self, forKey: DynamicCodingKey("$state")) {
+                    self = .state(value)
+                    return
+                }
             }
         }
         let single = try decoder.singleValueContainer()
@@ -47,8 +49,10 @@ public indirect enum RepeatStatePath: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         if let container = try? decoder.container(keyedBy: DynamicCodingKey.self) {
             if container.contains(DynamicCodingKey("$item")) {
-                self = .item(try container.decode(String.self, forKey: DynamicCodingKey("$item")))
-                return
+                if let value = try? container.decode(String.self, forKey: DynamicCodingKey("$item")) {
+                    self = .item(value)
+                    return
+                }
             }
         }
         let single = try decoder.singleValueContainer()
@@ -83,8 +87,10 @@ public indirect enum ComparisonValue: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         if let container = try? decoder.container(keyedBy: DynamicCodingKey.self) {
             if container.contains(DynamicCodingKey("$state")) {
-                self = .state(try container.decode(String.self, forKey: DynamicCodingKey("$state")))
-                return
+                if let value = try? container.decode(String.self, forKey: DynamicCodingKey("$state")) {
+                    self = .state(value)
+                    return
+                }
             }
         }
         let single = try decoder.singleValueContainer()
@@ -619,8 +625,10 @@ public indirect enum ActionOnSuccessStep: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         if let container = try? decoder.container(keyedBy: DynamicCodingKey.self) {
             if container.contains(DynamicCodingKey("navigate")) {
-                self = .navigate(try container.decode(String.self, forKey: DynamicCodingKey("navigate")))
-                return
+                if let value = try? container.decode(String.self, forKey: DynamicCodingKey("navigate")) {
+                    self = .navigate(value)
+                    return
+                }
             }
             if container.contains(DynamicCodingKey("set")) {
                 self = .set(try container.decode([String: JSONValue].self, forKey: DynamicCodingKey("set")))
