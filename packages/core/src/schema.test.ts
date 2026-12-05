@@ -17,6 +17,7 @@ const testSchema = defineSchema((s) => ({
         props: s.propsOf("catalog.components"),
         children: s.array(s.string()),
         slots: { ...s.record(s.array(s.string())), ...s.optional() },
+        on: { ...s.eventsOf("catalog.components"), ...s.optional() },
         visible: { ...s.any(), ...s.optional() },
       }),
     ),
@@ -25,6 +26,7 @@ const testSchema = defineSchema((s) => ({
     components: s.map({
       props: s.zod(),
       slots: s.array(s.string()),
+      events: s.array(s.string()),
       description: s.string(),
       example: s.any(),
     }),
@@ -900,6 +902,7 @@ describe("catalog.validate", () => {
             props: s.record(s.any()),
             children: s.array(s.string()),
             slots: { ...s.record(s.array(s.string())), ...s.optional() },
+            on: { ...s.eventsOf("catalog.components"), ...s.optional() },
             visible: { ...s.any(), ...s.optional() },
           }),
         ),
@@ -1495,8 +1498,385 @@ describe("catalog.jsonSchema", () => {
 });
 
 // =============================================================================
-// catalog.zodSchema()
+// catalog.jsonSchema() event bindings
 // =============================================================================
+
+describe("catalog.jsonSchema event bindings", () => {
+  // A flat element object keeps the element shape visible in strict mode,
+  // where record/map values are emitted as opaque objects.
+  const flatEventSchema = defineSchema(
+    (s) => ({
+      spec: s.object({
+        element: s.object({
+          type: s.ref("catalog.components"),
+          props: s.propsOf("catalog.components"),
+          on: { ...s.eventsOf("catalog.components"), ...s.optional() },
+        }),
+      }),
+      catalog: testSchema.definition.catalog,
+    }),
+    {
+      builtInActions: [{ name: "setState", description: "Update state" }],
+    },
+  );
+
+  function eventCatalog() {
+    return defineCatalog(testSchema, {
+      components: {
+        Button: {
+          props: z.object({ label: z.string() }),
+          description: "",
+          events: ["press"],
+        },
+        Input: {
+          props: z.object({ value: z.string() }),
+          description: "",
+          events: ["change"],
+        },
+      },
+      actions: { go: { description: "" } },
+    });
+  }
+
+  type JsonObject = Record<string, any>;
+
+  function findPropertyNames(value: unknown): boolean {
+    if (typeof value !== "object" || value === null) return false;
+    if ("propertyNames" in value) return true;
+    return Object.values(value).some(findPropertyNames);
+  }
+
+  // Checks a value against the strict JSON Schema subset this package emits:
+  // objects, arrays, anyOf, enum, and primitive types.
+  function accepts(schema: JsonObject, value: unknown): boolean {
+    if (schema.anyOf) {
+      return schema.anyOf.some((option: JsonObject) => accepts(option, value));
+    }
+    if (schema.enum) return schema.enum.includes(value);
+    if (schema.type === "null") return value === null;
+    if (schema.type === "string") return typeof value === "string";
+    if (schema.type === "boolean") return typeof value === "boolean";
+    if (schema.type === "array") {
+      return (
+        Array.isArray(value) &&
+        value.every((item) => accepts(schema.items, item))
+      );
+    }
+    if (schema.type !== "object") return true;
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      return false;
+    }
+    const record = value as JsonObject;
+    const required: string[] = schema.required ?? [];
+    if (!required.every((key) => key in record)) return false;
+    const properties = schema.properties ?? {};
+    if (
+      schema.additionalProperties === false &&
+      !Object.keys(record).every((key) => key in properties)
+    ) {
+      return false;
+    }
+    return Object.entries(record).every(
+      ([key, item]) => !(key in properties) || accepts(properties[key], item),
+    );
+  }
+
+  it("describes the element-level on field keyed by declared events", () => {
+    const schema = eventCatalog().jsonSchema() as JsonObject;
+    expect(JSON.stringify(schema)).toContain('"on"');
+
+    const element = schema.properties.elements
+      .additionalProperties as JsonObject;
+    const on = element.properties.on as JsonObject;
+    expect(on.type).toBe("object");
+    expect(Object.keys(on.properties)).toEqual(["press", "change"]);
+    expect(on.additionalProperties).toBe(false);
+    expect(on.required ?? []).toEqual([]);
+  });
+
+  it("references catalog actions from each event binding", () => {
+    const schema = eventCatalog().jsonSchema() as JsonObject;
+    const on = schema.properties.elements.additionalProperties.properties
+      .on as JsonObject;
+    const press = on.properties.press as JsonObject;
+    const binding = press.anyOf[0] as JsonObject;
+    expect(binding.properties.action).toEqual({ enum: ["go"] });
+    expect(press.anyOf[1]).toEqual({
+      type: "array",
+      items: binding,
+    });
+  });
+
+  it("includes built-in action names in the action enum", () => {
+    const catalog = defineCatalog(flatEventSchema, {
+      components: {
+        Button: {
+          props: z.object({ label: z.string() }),
+          description: "",
+          events: ["press"],
+        },
+      },
+      actions: { go: { description: "" } },
+    });
+    const schema = catalog.jsonSchema() as JsonObject;
+    const on = schema.properties.element.properties.on as JsonObject;
+    const binding = on.properties.press.anyOf[0] as JsonObject;
+    expect(binding.properties.action).toEqual({ enum: ["go", "setState"] });
+  });
+
+  it("preserves validated on bindings", () => {
+    const catalog = eventCatalog();
+    const spec = {
+      root: "button",
+      elements: {
+        button: {
+          type: "Button",
+          props: { label: "Go" },
+          children: [],
+          on: {
+            press: [
+              { action: "go", params: { name: { $state: "/name" } } },
+              { action: "go" },
+            ],
+          },
+        },
+      },
+    };
+    const result = catalog.validate(spec);
+    expect(result.success).toBe(true);
+    expect(result.data).toEqual(spec);
+  });
+
+  it("rejects undeclared events, unknown actions, and malformed bindings", () => {
+    const catalog = eventCatalog();
+    const withOn = (on: unknown) => ({
+      root: "button",
+      elements: {
+        button: {
+          type: "Button",
+          props: { label: "Go" },
+          children: [],
+          on,
+        },
+      },
+    });
+    expect(catalog.validate(withOn(undefined)).success).toBe(true);
+    expect(catalog.validate(withOn({ click: { action: "go" } })).success).toBe(
+      false,
+    );
+    expect(
+      catalog.validate(withOn({ press: { action: "missing" } })).success,
+    ).toBe(false);
+    expect(catalog.validate(withOn({ press: {} })).success).toBe(false);
+    expect(
+      catalog.validate(
+        withOn({ press: { action: "go", onSuccess: { action: "missing" } } }),
+      ).success,
+    ).toBe(false);
+  });
+
+  it("keeps on open when no component declares events", () => {
+    const catalog = defineCatalog(testSchema, {
+      components: {
+        Text: {
+          props: z.object({ content: z.string() }),
+          description: "",
+        },
+      },
+      actions: { go: { description: "" } },
+    });
+    const spec = {
+      root: "text",
+      elements: {
+        text: {
+          type: "Text",
+          props: { content: "Hi" },
+          children: [],
+          on: { press: { action: "go" } },
+        },
+      },
+    };
+    expect(catalog.validate(spec).success).toBe(true);
+    const schema = catalog.jsonSchema() as JsonObject;
+    const on = schema.properties.elements.additionalProperties.properties
+      .on as JsonObject;
+    expect(on.type).toBe("object");
+    expect(on.additionalProperties).toBeDefined();
+  });
+
+  it("emits strict-compatible nullable event properties", () => {
+    const catalog = defineCatalog(flatEventSchema, {
+      components: {
+        Button: {
+          props: z.object({ label: z.string() }),
+          description: "",
+          events: ["press"],
+        },
+      },
+      actions: { go: { description: "" } },
+    });
+    const schema = catalog.jsonSchema({ strict: true }) as JsonObject;
+    expect(findPropertyNames(schema)).toBe(false);
+
+    const on = schema.properties.element.properties.on as JsonObject;
+    expect(on.anyOf[1]).toEqual({ type: "null" });
+    const onObject = on.anyOf[0] as JsonObject;
+    expect(onObject.additionalProperties).toBe(false);
+    expect(onObject.required).toEqual(["press"]);
+
+    const press = onObject.properties.press as JsonObject;
+    expect(press.anyOf[1]).toEqual({ type: "null" });
+    const eventValue = press.anyOf[0] as JsonObject;
+    expect(eventValue.anyOf[0].properties.action).toEqual({
+      enum: ["go", "setState"],
+    });
+    expect(eventValue.anyOf[1].type).toBe("array");
+  });
+
+  it("round-trips a strict eventsOf payload with null placeholders", () => {
+    const catalog = defineCatalog(flatEventSchema, {
+      components: {
+        Button: {
+          props: z.object({ label: z.string() }),
+          description: "",
+          events: ["press"],
+        },
+        Input: {
+          props: z.object({ value: z.string() }),
+          description: "",
+          events: ["change"],
+        },
+      },
+      actions: { go: { description: "" } },
+    });
+    const schema = catalog.jsonSchema({ strict: true }) as JsonObject;
+    const on = schema.properties.element.properties.on as JsonObject;
+    const onObject = on.anyOf[0] as JsonObject;
+    // Strict mode requires every declared event key, so unselected events are
+    // represented by null.
+    expect(onObject.required).toEqual(["press", "change"]);
+
+    const press = onObject.properties.press as JsonObject;
+    const eventValue = press.anyOf[0] as JsonObject;
+    const binding = eventValue.anyOf[0] as JsonObject;
+    // Optional binding fields become required nullable placeholders.
+    for (const field of [
+      "params",
+      "confirm",
+      "onSuccess",
+      "onError",
+      "preventDefault",
+    ]) {
+      expect(binding.required).toContain(field);
+      expect(binding.properties[field].anyOf).toContainEqual({ type: "null" });
+    }
+
+    // A payload matching that strict shape, as a structured-output client
+    // would send it.
+    const strictPayload = {
+      element: {
+        type: "Button",
+        props: { label: "Go" },
+        on: {
+          press: {
+            action: "go",
+            params: null,
+            confirm: null,
+            onSuccess: null,
+            onError: null,
+            preventDefault: null,
+          },
+          change: null,
+        },
+      },
+    };
+
+    const result = catalog.validate(strictPayload);
+    expect(result.success).toBe(true);
+    expect(result.data).toEqual({
+      element: {
+        type: "Button",
+        props: { label: "Go" },
+        on: { press: { action: "go" } },
+      },
+    });
+  });
+
+  it("round-trips a strict confirm with null optional fields", () => {
+    const catalog = defineCatalog(flatEventSchema, {
+      components: {
+        Button: {
+          props: z.object({ label: z.string() }),
+          description: "",
+          events: ["press"],
+        },
+      },
+      actions: { remove: { description: "" } },
+    });
+    const schema = catalog.jsonSchema({ strict: true }) as JsonObject;
+    const on = schema.properties.element.properties.on as JsonObject;
+    const eventValue = on.anyOf[0].properties.press.anyOf[0] as JsonObject;
+    const binding = eventValue.anyOf[0] as JsonObject;
+    const confirm = binding.properties.confirm as JsonObject;
+    // Optional dialog fields are required nullable placeholders in strict mode.
+    expect(confirm.anyOf[0].required).toEqual([
+      "title",
+      "message",
+      "confirmLabel",
+      "cancelLabel",
+      "variant",
+    ]);
+    for (const field of ["confirmLabel", "cancelLabel", "variant"]) {
+      expect(confirm.anyOf[0].properties[field].anyOf).toContainEqual({
+        type: "null",
+      });
+    }
+
+    // The strict shape as a structured-output client sends it, including the
+    // nullable placeholders of nested handler steps.
+    const strictPayload = {
+      element: {
+        type: "Button",
+        props: { label: "Delete" },
+        on: {
+          press: {
+            action: "remove",
+            params: null,
+            confirm: {
+              title: "Delete?",
+              message: "Sure?",
+              confirmLabel: null,
+              cancelLabel: null,
+              variant: null,
+            },
+            onSuccess: { action: "remove", params: null },
+            onError: [{ action: "remove", params: null }],
+            preventDefault: null,
+          },
+        },
+      },
+    };
+    expect(accepts(schema, strictPayload)).toBe(true);
+
+    const result = catalog.validate(strictPayload);
+    expect(result.success).toBe(true);
+    // Null placeholders are normalized away, keeping the dialog text.
+    expect(result.data).toEqual({
+      element: {
+        type: "Button",
+        props: { label: "Delete" },
+        on: {
+          press: {
+            action: "remove",
+            confirm: { title: "Delete?", message: "Sure?" },
+            onSuccess: { action: "remove" },
+            onError: [{ action: "remove" }],
+          },
+        },
+      },
+    });
+  });
+});
 
 describe("catalog.zodSchema", () => {
   it("returns a Zod schema that validates valid specs", () => {

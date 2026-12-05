@@ -45,7 +45,7 @@ export function VisibilityProvider({
   children,
   functions,
   directives,
-}: VisibilityProviderProps) {
+}: VisibilityProviderProps): React.ReactElement {
   const { state } = useStateStore();
 
   // Conditions can read `$value` and directive operands, so this context

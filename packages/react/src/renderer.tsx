@@ -916,7 +916,12 @@ function RepeatChildren({
 /**
  * Main renderer component
  */
-export function Renderer({ spec, registry, loading, fallback }: RendererProps) {
+export function Renderer({
+  spec,
+  registry,
+  loading,
+  fallback,
+}: RendererProps): React.ReactElement | null {
   const signatures = useElementSignatures(spec);
   if (!spec || !spec.root) {
     return null;
@@ -988,7 +993,7 @@ export function JSONUIProvider({
   directives,
   onStateChange,
   children,
-}: JSONUIProviderProps) {
+}: JSONUIProviderProps): React.ReactElement {
   const directiveRegistry = useMemo(
     () => (directives ? createDirectiveRegistry(directives) : undefined),
     [directives],

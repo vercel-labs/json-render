@@ -395,6 +395,20 @@ function denseIndex(arr: unknown[], segment: string): number | undefined {
 }
 
 /**
+ * True for values a path can be walked into.
+ *
+ * `typeof null === "object"`, so a plain typeof test keeps walking into `null`
+ * and the next property access throws. A `null` member is treated like a
+ * missing one: callers replace it with the container the next segment needs, or
+ * stop when the path cannot be walked.
+ */
+function isContainer(
+  value: unknown,
+): value is Record<string, unknown> | unknown[] {
+  return typeof value === "object" && value !== null;
+}
+
+/**
  * Set a value in an object by JSON Pointer path (RFC 6901).
  * Automatically creates arrays when the path segment is a numeric index.
  */
@@ -419,15 +433,12 @@ export function setByPath(
     if (Array.isArray(current)) {
       const index = denseIndex(current, segment);
       if (index === undefined) return;
-      if (current[index] === undefined || typeof current[index] !== "object") {
+      if (current[index] === undefined || !isContainer(current[index])) {
         current[index] = nextIsNumeric ? [] : {};
       }
       current = current[index] as Record<string, unknown> | unknown[];
     } else {
-      if (
-        !Object.hasOwn(current, segment) ||
-        typeof current[segment] !== "object"
-      ) {
+      if (!Object.hasOwn(current, segment) || !isContainer(current[segment])) {
         current[segment] = nextIsNumeric ? [] : {};
       }
       current = current[segment] as Record<string, unknown> | unknown[];
@@ -473,15 +484,12 @@ export function addByPath(
     if (Array.isArray(current)) {
       const index = denseIndex(current, segment);
       if (index === undefined) return;
-      if (current[index] === undefined || typeof current[index] !== "object") {
+      if (current[index] === undefined || !isContainer(current[index])) {
         current[index] = nextIsNumeric ? [] : {};
       }
       current = current[index] as Record<string, unknown> | unknown[];
     } else {
-      if (
-        !Object.hasOwn(current, segment) ||
-        typeof current[segment] !== "object"
-      ) {
+      if (!Object.hasOwn(current, segment) || !isContainer(current[segment])) {
         current[segment] = nextIsNumeric ? [] : {};
       }
       current = current[segment] as Record<string, unknown> | unknown[];
@@ -518,15 +526,12 @@ export function removeByPath(obj: Record<string, unknown>, path: string): void {
 
     if (Array.isArray(current)) {
       const index = parseInt(segment, 10);
-      if (current[index] === undefined || typeof current[index] !== "object") {
+      if (current[index] === undefined || !isContainer(current[index])) {
         return; // path does not exist
       }
       current = current[index] as Record<string, unknown> | unknown[];
     } else {
-      if (
-        !Object.hasOwn(current, segment) ||
-        typeof current[segment] !== "object"
-      ) {
+      if (!Object.hasOwn(current, segment) || !isContainer(current[segment])) {
         return; // path does not exist
       }
       current = current[segment] as Record<string, unknown> | unknown[];
@@ -983,13 +988,173 @@ export function createSpecStreamCompiler<T = Record<string, unknown>>(
 // Mixed Stream Parser — for chat + GenUI (text interleaved with JSONL patches)
 // =============================================================================
 
+/** The opening fence for a spec block (e.g. ` ```spec `). */
+const SPEC_FENCE_OPEN = "```spec";
+/** The closing fence for a spec block. */
+const SPEC_FENCE_CLOSE = "```";
+
+/** Receives the lines a {@link createStreamScanner} classifies. */
+interface StreamScannerHandlers {
+  /** Prose that cannot turn out to be a spec line any more. */
+  onText: (text: string) => void;
+  /** A line that parsed as a JSON patch. */
+  onPatch: (patch: SpecStreamLine) => void;
+  /** A non-empty line inside a spec fence that is not a patch. */
+  onInvalidLine?: (line: string) => void;
+}
+
+/**
+ * A stateful line scanner, shared by {@link createMixedStreamParser},
+ * {@link splitSpecText} and {@link createJsonRenderTransform} so that all three
+ * read the same text the same way.
+ */
+interface StreamScanner {
+  /** Feed text. Emits prose and patches in document order. */
+  write(text: string): void;
+  /** Classify the unterminated tail of the input. */
+  finish(): void;
+  /** `finish()`, then act as if the next character starts a fresh line. */
+  reset(): void;
+}
+
+/** One classified piece of a stream, in document order. */
+type ClassifiedEvent =
+  | { type: "text"; text: string }
+  | { type: "patch"; patch: SpecStreamLine };
+
+/**
+ * Create the line scanner behind the streaming helpers.
+ *
+ * A line is buffered only while it could still belong to a spec block: its
+ * leading whitespace until the first other character, a line that starts with
+ * `{` or a backtick, and every line inside a spec fence. Prose is emitted as
+ * soon as it cannot become a patch, so indentation never leaks into the text
+ * and long prose keeps flowing.
+ */
+function createStreamScanner(handlers: StreamScannerHandlers): StreamScanner {
+  let inSpecFence = false;
+  let line = "";
+  let lineKind: "undecided" | "candidate" | "prose" = "undecided";
+  let pending = "";
+
+  function emitPending(): void {
+    if (!pending) return;
+    const text = pending;
+    pending = "";
+    handlers.onText(text);
+  }
+
+  /** Classify the buffered line, with or without its trailing line break. */
+  function classifyLine(terminated: boolean): void {
+    const raw = line;
+    const trimmed = raw.trim();
+    const lineBreak = terminated ? "\n" : "";
+    line = "";
+
+    if (!inSpecFence && trimmed.startsWith(SPEC_FENCE_OPEN)) {
+      inSpecFence = true;
+      return;
+    }
+    if (inSpecFence && trimmed === SPEC_FENCE_CLOSE) {
+      inSpecFence = false;
+      return;
+    }
+
+    if (inSpecFence) {
+      if (!trimmed) return;
+      const patch = parseSpecStreamLine(trimmed);
+      if (patch) {
+        emitPending();
+        handlers.onPatch(patch);
+      } else {
+        handlers.onInvalidLine?.(raw);
+      }
+      return;
+    }
+
+    if (trimmed) {
+      const patch = parseSpecStreamLine(trimmed);
+      if (patch) {
+        // Prose that came before the patch goes out first.
+        emitPending();
+        handlers.onPatch(patch);
+        return;
+      }
+    }
+
+    // Ordinary prose, a line that only looks like a patch, or a blank line:
+    // keep its own bytes, including any indentation.
+    pending += raw + lineBreak;
+  }
+
+  function finish(): void {
+    if (lineKind !== "prose") classifyLine(false);
+    lineKind = "undecided";
+    emitPending();
+  }
+
+  return {
+    write(text: string): void {
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i]!;
+
+        if (ch === "\n") {
+          if (lineKind === "prose") {
+            pending += "\n";
+          } else {
+            classifyLine(true);
+          }
+          lineKind = "undecided";
+          continue;
+        }
+
+        if (inSpecFence || lineKind === "candidate") {
+          line += ch;
+          lineKind = "candidate";
+          continue;
+        }
+
+        if (lineKind === "prose") {
+          pending += ch;
+          continue;
+        }
+
+        if (ch.trim() === "") {
+          // Leading whitespace is held until the line is classified.
+          line += ch;
+          continue;
+        }
+
+        if (ch === "{" || ch === "`") {
+          line += ch;
+          lineKind = "candidate";
+          continue;
+        }
+
+        lineKind = "prose";
+        pending += line + ch;
+        line = "";
+      }
+
+      emitPending();
+    },
+
+    finish,
+
+    reset(): void {
+      finish();
+      inSpecFence = false;
+    },
+  };
+}
+
 /**
  * Callbacks for the mixed stream parser.
  */
 export interface MixedStreamCallbacks {
   /** Called when a JSONL patch line is parsed */
   onPatch: (patch: SpecStreamLine) => void;
-  /** Called when a text (non-JSONL) line is received */
+  /** Called for prose, including its line breaks */
   onText: (text: string) => void;
 }
 
@@ -1013,6 +1178,12 @@ export interface MixedStreamParser {
  * incoming chunks, splits them into lines, and classifies each line as either
  * a JSONL patch (via `parseSpecStreamLine`) or plain text.
  *
+ * `onText` receives the prose exactly as {@link createJsonRenderTransform}
+ * streams it, line breaks included: a prose line arrives with its trailing
+ * newline, a blank line arrives as `"\n"`, and the ```spec fence lines are
+ * swallowed together with their own line break. Concatenating the `onText`
+ * arguments therefore reproduces the transform's prose for the same text.
+ *
  * @example
  * const parser = createMixedStreamParser({
  *   onText: (text) => appendToMessage(text),
@@ -1028,61 +1199,131 @@ export interface MixedStreamParser {
 export function createMixedStreamParser(
   callbacks: MixedStreamCallbacks,
 ): MixedStreamParser {
-  let buffer = "";
-  let inSpecFence = false;
+  let pendingText = "";
 
-  function processLine(line: string): void {
-    const trimmed = line.trim();
-
-    // Fence detection
-    if (!inSpecFence && trimmed.startsWith("```spec")) {
-      inSpecFence = true;
-      return;
-    }
-    if (inSpecFence && trimmed === "```") {
-      inSpecFence = false;
-      return;
-    }
-
-    if (!trimmed) return;
-
-    if (inSpecFence) {
-      const patch = parseSpecStreamLine(trimmed);
-      if (patch) {
-        callbacks.onPatch(patch);
-      }
-      return;
-    }
-
-    // Outside fence: heuristic mode
-    const patch = parseSpecStreamLine(trimmed);
-    if (patch) {
-      callbacks.onPatch(patch);
-    } else {
-      callbacks.onText(line);
+  /** Hand complete lines to `onText`, each with its own line break. */
+  function emitCompleteLines(): void {
+    let lineBreak = pendingText.indexOf("\n");
+    while (lineBreak !== -1) {
+      callbacks.onText(pendingText.slice(0, lineBreak + 1));
+      pendingText = pendingText.slice(lineBreak + 1);
+      lineBreak = pendingText.indexOf("\n");
     }
   }
 
+  const scanner = createStreamScanner({
+    onText(text) {
+      pendingText += text;
+      emitCompleteLines();
+    },
+    onPatch(patch) {
+      callbacks.onPatch(patch);
+    },
+  });
+
   return {
     push(chunk: string): void {
-      buffer += chunk;
-
-      // Process complete lines
-      const lines = buffer.split("\n");
-      buffer = lines.pop() || ""; // Keep incomplete line in buffer
-
-      for (const line of lines) {
-        processLine(line);
-      }
+      scanner.write(chunk);
     },
 
     flush(): void {
-      if (buffer.trim()) {
-        processLine(buffer);
+      scanner.finish();
+      if (pendingText) {
+        callbacks.onText(pendingText);
+        pendingText = "";
       }
-      buffer = "";
     },
   };
+}
+
+// =============================================================================
+// Splitting a complete text the way the transform streams it
+// =============================================================================
+
+/** A prose segment produced by {@link splitSpecText}. */
+export interface SpecTextSegment {
+  type: "text";
+  /** The prose exactly as `createJsonRenderTransform` would stream it. */
+  text: string;
+}
+
+/** A patch segment produced by {@link splitSpecText}. */
+export interface SpecPatchSegment {
+  type: "patch";
+  patch: SpecStreamLine;
+}
+
+/** A segment produced by {@link splitSpecText}, in document order. */
+export type SpecSegment = SpecTextSegment | SpecPatchSegment;
+
+/**
+ * The result of {@link splitSpecText}.
+ *
+ * `invalid` holds the lines that sat inside a ```spec fence but did not parse
+ * as a patch. The transform drops them, and so do `segments`.
+ */
+export interface SplitSpecTextResult {
+  segments: SpecSegment[];
+  invalid: string[];
+}
+
+/**
+ * Split a complete text into the prose and patch segments that
+ * {@link createJsonRenderTransform} would stream for it.
+ *
+ * Use this when the raw transcript is stored and later split again, for example
+ * when a conversation reloads: concatenating the text segments gives exactly
+ * the prose the user saw live. Adjacent prose is merged into one segment.
+ *
+ * Pass an array to replay several text blocks, for example the `text` parts of
+ * a stored SDK transcript. Each entry is read as one block, the same way the
+ * transform reads the deltas between `text-start` and `text-end`: the line in
+ * progress is closed at the end of a block, an unterminated line does not join
+ * the next block, and a ```spec fence left open in one block does not carry
+ * over into the next one.
+ *
+ * @example
+ * const { segments, invalid } = splitSpecText(transcript);
+ * for (const segment of segments) {
+ *   if (segment.type === "text") renderProse(segment.text);
+ *   else applySpecPatch(spec, segment.patch);
+ * }
+ *
+ * // A stored multi-block transcript replays like the live stream.
+ * splitSpecText(textParts);
+ */
+export function splitSpecText(
+  text: string | readonly string[],
+): SplitSpecTextResult {
+  const segments: SpecSegment[] = [];
+  const invalid: string[] = [];
+
+  const scanner = createStreamScanner({
+    onText(chunk) {
+      const last = segments[segments.length - 1];
+      if (last?.type === "text") {
+        last.text += chunk;
+      } else {
+        segments.push({ type: "text", text: chunk });
+      }
+    },
+    onPatch(patch) {
+      segments.push({ type: "patch", patch });
+    },
+    onInvalidLine(line) {
+      invalid.push(line);
+    },
+  });
+
+  const blocks = typeof text === "string" ? [text] : text;
+  for (const block of blocks) {
+    scanner.write(block);
+    // Block boundary: classify the line in progress, as `text-end` does, and
+    // start the next block on a fresh line, outside any fence.
+    scanner.reset();
+  }
+
+  return { segments, invalid };
 }
 
 // =============================================================================
@@ -1102,11 +1343,6 @@ export type StreamChunk =
   | { type: "text-end"; id: string; [k: string]: unknown }
   | { type: string; [k: string]: unknown };
 
-/** The opening fence for a spec block (e.g. ` ```spec `). */
-const SPEC_FENCE_OPEN = "```spec";
-/** The closing fence for a spec block. */
-const SPEC_FENCE_CLOSE = "```";
-
 /**
  * Creates a `TransformStream` that intercepts AI SDK UI message stream chunks
  * and classifies text content as either prose or json-render JSONL patches.
@@ -1119,6 +1355,12 @@ const SPEC_FENCE_CLOSE = "```";
  *    with `{` are buffered and tested with `parseSpecStreamLine`. Valid patches
  *    are emitted as {@link SPEC_DATA_PART_TYPE} parts; everything else is
  *    flushed as text.
+ *
+ * Only text that could still become a spec line is held back: the indentation
+ * at the start of a line, a line that starts with `{` or a backtick, and the
+ * line in progress inside a fence. Prose is batched, so the prose carried by
+ * one `text-delta` leaves as a single `text-delta` instead of one per
+ * character.
  *
  * Non-text chunks (tool events, step markers, etc.) are passed through unchanged.
  *
@@ -1141,17 +1383,24 @@ export function createJsonRenderTransform(): TransformStream<
   StreamChunk,
   StreamChunk
 > {
-  let lineBuffer = "";
   let currentTextId = "";
-  // Whether the current incomplete line might be JSONL (starts with '{')
-  let buffering = false;
-  // Whether we are inside a ```spec fence
-  let inSpecFence = false;
   // Whether we are currently inside a text block (between text-start/text-end).
   // Used to split text blocks around spec data so the AI SDK creates separate
   // text parts, preserving interleaving of prose and UI in message.parts.
   let inTextBlock = false;
   let textIdCounter = 0;
+  // Prose classified during the current chunk, emitted as one text-delta.
+  let proseBuffer = "";
+  let classified: ClassifiedEvent[] = [];
+
+  const scanner = createStreamScanner({
+    onText(text) {
+      classified.push({ type: "text", text });
+    },
+    onPatch(patch) {
+      classified.push({ type: "patch", patch });
+    },
+  });
 
   /** Close the current text block if one is open. */
   function closeTextBlock(
@@ -1175,11 +1424,13 @@ export function createJsonRenderTransform(): TransformStream<
     }
   }
 
-  /** Emit a text-delta, opening a text block first if necessary. */
-  function emitTextDelta(
-    delta: string,
+  /** Emit the prose held so far as one text-delta. */
+  function flushProse(
     controller: TransformStreamDefaultController<StreamChunk>,
   ) {
+    if (!proseBuffer) return;
+    const delta = proseBuffer;
+    proseBuffer = "";
     ensureTextBlock(controller);
     controller.enqueue({ type: "text-delta", id: currentTextId, delta });
   }
@@ -1195,87 +1446,29 @@ export function createJsonRenderTransform(): TransformStream<
     });
   }
 
-  function flushBuffer(
+  /** Emit what the scanner classified during the current call, in order. */
+  function emitClassified(
     controller: TransformStreamDefaultController<StreamChunk>,
   ) {
-    if (!lineBuffer) return;
-
-    const trimmed = lineBuffer.trim();
-
-    // Inside a fence, everything is spec data
-    if (inSpecFence) {
-      if (trimmed) {
-        const patch = parseSpecStreamLine(trimmed);
-        if (patch) emitPatch(patch, controller);
-        // Non-patch lines inside the fence are silently dropped
-      }
-      lineBuffer = "";
-      buffering = false;
-      return;
-    }
-
-    if (trimmed) {
-      const patch = parseSpecStreamLine(trimmed);
-      if (patch) {
-        emitPatch(patch, controller);
+    for (const event of classified) {
+      if (event.type === "text") {
+        proseBuffer += event.text;
       } else {
-        // Was buffered but isn't JSONL — flush as text
-        emitTextDelta(lineBuffer, controller);
+        flushProse(controller);
+        emitPatch(event.patch, controller);
       }
-    } else {
-      // Whitespace-only buffer — forward as-is (preserves blank lines)
-      emitTextDelta(lineBuffer, controller);
     }
-    lineBuffer = "";
-    buffering = false;
-  }
-
-  function processCompleteLine(
-    line: string,
-    controller: TransformStreamDefaultController<StreamChunk>,
-  ) {
-    const trimmed = line.trim();
-
-    // --- Fence detection ---
-    if (!inSpecFence && trimmed.startsWith(SPEC_FENCE_OPEN)) {
-      inSpecFence = true;
-      return; // Swallow the opening fence
-    }
-    if (inSpecFence && trimmed === SPEC_FENCE_CLOSE) {
-      inSpecFence = false;
-      return; // Swallow the closing fence
-    }
-
-    // Inside a fence: parse as spec data
-    if (inSpecFence) {
-      if (trimmed) {
-        const patch = parseSpecStreamLine(trimmed);
-        if (patch) emitPatch(patch, controller);
-      }
-      return;
-    }
-
-    // --- Outside fence: heuristic mode ---
-    if (!trimmed) {
-      // Empty line — forward for markdown paragraph breaks
-      emitTextDelta("\n", controller);
-      return;
-    }
-
-    const patch = parseSpecStreamLine(trimmed);
-    if (patch) {
-      emitPatch(patch, controller);
-    } else {
-      emitTextDelta(line + "\n", controller);
-    }
+    classified = [];
+    // One incoming chunk produces at most one text-delta for its prose.
+    flushProse(controller);
   }
 
   function endTextBlock(
     controller: TransformStreamDefaultController<StreamChunk>,
   ) {
-    flushBuffer(controller);
+    scanner.reset();
+    emitClassified(controller);
     closeTextBlock(controller);
-    inSpecFence = false;
   }
 
   return new TransformStream<StreamChunk, StreamChunk>({
@@ -1296,38 +1489,8 @@ export function createJsonRenderTransform(): TransformStream<
 
         case "text-delta": {
           const delta = chunk as { id: string; delta: string };
-          const text = delta.delta;
-
-          for (let i = 0; i < text.length; i++) {
-            const ch = text.charAt(i);
-
-            if (ch === "\n") {
-              // Line complete — classify and emit
-              if (buffering) {
-                processCompleteLine(lineBuffer, controller);
-                lineBuffer = "";
-                buffering = false;
-              } else {
-                // Outside fence, emit newline; inside fence, swallow it
-                if (!inSpecFence) {
-                  emitTextDelta("\n", controller);
-                }
-              }
-            } else if (lineBuffer.length === 0 && !buffering) {
-              // Start of a new line — decide whether to buffer or stream
-              if (inSpecFence || ch === "{" || ch === "`") {
-                // Buffer: inside fence (everything), or heuristic mode ({), or potential fence (`)
-                buffering = true;
-                lineBuffer += ch;
-              } else {
-                emitTextDelta(ch, controller);
-              }
-            } else if (buffering) {
-              lineBuffer += ch;
-            } else {
-              emitTextDelta(ch, controller);
-            }
-          }
+          scanner.write(delta.delta);
+          emitClassified(controller);
           break;
         }
 
@@ -1352,8 +1515,7 @@ export function createJsonRenderTransform(): TransformStream<
     },
 
     flush(controller) {
-      flushBuffer(controller);
-      closeTextBlock(controller);
+      endTextBlock(controller);
     },
   });
 }
