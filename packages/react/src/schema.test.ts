@@ -80,6 +80,23 @@ describe("@json-render/react schema", () => {
     expect(result.data).toEqual(spec);
   });
 
+  it("preserves watch bindings through validation", () => {
+    const spec = {
+      root: "button",
+      elements: {
+        button: {
+          type: "Button",
+          props: { label: "Go" },
+          children: [],
+          watch: { "/name": [{ action: "go" }] },
+        },
+      },
+    };
+    const result = catalog.validate(spec);
+    expect(result.success).toBe(true);
+    expect(result.data).toEqual(spec);
+  });
+
   it("rejects events no component declares", () => {
     const result = catalog.validate({
       root: "button",

@@ -35,6 +35,7 @@ const generationSchema = defineSchema(
           visible: { ...s.any(), ...s.optional() },
           /** Repeat children from a state array */
           repeat: { ...s.any(), ...s.optional() },
+          watch: { ...s.any(), ...s.optional() },
         }),
       ),
     }),

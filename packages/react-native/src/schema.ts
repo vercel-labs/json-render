@@ -22,12 +22,15 @@ export const schema = defineSchema(
           props: s.propsOf("catalog.components"),
           /** Child element keys (flat reference) */
           children: s.array(s.string()),
+          on: { ...s.any(), ...s.optional() },
           /** Visibility condition */
           visible: { ...s.any(), ...s.optional() },
           /** Repeat children from a state array */
           repeat: { ...s.any(), ...s.optional() },
+          watch: { ...s.any(), ...s.optional() },
         }),
       ),
+      state: { ...s.record(s.any()), ...s.optional() },
     }),
 
     // What the CATALOG must provide

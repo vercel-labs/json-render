@@ -30,8 +30,8 @@ export interface McpToolOptions {
   name?: string;
   /** Human-readable title. Defaults to `"Render UI"`. */
   title?: string;
-  /** Tool description shown to the LLM. When omitted, a description is
-   *  auto-generated from the catalog prompt. */
+  /** Tool description shown to the LLM. When omitted, a concise description is
+   *  generated from the catalog. */
   description?: string;
 }
 
@@ -45,8 +45,9 @@ export interface RegisterToolOptions {
   name: string;
   /** Tool title. */
   title: string;
-  /** Tool description. */
-  description: string;
+  /** Tool description. When omitted, a concise description is generated from
+   *  the catalog. */
+  description?: string;
   /** The `ui://` resource URI this tool's view is served from. */
   resourceUri: string;
 }

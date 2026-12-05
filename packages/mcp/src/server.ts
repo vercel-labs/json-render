@@ -1,11 +1,17 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import {
+  buildSpecZodSchema,
+  formatSpecIssues,
+  validateSpec,
+  type BuiltCatalogSpecSchema,
+  type Catalog,
+  type Spec,
+} from "@json-render/core";
 import type {
   CreateMcpAppOptions,
   RegisterToolOptions,
   RegisterResourceOptions,
 } from "./types.js";
-
-const RESOURCE_MIME_TYPE = "text/html;profile=mcp-app";
 
 /**
  * Dynamically import the ext-apps server helpers to avoid CJS/ESM type
@@ -15,6 +21,132 @@ const RESOURCE_MIME_TYPE = "text/html;profile=mcp-app";
 async function getExtApps() {
   const mod = await import("@modelcontextprotocol/ext-apps/server");
   return mod;
+}
+
+interface CompiledCatalogTool {
+  built: BuiltCatalogSpecSchema;
+  defaultDescription: string;
+}
+
+type SpecEvaluation =
+  | { status: "valid"; spec: unknown }
+  | { status: "invalid"; message: string };
+
+const compiledCatalogTools = new WeakMap<Catalog, CompiledCatalogTool>();
+
+function getCompiledCatalogTool(catalog: Catalog): CompiledCatalogTool {
+  const cached = compiledCatalogTools.get(catalog);
+  if (cached) {
+    return cached;
+  }
+
+  const built = buildSpecZodSchema(catalog, { namedDefs: true });
+  const compiled = {
+    built,
+    defaultDescription: buildMcpToolDescription(built),
+  };
+  compiledCatalogTools.set(catalog, compiled);
+  return compiled;
+}
+
+interface ZodIssueLike {
+  readonly path: readonly PropertyKey[];
+  readonly message: string;
+}
+
+interface ZodErrorLike {
+  readonly issues: readonly ZodIssueLike[];
+}
+
+function formatZodIssues(error: ZodErrorLike): string {
+  const lines = error.issues.map((issue) => {
+    const path =
+      issue.path.length > 0 ? issue.path.map(String).join(".") : "(root)";
+    return `- ${path}: ${issue.message}`;
+  });
+  return `The provided spec is invalid:\n${lines.join("\n")}`;
+}
+
+function evaluateToolSpec(
+  catalog: Catalog,
+  built: BuiltCatalogSpecSchema,
+  rawSpec: unknown,
+): SpecEvaluation {
+  if (built.kind === "custom") {
+    const validation = catalog.validate(rawSpec);
+    if (!validation.success) {
+      return {
+        status: "invalid",
+        message: validation.error
+          ? formatZodIssues(validation.error)
+          : "The provided spec is invalid.",
+      };
+    }
+    return { status: "valid", spec: validation.data };
+  }
+
+  const parsed = built.schema.safeParse(rawSpec);
+  if (!parsed.success) {
+    return { status: "invalid", message: formatZodIssues(parsed.error) };
+  }
+
+  const structural = validateSpec(parsed.data as Spec);
+  if (!structural.valid) {
+    return { status: "invalid", message: formatSpecIssues(structural.issues) };
+  }
+
+  return { status: "valid", spec: parsed.data };
+}
+
+function buildMcpToolDescription(built: BuiltCatalogSpecSchema): string {
+  if (built.kind === "custom") {
+    return "Render an interactive UI. Pass a json-render spec as `spec`; its shape must match this tool's `inputSchema`.";
+  }
+
+  const { supportsSlots, supportsActions, hasFunctions } = built.structure;
+
+  const expressionGuidance =
+    'Props and action params accept dynamic expressions: {"$state":"/path"} reads state, {"$bindState":"/path"} two-way binds an input, {"$item":"field"} and {"$index":true} read the current repeat item, {"$bindItem":"field"} binds an item field, {"$template":"Hi ${/name}"} interpolates, {"$cond":<condition>,"$then":<value>,"$else":<value>} chooses a value' +
+    (hasFunctions
+      ? ', and {"$computed":"name","args":{...}} calls a registered function'
+      : "") +
+    ".";
+
+  const parts = [
+    "Render an interactive UI from a json-render spec. Pass the UI as `spec`.",
+    "`elements` is a flat map of element keys. Each entry has `type` (a catalog component), `props` (matching that component's schema), and `children` (keys of nested elements). Every referenced key must exist. Unknown components or props are rejected. `state` is optional initial state.",
+    expressionGuidance,
+    'An element may set `repeat`: {"statePath":"/items","key":"id"} renders its children once per array item.',
+    'An element may set `visible` with one of {"$state":"/path"}, {"$item":"field"}, {"$index":true}, or {"$value":<expression>}, plus optional eq, neq, gt, gte, lt, or lte; {"not":true} inverts it, an array of conditions is ANDed, and {"$and":[...]} / {"$or":[...]} combine conditions.',
+  ];
+
+  if (supportsSlots) {
+    parts.push(
+      'Use `slots`: {"slotName":["key"]} for components with named slots; every key must exist in `elements`.',
+    );
+  }
+
+  if (supportsActions) {
+    const listed: string[] = [];
+    let listedLength = 0;
+    for (const actionName of built.actionNames) {
+      if (listed.length >= 16 || listedLength + actionName.length > 400) {
+        break;
+      }
+      listed.push(actionName);
+      listedLength += actionName.length + 2;
+    }
+    const suffix = listed.length < built.actionNames.length ? ", ..." : "";
+    const actionList =
+      listed.length > 0 ? ` Actions: ${listed.join(", ")}${suffix}.` : "";
+    parts.push(
+      `Bind events on the element, not in props: "on":{"press":{"action":"<name>","params":{...}}}. Use an array to run multiple bindings; "confirm", "onSuccess", and "onError" are supported, and "watch" maps state paths to bindings.${actionList}`,
+    );
+  }
+
+  parts.push("Return only the spec JSON.");
+
+  return parts.join("\n\n");
 }
 
 /**
@@ -34,8 +166,7 @@ export async function registerJsonRenderTool(
 ): Promise<void> {
   const { catalog, name, title, description, resourceUri } = options;
   const { registerAppTool } = await getExtApps();
-
-  const specZodSchema = catalog.zodSchema();
+  const compiled = getCompiledCatalogTool(catalog);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   (registerAppTool as any)(
@@ -43,20 +174,25 @@ export async function registerJsonRenderTool(
     name,
     {
       title,
-      description,
-      inputSchema: { spec: specZodSchema },
+      description: description ?? compiled.defaultDescription,
+      inputSchema: { spec: compiled.built.schema },
       _meta: { ui: { resourceUri } },
     },
     async (args: { spec?: unknown }) => {
-      const spec = args.spec;
-      const validation = catalog.validate(spec);
-      const validSpec = validation.success ? validation.data : spec;
+      const outcome = evaluateToolSpec(catalog, compiled.built, args.spec);
+
+      if (outcome.status === "invalid") {
+        return {
+          isError: true,
+          content: [{ type: "text" as const, text: outcome.message }],
+        };
+      }
 
       return {
         content: [
           {
             type: "text" as const,
-            text: JSON.stringify(validSpec),
+            text: JSON.stringify(outcome.spec),
           },
         ],
       };
@@ -137,18 +273,13 @@ export async function createMcpApp(
   const toolTitle = tool?.title ?? "Render UI";
   const resourceUri = `ui://${toolName}/view.html`;
 
-  const catalogPrompt = catalog.prompt();
-  const toolDescription =
-    tool?.description ??
-    `Render an interactive UI. The spec argument must be a json-render spec conforming to the catalog.\n\n${catalogPrompt}`;
-
   const server = new McpServer({ name, version });
 
   await registerJsonRenderTool(server, {
     catalog,
     name: toolName,
     title: toolTitle,
-    description: toolDescription,
+    description: tool?.description,
     resourceUri,
   });
 
