@@ -59,6 +59,8 @@ public func evaluateCondition(_ condition: SingleCondition, _ context: Visibilit
         result = compare(value: value, eq: item.eq, neq: item.neq, gt: item.gt, gte: item.gte, lt: item.lt, lte: item.lte, not: item.not, context: context)
     case .indexCondition(let index):
         result = compare(value: value, eq: index.eq, neq: index.neq, gt: index.gt, gte: index.gte, lt: index.lt, lte: index.lte, not: index.not, context: context)
+    case .valueCondition(let source):
+        result = compare(value: value, eq: source.eq, neq: source.neq, gt: source.gt, gte: source.gte, lt: source.lt, lte: source.lte, not: source.not, context: context)
     }
     return result
 }
@@ -105,6 +107,8 @@ func conditionValue(_ condition: SingleCondition, _ context: VisibilityContext) 
         return getByPath(repeatItem, item.item)
     case .stateCondition(let state):
         return getByPath(context.stateModel, state.state)
+    case .valueCondition(let source):
+        return resolvePropValue(source.value, PropResolutionContext(visibility: context))
     }
 }
 
@@ -119,6 +123,8 @@ private func resolveComparisonValue(_ value: ComparisonValue, _ context: Visibil
     switch value {
     case .number(let number): return .number(number)
     case .state(let path): return getByPath(context.stateModel, path)
+    case .record(let record):
+        return resolvePropValue(.object(record), PropResolutionContext(visibility: context))
     }
 }
 
@@ -150,25 +156,100 @@ func strictEquals(_ lhs: JSONValue?, _ rhs: JSONValue?) -> Bool {
     }
 }
 
-/// True when a condition references the repeat item scope (`$item` or
-/// `$index`) anywhere in its tree.
+/// True when a `${name}` reference reads the repeat-item scope: a bare name
+/// resolves against the current item first, while `${/path}` is absolute.
+private func templateUsesItemScope(_ template: String) -> Bool {
+    var remainder = Substring(template)
+    while let start = remainder.range(of: "${") {
+        let afterStart = remainder[start.upperBound...]
+        guard let end = afterStart.firstIndex(of: "}") else { return false }
+        let path = afterStart[..<end]
+        if !path.isEmpty, !path.hasPrefix("/") { return true }
+        remainder = afterStart[end...].dropFirst()
+    }
+    return false
+}
+
+/// True when a prop expression reads the repeat-item scope (`$item`, `$index`,
+/// `$bindItem`, or an item-relative `${field}` template) anywhere inside it.
+func expressionUsesItemScope(_ value: JSONValue) -> Bool {
+    switch value {
+    case .array(let values):
+        return values.contains { expressionUsesItemScope($0) }
+    case .object(let object):
+        if object["$item"] != nil || object["$index"] != nil || object["$bindItem"] != nil {
+            return true
+        }
+        if let template = object["$template"]?.stringValue, templateUsesItemScope(template) {
+            return true
+        }
+        return object.values.contains { expressionUsesItemScope($0) }
+    case .string, .number, .bool, .null:
+        return false
+    }
+}
+
+private func comparisonUsesItemScope(_ value: ComparisonValue?) -> Bool {
+    guard let value else { return false }
+    switch value {
+    case .number, .state:
+        return false
+    case .record(let record):
+        return expressionUsesItemScope(.object(record))
+    }
+}
+
+private func operandsUseItemScope(
+    eq: JSONValue?,
+    neq: JSONValue?,
+    gt: ComparisonValue?,
+    gte: ComparisonValue?,
+    lt: ComparisonValue?,
+    lte: ComparisonValue?
+) -> Bool {
+    if let eq, expressionUsesItemScope(eq) { return true }
+    if let neq, expressionUsesItemScope(neq) { return true }
+    return [gt, gte, lt, lte].contains { comparisonUsesItemScope($0) }
+}
+
+private func singleConditionUsesItemScope(_ condition: SingleCondition) -> Bool {
+    switch condition {
+    case .itemCondition, .indexCondition:
+        return true
+    case .stateCondition(let state):
+        return operandsUseItemScope(
+            eq: state.eq,
+            neq: state.neq,
+            gt: state.gt,
+            gte: state.gte,
+            lt: state.lt,
+            lte: state.lte
+        )
+    case .valueCondition(let value):
+        return expressionUsesItemScope(value.value)
+            || operandsUseItemScope(
+                eq: value.eq,
+                neq: value.neq,
+                gt: value.gt,
+                gte: value.gte,
+                lt: value.lt,
+                lte: value.lte
+            )
+    }
+}
+
+/// True when a condition references the repeat-item scope (`$item` or
+/// `$index`) anywhere in its tree, including inside a `$value` expression or a
+/// comparison operand.
 public func conditionUsesItemScope(_ condition: VisibilityCondition?) -> Bool {
     guard let condition else { return false }
     switch condition {
     case .bool:
         return false
     case .singleCondition(let single):
-        switch single {
-        case .itemCondition, .indexCondition: return true
-        case .stateCondition: return false
-        }
+        return singleConditionUsesItemScope(single)
     case .array(let conditions):
-        return conditions.contains { single in
-            switch single {
-            case .itemCondition, .indexCondition: return true
-            case .stateCondition: return false
-            }
-        }
+        return conditions.contains { singleConditionUsesItemScope($0) }
     case .andCondition(let group):
         return group.and.contains { conditionUsesItemScope($0) }
     case .orCondition(let group):
