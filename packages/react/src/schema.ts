@@ -29,6 +29,8 @@ const generationSchema = defineSchema(
           /** Child element keys (flat reference) */
           children: s.array(s.string()),
           slots: { ...s.record(s.array(s.string())), ...s.optional() },
+          /** Bind declared component events to catalog actions */
+          on: { ...s.eventsOf("catalog.components"), ...s.optional() },
           /** Visibility condition */
           visible: { ...s.any(), ...s.optional() },
           /** Repeat children from a state array */
@@ -45,6 +47,8 @@ const generationSchema = defineSchema(
         props: s.zod(),
         /** Slots for this component. Use ['default'] for children, or named slots like ['header', 'footer'] */
         slots: s.array(s.string()),
+        /** Events this component can emit, for element-level `on` bindings */
+        events: s.array(s.string()),
         /** Description for AI generation hints */
         description: s.string(),
         /** Example prop values used in prompt examples (auto-generated from Zod schema if omitted) */
@@ -80,6 +84,16 @@ const generationSchema = defineSchema(
         name: "validateForm",
         description:
           "Validate all registered form fields and write the result to state. Params: { statePath?: string }. Defaults to /formValidation. Result: { valid: boolean, errors: Record<string, string[]> }.",
+      },
+      {
+        name: "push",
+        description:
+          "Navigate to a screen. Pushes the current screen onto /navStack and sets /currentScreen. Params: { screen: string }",
+      },
+      {
+        name: "pop",
+        description:
+          "Navigate back to the previous screen. Pops the last entry from /navStack and restores /currentScreen. No params.",
       },
     ],
     defaultRules: [
