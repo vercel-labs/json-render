@@ -6,6 +6,7 @@ import {
   useVideoConfig,
   spring,
 } from "remotion";
+import type { ReactElement } from "react";
 import { ClipWrapper } from "./ClipWrapper";
 import type { Clip } from "./types";
 
@@ -13,7 +14,7 @@ import type { Clip } from "./types";
 // TitleCard - Full-screen title with optional subtitle
 // =============================================================================
 
-export function TitleCard({ clip }: { clip: Clip }) {
+export function TitleCard({ clip }: { clip: Clip }): ReactElement {
   const { title, subtitle, backgroundColor, textColor } = clip.props as {
     title: string;
     subtitle?: string;
@@ -64,7 +65,7 @@ export function TitleCard({ clip }: { clip: Clip }) {
 // ImageSlide - Full-screen image display
 // =============================================================================
 
-export function ImageSlide({ clip }: { clip: Clip }) {
+export function ImageSlide({ clip }: { clip: Clip }): ReactElement {
   const { src, alt, fit, backgroundColor } = clip.props as {
     src: string;
     alt: string;
@@ -106,7 +107,7 @@ export function ImageSlide({ clip }: { clip: Clip }) {
 // SplitScreen - Two-panel comparison view
 // =============================================================================
 
-export function SplitScreen({ clip }: { clip: Clip }) {
+export function SplitScreen({ clip }: { clip: Clip }): ReactElement {
   const { leftTitle, rightTitle, leftColor, rightColor } = clip.props as {
     leftTitle: string;
     rightTitle: string;
@@ -150,7 +151,7 @@ export function SplitScreen({ clip }: { clip: Clip }) {
 // QuoteCard - Quote with attribution
 // =============================================================================
 
-export function QuoteCard({ clip }: { clip: Clip }) {
+export function QuoteCard({ clip }: { clip: Clip }): ReactElement {
   const { quote, author, backgroundColor, textColor, transparent } =
     clip.props as {
       quote: string;
@@ -209,7 +210,7 @@ export function QuoteCard({ clip }: { clip: Clip }) {
 // StatCard - Large statistic display with animation
 // =============================================================================
 
-export function StatCard({ clip }: { clip: Clip }) {
+export function StatCard({ clip }: { clip: Clip }): ReactElement {
   const { value, label, prefix, suffix, backgroundColor } = clip.props as {
     value: string | number;
     label: string;
@@ -259,7 +260,7 @@ export function StatCard({ clip }: { clip: Clip }) {
 // LowerThird - Name/title overlay
 // =============================================================================
 
-export function LowerThird({ clip }: { clip: Clip }) {
+export function LowerThird({ clip }: { clip: Clip }): ReactElement {
   const { name, title } = clip.props as {
     name: string;
     title?: string;
@@ -291,7 +292,7 @@ export function LowerThird({ clip }: { clip: Clip }) {
 // TextOverlay - Simple text overlay
 // =============================================================================
 
-export function TextOverlay({ clip }: { clip: Clip }) {
+export function TextOverlay({ clip }: { clip: Clip }): ReactElement {
   const { text, position, fontSize } = clip.props as {
     text: string;
     position?: "top" | "center" | "bottom";
@@ -335,7 +336,7 @@ export function TextOverlay({ clip }: { clip: Clip }) {
 // TypingText - Terminal-style typing animation
 // =============================================================================
 
-export function TypingText({ clip }: { clip: Clip }) {
+export function TypingText({ clip }: { clip: Clip }): ReactElement {
   const {
     text,
     backgroundColor,
@@ -422,7 +423,7 @@ export function TypingText({ clip }: { clip: Clip }) {
 // LogoBug - Corner watermark/logo
 // =============================================================================
 
-export function LogoBug({ clip }: { clip: Clip }) {
+export function LogoBug({ clip }: { clip: Clip }): ReactElement {
   const { position, opacity: propOpacity } = clip.props as {
     position?: "top-left" | "top-right" | "bottom-left" | "bottom-right";
     opacity?: number;
@@ -460,7 +461,7 @@ export function LogoBug({ clip }: { clip: Clip }) {
 // VideoClip - Video file playback (placeholder)
 // =============================================================================
 
-export function VideoClip({ clip }: { clip: Clip }) {
+export function VideoClip({ clip }: { clip: Clip }): ReactElement {
   const { src } = clip.props as {
     src: string;
     startFrom?: number;

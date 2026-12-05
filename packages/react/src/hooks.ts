@@ -266,7 +266,8 @@ export function useUIStream({
     async (prompt: string, context?: Record<string, unknown>) => {
       // Abort any existing request
       abortControllerRef.current?.abort();
-      abortControllerRef.current = new AbortController();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
 
       setIsStreaming(true);
       setError(null);
@@ -290,8 +291,9 @@ export function useUIStream({
             context,
             currentSpec,
           }),
-          signal: abortControllerRef.current.signal,
+          signal: controller.signal,
         });
+        if (controller.signal.aborted) return;
 
         if (!response.ok) {
           // Try to parse JSON error response for better error messages
@@ -319,6 +321,7 @@ export function useUIStream({
 
         while (true) {
           const { done, value } = await reader.read();
+          if (controller.signal.aborted) return;
           if (done) break;
 
           buffer += decoder.decode(value, { stream: true });
@@ -357,16 +360,22 @@ export function useUIStream({
           }
         }
 
+        if (controller.signal.aborted) return;
         onCompleteRef.current?.(currentSpec);
       } catch (err) {
-        if ((err as Error).name === "AbortError") {
+        if (controller.signal.aborted || (err as Error).name === "AbortError") {
           return;
         }
         const error = err instanceof Error ? err : new Error(String(err));
         setError(error);
         onErrorRef.current?.(error);
       } finally {
-        setIsStreaming(false);
+        // A replacement request owns the streaming state; only the active
+        // request may clear it.
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+          setIsStreaming(false);
+        }
       }
     },
     [api],
@@ -433,42 +442,10 @@ export function flatToTree(elements: FlatElement[]): Spec {
 // =============================================================================
 
 /**
- * Hook for two-way bound props. Returns `[value, setValue]` where:
- *
- * - `value` is the already-resolved prop value (passed through from render props)
- * - `setValue` writes back to the bound state path (no-op if not bound)
- *
- * Designed to work with the `bindings` map that the renderer provides when
- * a prop uses `{ $bindState: "/path" }` or `{ $bindItem: "field" }`.
- *
- * @example
- * ```tsx
- * import { useBoundProp } from "@json-render/react";
- *
- * const Input: ComponentRenderer = ({ props, bindings }) => {
- *   const [value, setValue] = useBoundProp<string>(props.value, bindings?.value);
- *   return <input value={value ?? ""} onChange={(e) => setValue(e.target.value)} />;
- * };
- * ```
+ * Two-way binding helper shared with React Native. See
+ * `@internal/react-state` for the implementation.
  */
-export function useBoundProp<T>(
-  propValue: T | undefined,
-  bindingPath: string | undefined,
-): [T | undefined, (value: T) => void] {
-  // Import useStateStore lazily to avoid circular dependency issues.
-  // The hook is always called inside a StateProvider so this is safe.
-  const { set } = useStateStoreFromContext();
-  const setValue = useCallback(
-    (value: T) => {
-      if (bindingPath) set(bindingPath, value);
-    },
-    [bindingPath, set],
-  );
-  return [propValue, setValue];
-}
-
-// Re-export useStateStore access for useBoundProp without circular import
-import { useStateStore as useStateStoreFromContext } from "./contexts/state";
+export { useBoundProp } from "./contexts/state";
 
 // =============================================================================
 // buildSpecFromParts — Derive Spec from AI SDK data parts
@@ -765,7 +742,8 @@ export function useChatUI({
 
       // Abort any existing request
       abortControllerRef.current?.abort();
-      abortControllerRef.current = new AbortController();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
 
       const userMessage: ChatMessage = {
         id: generateChatId(),
@@ -807,8 +785,9 @@ export function useChatUI({
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ messages: historyForApi }),
-          signal: abortControllerRef.current.signal,
+          signal: controller.signal,
         });
+        if (controller.signal.aborted) return;
 
         if (!response.ok) {
           let errorMessage = `HTTP error: ${response.status}`;
@@ -854,8 +833,8 @@ export function useChatUI({
               ),
             );
           },
-          onText(line) {
-            accumulatedText += (accumulatedText ? "\n" : "") + line;
+          onText(text) {
+            accumulatedText += text;
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === assistantId ? { ...m, text: accumulatedText } : m,
@@ -866,9 +845,11 @@ export function useChatUI({
 
         while (true) {
           const { done, value } = await reader.read();
+          if (controller.signal.aborted) return;
           if (done) break;
           parser.push(decoder.decode(value, { stream: true }));
         }
+        if (controller.signal.aborted) return;
         parser.flush();
 
         // Build final message for onComplete callback
@@ -888,7 +869,7 @@ export function useChatUI({
         };
         onCompleteRef.current?.(finalMessage);
       } catch (err) {
-        if ((err as Error).name === "AbortError") {
+        if (controller.signal.aborted || (err as Error).name === "AbortError") {
           return;
         }
         const resolvedError =
@@ -900,7 +881,12 @@ export function useChatUI({
         );
         onErrorRef.current?.(resolvedError);
       } finally {
-        setIsStreaming(false);
+        // A replacement request owns the streaming state; only the active
+        // request may clear it.
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+          setIsStreaming(false);
+        }
       }
     },
     [api],

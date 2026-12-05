@@ -139,7 +139,7 @@ export function ActionProvider({
   handlers: initialHandlers = {},
   navigate,
   children,
-}: ActionProviderProps) {
+}: ActionProviderProps): React.ReactElement {
   const { get, set, getSnapshot } = useStateStore();
   const validation = useOptionalValidation();
 
@@ -440,7 +440,7 @@ export function ConfirmDialog({
   confirm,
   onConfirm,
   onCancel,
-}: ConfirmDialogProps) {
+}: ConfirmDialogProps): React.ReactElement {
   const isDanger = confirm.variant === "danger";
 
   return (

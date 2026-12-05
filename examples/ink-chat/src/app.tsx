@@ -467,7 +467,7 @@ export function App() {
 
       const parser = createMixedStreamParser({
         onText: (chunk) => {
-          conversationText += chunk + "\n";
+          conversationText += chunk;
         },
         onPatch: (patch) => {
           hasSpec = true;
@@ -490,9 +490,8 @@ export function App() {
           parser.push(part.text);
         } else if (part.type === "text-end") {
           // Insert a paragraph break between text segments so text from
-          // before/after tool calls doesn't merge into a wall.
-          // Injected directly into conversationText (not through the
-          // parser, which may drop empty lines in older builds).
+          // before/after tool calls doesn't merge into a wall. Added after the
+          // parser has flushed, so the break is not part of a parsed line.
           if (hadTextInStep) {
             parser.flush();
             conversationText += "\n\n";
