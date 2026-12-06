@@ -6,6 +6,7 @@ export default defineConfig({
     "src/app.ts",
     "src/build-app-html-entry.ts",
     "src/tasks.ts",
+    "src/elicitation.ts",
   ],
   format: ["cjs", "esm"],
   dts: true,

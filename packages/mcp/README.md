@@ -137,6 +137,10 @@ These subpaths depend only on `@modelcontextprotocol/sdk` and `zod` (no `@json-r
 
 Explicit MCP Tasks state machine (`createTaskStore`, `registerTaskTool`, `registerTasksUpdateHandler`, `TASK_TRANSITIONS`, `isTerminalTaskStatus`) with bounded concurrency, TTL expiry, `AbortSignal` cancellation propagation, and `input_required` / `tasks/update` support.
 
+#### `@json-render/mcp/elicitation`
+
+Explicit MCP Elicitation helpers (`resolveClientElicitationSupport`, `elicitForm`, `confirmAction`, `elicitUrl`, `createRequestStateSigner`, `buildMrtrElicitationResult`) supporting form mode, URL mode, capability negotiation, and HMAC-signed single-use SEP-2322 MRTR `requestState` tokens.
+
 ## Client Support
 
 MCP Apps are supported by Claude, ChatGPT, VS Code (Copilot), Cursor, Goose, and Postman.
