@@ -97,6 +97,8 @@ Add to `.cursor/mcp.json` or Claude Desktop config:
 
 Creates a fully-configured `McpServer` with a json-render tool and UI resource. Returns a `Promise<McpServer>` that resolves once both are registered, so await it before connecting a transport.
 
+The tool's `inputSchema` is generated from the catalog, so component props, events, actions, and visibility are validated before anything renders. When `tool.description` is omitted, a concise description of the spec format is generated from the catalog. A spec that fails validation returns `isError: true` with the validation messages instead of a partial UI.
+
 | Option    | Type             | Description                                       |
 | --------- | ---------------- | ------------------------------------------------- |
 | `name`    | `string`         | Server name shown in client UIs                   |
@@ -107,7 +109,7 @@ Creates a fully-configured `McpServer` with a json-render tool and UI resource. 
 
 #### `registerJsonRenderTool(server, options)`
 
-Register a json-render tool on an existing `McpServer`. Returns a `Promise<void>` that resolves once the tool is registered.
+Register a json-render tool on an existing `McpServer`. Returns a `Promise<void>` that resolves once the tool is registered. The `inputSchema` comes from the catalog, and `description` is optional: when omitted, a concise description is generated from the catalog. Invalid specs return `isError: true` with the validation messages.
 
 #### `registerJsonRenderResource(server, options)`
 

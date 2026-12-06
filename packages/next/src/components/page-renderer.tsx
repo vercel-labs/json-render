@@ -62,8 +62,7 @@ export function PageRenderer({
     > = { ...handlers };
 
     base.navigate = (params: Record<string, unknown>) => {
-      const href = params.href as string | undefined;
-      if (href) navigate(href);
+      if (typeof params.href === "string") navigate(params.href);
     };
 
     return base;

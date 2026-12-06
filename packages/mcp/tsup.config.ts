@@ -9,6 +9,7 @@ export default defineConfig({
   external: [
     "react",
     "react-dom",
+    "zod",
     "@json-render/core",
     "@json-render/react",
     "@modelcontextprotocol/sdk",

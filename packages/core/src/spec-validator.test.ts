@@ -500,6 +500,80 @@ describe("repeat validation", () => {
       result.issues.filter((issue) => issue.code === "repeat_state_mismatch"),
     ).toHaveLength(0);
   });
+
+  it("caps exponential acyclic repeat graphs with repeat_limit_exceeded", () => {
+    const elements: Spec["elements"] = {
+      n0: {
+        type: "Stack",
+        props: {},
+        repeat: { statePath: "/root" },
+        children: ["a1", "b1"],
+      },
+    };
+    for (let i = 1; i <= 18; i++) {
+      const next = i < 18 ? [`a${i + 1}`, `b${i + 1}`] : ["leaf"];
+      elements[`a${i}`] = {
+        type: "Stack",
+        props: {},
+        repeat: { statePath: { $item: "a" } },
+        children: next,
+      };
+      elements[`b${i}`] = {
+        type: "Stack",
+        props: {},
+        repeat: { statePath: { $item: "b" } },
+        children: next,
+      };
+    }
+    elements.leaf = { type: "Text", props: {}, children: [] };
+
+    const result = validateSpec({ root: "n0", elements });
+    expect(result.valid).toBe(false);
+    expect(
+      result.issues.some((issue) => issue.code === "repeat_limit_exceeded"),
+    ).toBe(true);
+  });
+
+  it("caps excessive repeat nesting depth with repeat_limit_exceeded", () => {
+    const elements: Spec["elements"] = {
+      r0: {
+        type: "Stack",
+        props: {},
+        repeat: { statePath: "/items" },
+        children: ["r1"],
+      },
+    };
+    for (let i = 1; i <= 34; i++) {
+      elements[`r${i}`] = {
+        type: "Stack",
+        props: {},
+        repeat: { statePath: { $item: "sub" } },
+        children: [i < 34 ? `r${i + 1}` : "leaf"],
+      };
+    }
+    elements.leaf = { type: "Text", props: {}, children: [] };
+
+    const result = validateSpec({ root: "r0", elements });
+    expect(result.valid).toBe(false);
+    expect(
+      result.issues.some((issue) => issue.code === "repeat_limit_exceeded"),
+    ).toBe(true);
+  });
+
+  it("allows large flat specs above 4096 elements without triggering repeat_limit_exceeded", () => {
+    const childKeys: string[] = [];
+    const elements: Spec["elements"] = {
+      root: { type: "Stack", props: {}, children: childKeys },
+    };
+    for (let i = 0; i < 4097; i++) {
+      const k = `item-${i}`;
+      childKeys.push(k);
+      elements[k] = { type: "Text", props: {}, children: [] };
+    }
+    const result = validateSpec({ root: "root", elements });
+    expect(result.valid).toBe(true);
+    expect(result.issues).toEqual([]);
+  });
 });
 
 describe("visible condition validation", () => {

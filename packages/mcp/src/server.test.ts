@@ -1,0 +1,467 @@
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { defineCatalog, defineSchema, type Catalog } from "@json-render/core";
+import { schema as reactSchema } from "../../react/src/schema";
+import { schema as imageSchema } from "../../image/src/schema";
+import { shadcnComponentDefinitions } from "../../shadcn/src/catalog";
+import { createMcpApp } from "./server";
+
+const one = (
+  type: string,
+  props: Record<string, unknown>,
+  extra: Record<string, unknown> = {},
+) => ({
+  root: "a",
+  elements: { a: { type, props, children: [], ...extra } },
+});
+
+async function connect(catalog: Catalog, description?: string) {
+  const server = await createMcpApp({
+    name: "test",
+    version: "0.0.0",
+    catalog,
+    html: "<p>view</p>",
+    tool: description ? { description } : undefined,
+  });
+  const client = new Client({ name: "c", version: "0" });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(b), client.connect(a)]);
+  const call = async (spec: unknown) => {
+    const res = await client.callTool({
+      name: "render-ui",
+      arguments: { spec },
+    });
+    const text =
+      (res.content as { type: string; text?: string }[]).find(
+        (c) => c.type === "text",
+      )?.text ?? "";
+    return { isError: res.isError === true, text };
+  };
+  return {
+    client,
+    call,
+    close: () => Promise.allSettled([client.close(), server.close()]),
+  };
+}
+
+const reproCatalog = defineCatalog(reactSchema, {
+  components: {
+    Text: {
+      props: z.object({
+        text: z.string(),
+        count: z.number().positive().optional(),
+      }),
+      slots: ["default", "header"],
+      description: "Text",
+    },
+    Button: { props: z.object({ label: z.string() }), description: "Button" },
+    StrictBtn: {
+      props: z.object({ label: z.string() }),
+      events: ["press"],
+      description: "Strict button",
+    },
+  },
+  actions: {
+    save: {
+      params: z.object({ id: z.string(), count: z.number() }),
+      description: "Save record",
+    },
+  },
+});
+
+describe("@json-render/mcp server", () => {
+  it("preserves state/on/watch and rejects unknown props (#393 repro)", async () => {
+    const { call, close } = await connect(reproCatalog);
+    try {
+      const validSpec = {
+        root: "main",
+        state: { name: "Ada" },
+        elements: {
+          main: {
+            type: "Text",
+            props: { text: { $state: "/name" }, count: { $state: "/n" } },
+            slots: { header: ["go"] },
+            visible: { $value: { $state: "/name" }, eq: "Ada" },
+            children: ["go"],
+          },
+          go: {
+            type: "Button",
+            props: { label: "Go" },
+            on: {
+              press: [
+                {
+                  action: "setState",
+                  params: { statePath: "/name", value: "Bob" },
+                  confirm: { title: "Confirm", message: "Sure?" },
+                  onSuccess: [{ set: { "/ok": true } }, { navigate: "/done" }],
+                  onError: [{ set: { "/err": true } }],
+                },
+                {
+                  action: "save",
+                  params: { id: { $state: "/name" }, count: 2 },
+                },
+                { action: "validateForm" },
+                { action: "push", params: { screen: "next" } },
+                { action: "pop" },
+              ],
+            },
+            watch: {
+              "/name": {
+                action: "setState",
+                params: { statePath: "/x", value: 1 },
+              },
+            },
+            children: [],
+          },
+        },
+      };
+
+      const ok = await call(validSpec);
+      expect(ok.isError).toBe(false);
+      expect(JSON.parse(ok.text)).toEqual(validSpec);
+
+      const bogus = await call({
+        ...validSpec,
+        elements: {
+          ...validSpec.elements,
+          go: { ...validSpec.elements.go, props: { label: "Go", bogus: 1 } },
+        },
+      });
+      expect(bogus.isError).toBe(true);
+      expect(bogus.text).toContain("bogus");
+    } finally {
+      await close();
+    }
+  });
+
+  it("enforces expressions, prop types, slots, events, actions, and validateSpec", async () => {
+    const { call, close } = await connect(reproCatalog);
+    try {
+      const exprs = [
+        { $state: "/a" },
+        { $bindState: "/a" },
+        { $item: "title" },
+        { $index: true },
+        { $bindItem: "title" },
+        { $template: "Hi ${/a}" },
+        { $cond: { $state: "/ok" }, $then: "y", $else: "n" },
+        { $computed: "fmt", args: { x: 1 } },
+      ];
+      for (const expr of exprs) {
+        expect((await call(one("Text", { text: expr }))).isError).toBe(false);
+      }
+
+      const nullPlaceholders = await call(
+        one(
+          "StrictBtn",
+          { label: "Go" },
+          {
+            on: {
+              press: [
+                {
+                  action: "validateForm",
+                  params: null,
+                  confirm: {
+                    title: "Confirm",
+                    message: "Proceed?",
+                    confirmLabel: null,
+                    cancelLabel: null,
+                    variant: null,
+                  },
+                  onSuccess: null,
+                  onError: null,
+                  preventDefault: null,
+                },
+                {
+                  action: "setState",
+                  params: { statePath: "/x", value: null },
+                  confirm: null,
+                  onSuccess: null,
+                  onError: null,
+                  preventDefault: null,
+                },
+              ],
+            },
+          },
+        ),
+      );
+      expect(nullPlaceholders.isError).toBe(false);
+      expect(JSON.parse(nullPlaceholders.text).elements.a.on.press).toEqual([
+        {
+          action: "validateForm",
+          confirm: { title: "Confirm", message: "Proceed?" },
+        },
+        { action: "setState", params: { statePath: "/x", value: null } },
+      ]);
+
+      const rejected = [
+        one("Text", { text: 123 }),
+        one("Text", { text: "a", count: -1 }),
+        one("Text", { text: "a" }, { slots: { bad: [] } }),
+        one("StrictBtn", { label: "Go" }, { on: { click: { action: "pop" } } }),
+        one("Button", { label: "Go" }, { on: { press: { action: "nope" } } }),
+        one(
+          "Button",
+          { label: "Go" },
+          {
+            on: { press: { action: "save", params: { id: "1", count: "x" } } },
+          },
+        ),
+        {
+          root: "missing",
+          elements: {
+            a: { type: "Button", props: { label: "A" }, children: [] },
+          },
+        },
+        one("Text", { text: "A" }, { children: ["ghost"] }),
+        { root: "a", elements: {} },
+        {
+          ...one("Text", { text: "A" }, { repeat: { statePath: "/items" } }),
+          state: { items: [1] },
+        },
+        {
+          root: "a",
+          state: { items: "nope" },
+          elements: {
+            a: {
+              type: "Text",
+              props: { text: "A" },
+              repeat: { statePath: "/items" },
+              children: ["b"],
+            },
+            b: { type: "Button", props: { label: "B" }, children: [] },
+          },
+        },
+      ];
+      for (const spec of rejected) {
+        const res = await call(spec);
+        expect(res.isError).toBe(true);
+        expect(res.text.length).toBeGreaterThan(0);
+      }
+    } finally {
+      await close();
+    }
+  });
+
+  it("emits compact draft-07 schema and short description for 36-component shadcn catalog", async () => {
+    const shadcnCatalog = defineCatalog(reactSchema, {
+      components: shadcnComponentDefinitions,
+      actions: {},
+    });
+    const { client, call, close } = await connect(shadcnCatalog);
+    const second = await connect(shadcnCatalog, "Custom override");
+    try {
+      const tool = (await client.listTools()).tools[0]!;
+      expect(tool.description!.length).toBeLessThan(2000);
+      expect(tool.description).not.toContain('"op":"add"');
+      expect((await second.client.listTools()).tools[0]!.description).toBe(
+        "Custom override",
+      );
+
+      const serialized = JSON.stringify(tool.inputSchema);
+      expect(serialized.length).toBeLessThan(60000);
+      expect(serialized).toContain("Additional CSS classes");
+      const defs = Object.keys(
+        (tool.inputSchema as { definitions?: Record<string, unknown> })
+          .definitions ?? {},
+      );
+      expect(defs).toEqual(
+        expect.arrayContaining([
+          "JsonValue",
+          "VisibilityCondition",
+          "PropExpression",
+          "RepeatConfig",
+          "ActionBinding",
+          "ActionBindingList",
+          "ActionBindings",
+        ]),
+      );
+      expect(defs.some((d) => /^__schema\d+$/.test(d))).toBe(false);
+
+      expect(
+        (
+          await call(
+            one("Card", {
+              title: "Overview",
+              description: null,
+              maxWidth: null,
+              centered: null,
+              className: null,
+            }),
+          )
+        ).isError,
+      ).toBe(false);
+      expect((await call(one("Card", { title: "Overview" }))).isError).toBe(
+        true,
+      );
+      expect(
+        (
+          await call({
+            root: "a",
+            elements: {
+              a: {
+                type: "Card",
+                props: {
+                  title: "Overview",
+                  description: null,
+                  maxWidth: null,
+                  centered: null,
+                  className: null,
+                },
+              },
+            },
+          })
+        ).isError,
+      ).toBe(true);
+      expect(
+        (
+          await call(
+            one("Card", {
+              title: "Overview",
+              description: null,
+              maxWidth: null,
+              centered: null,
+              className: null,
+              bogus: true,
+            }),
+          )
+        ).isError,
+      ).toBe(true);
+    } finally {
+      await close();
+      await second.close();
+    }
+  });
+
+  it("handles static catalogs, id collisions, and custom non-flat-tree schemas", async () => {
+    const img = await connect(
+      defineCatalog(imageSchema, {
+        components: {
+          Frame: {
+            props: z.object({
+              val: z.string().meta({ id: "JsonValue" }),
+              expr: z.string().meta({ id: "PropExpression" }),
+            }),
+            description: "Frame",
+          },
+        },
+      }),
+    );
+    try {
+      const tool = (await img.client.listTools()).tools[0]!;
+      const defs = Object.keys(
+        (tool.inputSchema as { definitions?: Record<string, unknown> })
+          .definitions ?? {},
+      );
+      expect(defs).toContain("JsonValue_jr");
+      expect(defs).toContain("PropExpression_jr");
+      expect(
+        (await img.call(one("Frame", { val: "a", expr: "b" }, { on: {} })))
+          .isError,
+      ).toBe(true);
+    } finally {
+      await img.close();
+    }
+
+    const custom = await connect(
+      defineCatalog(
+        defineSchema((s) => ({
+          spec: s.object({ title: s.string() }),
+          catalog: s.object({}),
+        })),
+        {},
+      ),
+    );
+    try {
+      const customTool = (await custom.client.listTools()).tools[0]!;
+      expect(customTool.description).toContain("OUTPUT FORMAT");
+      expect((await custom.call({ title: "Hi" })).isError).toBe(false);
+      expect((await custom.call({ title: 42 })).isError).toBe(true);
+    } finally {
+      await custom.close();
+    }
+
+    const extendedFlat = await connect(
+      defineCatalog(
+        defineSchema((s) => ({
+          spec: s.object({
+            root: s.string(),
+            theme: s.string(),
+            elements: s.record(
+              s.object({
+                type: s.ref("catalog.components"),
+                props: s.propsOf("catalog.components"),
+                children: s.array(s.string()),
+                meta: { ...s.any(), ...s.optional() },
+              }),
+            ),
+          }),
+          catalog: s.object({
+            components: s.map({ props: s.zod(), description: s.string() }),
+          }),
+        })),
+        {
+          components: {
+            Box: { props: z.object({}), description: "Box" },
+          },
+        },
+      ),
+    );
+    try {
+      const ok = await extendedFlat.call({
+        root: "b",
+        theme: "dark",
+        elements: {
+          b: { type: "Box", props: {}, children: [], meta: { id: 1 } },
+        },
+      });
+      expect(ok.isError).toBe(false);
+      expect(JSON.parse(ok.text)).toMatchObject({
+        theme: "dark",
+        elements: { b: { meta: { id: 1 } } },
+      });
+      const missingRequired = await extendedFlat.call({
+        root: "b",
+        elements: { b: { type: "Box", props: {}, children: [] } },
+      });
+      expect(missingRequired.isError).toBe(true);
+    } finally {
+      await extendedFlat.close();
+    }
+
+    const permissive = await connect(
+      defineCatalog(reactSchema, {
+        components: {
+          Widget: {
+            props: z.object({
+              config: z.object({ title: z.string().optional() }),
+              enabled: z.coerce.boolean(),
+              parsed: z.string().transform((v) => Number(v)),
+            }),
+            description: "Widget",
+          },
+        },
+        actions: {},
+      }),
+    );
+    try {
+      const res = await permissive.call(
+        one("Widget", {
+          config: { $state: "/cfg" },
+          enabled: { $state: "/on" },
+          parsed: "42",
+        }),
+      );
+      expect(res.isError).toBe(false);
+      expect(JSON.parse(res.text).elements.a.props).toEqual({
+        config: { $state: "/cfg" },
+        enabled: { $state: "/on" },
+        parsed: 42,
+      });
+    } finally {
+      await permissive.close();
+    }
+  });
+});

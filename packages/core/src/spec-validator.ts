@@ -34,6 +34,7 @@ export interface SpecIssue {
     | "repeat_without_children"
     | "repeat_item_outside_scope"
     | "repeat_state_mismatch"
+    | "repeat_limit_exceeded"
     | "visible_in_props"
     | "orphaned_element"
     | "empty_spec"
@@ -215,26 +216,57 @@ export function validateSpec(
     }
   }
 
+  const MAX_REPEAT_DEPTH = 32;
+  const MAX_REPEAT_VALIDATION_CONTEXTS = 4096;
   const repeatValidatedKeys = new Set<string>();
   const repeatValidatedContexts = new Set<string>();
+  const ancestors = new Set<string>();
+  let extraRepeatContexts = 0;
+  let repeatLimitExceeded = false;
   const validateRepeatPaths = (
     key: string,
     repeatBasePath: string | undefined,
     sampleAvailable: boolean,
-    ancestors: Set<string>,
+    repeatDepth: number,
   ) => {
-    if (ancestors.has(key)) return;
+    if (repeatLimitExceeded || ancestors.has(key)) return;
     const element = spec.elements[key];
     if (!element) return;
-    repeatValidatedKeys.add(key);
     const contextKey = `${key}\u0000${repeatBasePath ?? ""}\u0000${sampleAvailable}`;
     if (repeatValidatedContexts.has(contextKey)) return;
+    if (repeatValidatedKeys.has(key)) {
+      if (extraRepeatContexts >= MAX_REPEAT_VALIDATION_CONTEXTS) {
+        repeatLimitExceeded = true;
+        issues.push({
+          severity: "error",
+          message: `Repeat validation exceeded maximum of ${MAX_REPEAT_VALIDATION_CONTEXTS} traversal contexts.`,
+          elementKey: key,
+          code: "repeat_limit_exceeded",
+        });
+        return;
+      }
+      extraRepeatContexts += 1;
+    }
+    repeatValidatedKeys.add(key);
     repeatValidatedContexts.add(contextKey);
 
     let childRepeatBasePath = repeatBasePath;
     let childSampleAvailable = sampleAvailable;
+    let childRepeatDepth = repeatDepth;
 
     if (element.repeat !== undefined) {
+      childRepeatDepth = repeatDepth + 1;
+      if (childRepeatDepth > MAX_REPEAT_DEPTH) {
+        repeatLimitExceeded = true;
+        issues.push({
+          severity: "error",
+          message: `Element "${key}" exceeds maximum repeat nesting depth of ${MAX_REPEAT_DEPTH}.`,
+          elementKey: key,
+          code: "repeat_limit_exceeded",
+        });
+        return;
+      }
+
       const statePath = resolveRepeatStatePath(
         element.repeat.statePath,
         repeatBasePath,
@@ -276,34 +308,40 @@ export function validateSpec(
       }
     }
 
-    const nextAncestors = new Set(ancestors);
-    nextAncestors.add(key);
-    for (const childKey of element.children ?? []) {
-      validateRepeatPaths(
-        childKey,
-        childRepeatBasePath,
-        childSampleAvailable,
-        nextAncestors,
-      );
-    }
-    for (const childKeys of Object.values(element.slots ?? {})) {
-      for (const childKey of childKeys) {
+    ancestors.add(key);
+    try {
+      for (const childKey of element.children ?? []) {
+        if (repeatLimitExceeded) return;
         validateRepeatPaths(
           childKey,
-          repeatBasePath,
-          sampleAvailable,
-          nextAncestors,
+          childRepeatBasePath,
+          childSampleAvailable,
+          childRepeatDepth,
         );
       }
+      for (const childKeys of Object.values(element.slots ?? {})) {
+        for (const childKey of childKeys) {
+          if (repeatLimitExceeded) return;
+          validateRepeatPaths(
+            childKey,
+            repeatBasePath,
+            sampleAvailable,
+            repeatDepth,
+          );
+        }
+      }
+    } finally {
+      ancestors.delete(key);
     }
   };
 
   if (spec.elements[spec.root]) {
-    validateRepeatPaths(spec.root, undefined, true, new Set());
+    validateRepeatPaths(spec.root, undefined, true, 0);
   }
   for (const key of Object.keys(spec.elements)) {
+    if (repeatLimitExceeded) break;
     if (!repeatValidatedKeys.has(key)) {
-      validateRepeatPaths(key, undefined, true, new Set());
+      validateRepeatPaths(key, undefined, true, 0);
     }
   }
 
