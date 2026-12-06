@@ -362,7 +362,7 @@ describe("@json-render/mcp/tasks", () => {
       registerTaskTool(
         server,
         "slow",
-        { taskSupport: "required" },
+        { taskSupport: "optional" },
         async (_args, ctx) =>
           new Promise((resolve) => {
             ctx.signal.addEventListener("abort", () => {
@@ -389,6 +389,19 @@ describe("@json-render/mcp/tasks", () => {
         expect(cancelled.status).toBe("cancelled");
         expect(aborted).toBe(true);
         await stream.return(undefined);
+
+        aborted = false;
+        const ac = new AbortController();
+        const plainCall = client
+          .callTool({ name: "slow", arguments: {} }, undefined, {
+            signal: ac.signal,
+          })
+          .catch(() => null);
+        await new Promise((r) => setTimeout(r, 15));
+        ac.abort();
+        await plainCall;
+        await new Promise((r) => setTimeout(r, 20));
+        expect(aborted).toBe(true);
       } finally {
         store.cleanup();
         await Promise.allSettled([client.close(), server.close()]);
