@@ -55,13 +55,15 @@ export interface TaskStoreOptions {
 }
 
 interface PendingInput {
-  requests: Record<string, unknown>;
+  remaining: Record<string, unknown>;
+  collected: Record<string, unknown>;
   resolve: (responses: Record<string, unknown>) => void;
   reject: (error: Error) => void;
 }
 
 interface StoredTask {
   task: Task;
+  sessionId?: string;
   result?: Result;
   controller: AbortController;
   pendingInput?: PendingInput;
@@ -69,22 +71,34 @@ interface StoredTask {
   timer?: ReturnType<typeof setTimeout>;
 }
 
-/** Task store implementing the MCP SDK `TaskStore` with explicit transitions, abort propagation, and SEP-2663 input updates. */
+/** Task store implementing the MCP SDK `TaskStore` with explicit transitions, session isolation, abort propagation, and SEP-2663 input updates. */
 export interface ManagedTaskStore extends TaskStore {
   /** Return the AbortSignal associated with a task, aborted when the task is cancelled or expires. */
   getSignal(taskId: string): AbortSignal | undefined;
   /** Return outstanding input requests when a task is in `input_required`. */
-  getInputRequests(taskId: string): Record<string, unknown> | undefined;
-  /** Transition a task to `input_required` and wait until responses arrive via `submitInput` or the task is cancelled. */
+  getInputRequests(
+    taskId: string,
+    sessionId?: string,
+  ): Record<string, unknown> | undefined;
+  /** Transition a task to `input_required` and wait until all requests are answered via `submitInput` or the task is cancelled. */
   requestInput(
     taskId: string,
     requests: Record<string, unknown>,
     statusMessage?: string,
+    sessionId?: string,
   ): Promise<Record<string, unknown>>;
-  /** Deliver client responses to an `input_required` task (for `tasks/update`) and transition it back to `working`. */
-  submitInput(taskId: string, responses: Record<string, unknown>): void;
+  /** Deliver client responses to an `input_required` task (for `tasks/update`); transitions back to `working` once all outstanding requests are answered. */
+  submitInput(
+    taskId: string,
+    responses: Record<string, unknown>,
+    sessionId?: string,
+  ): void;
   /** Cancel a non-terminal task and abort its signal. */
-  cancelTask(taskId: string, reason?: string): Promise<Task>;
+  cancelTask(
+    taskId: string,
+    reason?: string,
+    sessionId?: string,
+  ): Promise<Task>;
   /** Dispose all expiry timers and abort all active tasks. */
   cleanup(): void;
 }
@@ -144,9 +158,20 @@ export function createTaskStore(
     unrefTimer(entry.timer);
   };
 
-  const requireEntry = (taskId: string): StoredTask => {
+  const matchesSession = (entry: StoredTask, sessionId?: string): boolean =>
+    entry.sessionId === sessionId;
+
+  const snapshotTask = (entry: StoredTask): Task =>
+    entry.task.status === "input_required" && entry.pendingInput
+      ? ({
+          ...entry.task,
+          inputRequests: { ...entry.pendingInput.remaining },
+        } as Task)
+      : { ...entry.task };
+
+  const requireEntry = (taskId: string, sessionId?: string): StoredTask => {
     const entry = entries.get(taskId);
-    if (!entry) {
+    if (!entry || !matchesSession(entry, sessionId)) {
       throw new McpError(ErrorCode.InvalidParams, `Task not found: ${taskId}`);
     }
     return entry;
@@ -165,6 +190,7 @@ export function createTaskStore(
       taskParams: CreateTaskOptions,
       _requestId: RequestId,
       _request: Request,
+      sessionId?: string,
     ): Promise<Task> {
       if (activeCount() >= maxActiveTasks) {
         throw new McpError(
@@ -183,6 +209,7 @@ export function createTaskStore(
       };
       const entry: StoredTask = {
         task,
+        sessionId,
         controller: new AbortController(),
         issuedInputKeys: new Set(),
       };
@@ -191,17 +218,19 @@ export function createTaskStore(
       return { ...task };
     },
 
-    async getTask(taskId: string): Promise<Task | null> {
+    async getTask(taskId: string, sessionId?: string): Promise<Task | null> {
       const entry = entries.get(taskId);
-      return entry ? { ...entry.task } : null;
+      if (!entry || !matchesSession(entry, sessionId)) return null;
+      return snapshotTask(entry);
     },
 
     async storeTaskResult(
       taskId: string,
       status: "completed" | "failed",
       result: Result,
+      sessionId?: string,
     ): Promise<void> {
-      const entry = requireEntry(taskId);
+      const entry = requireEntry(taskId, sessionId);
       assertTransition(entry.task.status, status);
       entry.result = result;
       entry.task.status = status;
@@ -214,8 +243,8 @@ export function createTaskStore(
       scheduleExpiry(entry);
     },
 
-    async getTaskResult(taskId: string): Promise<Result> {
-      const entry = requireEntry(taskId);
+    async getTaskResult(taskId: string, sessionId?: string): Promise<Result> {
+      const entry = requireEntry(taskId, sessionId);
       if (!entry.result) {
         throw new McpError(
           ErrorCode.InvalidParams,
@@ -229,8 +258,9 @@ export function createTaskStore(
       taskId: string,
       status: TaskStatus,
       statusMessage?: string,
+      sessionId?: string,
     ): Promise<void> {
-      const entry = requireEntry(taskId);
+      const entry = requireEntry(taskId, sessionId);
       assertTransition(entry.task.status, status);
       entry.task.status = status;
       if (statusMessage !== undefined) entry.task.statusMessage = statusMessage;
@@ -248,8 +278,11 @@ export function createTaskStore(
 
     async listTasks(
       cursor?: string,
+      sessionId?: string,
     ): Promise<{ tasks: Task[]; nextCursor?: string }> {
-      const ids = [...entries.keys()];
+      const ids = [...entries.entries()]
+        .filter(([, entry]) => matchesSession(entry, sessionId))
+        .map(([id]) => id);
       let start = 0;
       if (cursor !== undefined) {
         const index = ids.indexOf(cursor);
@@ -262,7 +295,7 @@ export function createTaskStore(
         start = index + 1;
       }
       const pageIds = ids.slice(start, start + pageSize);
-      const tasks = pageIds.map((id) => ({ ...entries.get(id)!.task }));
+      const tasks = pageIds.map((id) => snapshotTask(entries.get(id)!));
       const nextCursor =
         start + pageSize < ids.length ? pageIds[pageIds.length - 1] : undefined;
       return { tasks, nextCursor };
@@ -272,19 +305,28 @@ export function createTaskStore(
       return entries.get(taskId)?.controller.signal;
     },
 
-    getInputRequests(taskId: string): Record<string, unknown> | undefined {
-      const pending = entries.get(taskId)?.pendingInput;
-      return pending ? { ...pending.requests } : undefined;
+    getInputRequests(
+      taskId: string,
+      sessionId?: string,
+    ): Record<string, unknown> | undefined {
+      const entry = entries.get(taskId);
+      if (!entry || !matchesSession(entry, sessionId) || !entry.pendingInput) {
+        return undefined;
+      }
+      return { ...entry.pendingInput.remaining };
     },
 
     async requestInput(
       taskId: string,
       requests: Record<string, unknown>,
       statusMessage?: string,
+      sessionId?: string,
     ): Promise<Record<string, unknown>> {
-      const entry = requireEntry(taskId);
+      const entry = requireEntry(taskId, sessionId);
       assertTransition(entry.task.status, "input_required");
-      for (const key of Object.keys(requests)) {
+      const keys = Object.keys(requests);
+      if (keys.length === 0) return {};
+      for (const key of keys) {
         if (entry.issuedInputKeys.has(key)) {
           throw new McpError(
             ErrorCode.InvalidParams,
@@ -297,39 +339,56 @@ export function createTaskStore(
       if (statusMessage !== undefined) entry.task.statusMessage = statusMessage;
       entry.task.lastUpdatedAt = new Date().toISOString();
       return new Promise<Record<string, unknown>>((resolve, reject) => {
-        entry.pendingInput = { requests: { ...requests }, resolve, reject };
+        entry.pendingInput = {
+          remaining: { ...requests },
+          collected: {},
+          resolve,
+          reject,
+        };
       });
     },
 
-    submitInput(taskId: string, responses: Record<string, unknown>): void {
-      const entry = requireEntry(taskId);
+    submitInput(
+      taskId: string,
+      responses: Record<string, unknown>,
+      sessionId?: string,
+    ): void {
+      const entry = requireEntry(taskId, sessionId);
       if (entry.task.status !== "input_required" || !entry.pendingInput) {
         throw new McpError(
           ErrorCode.InvalidParams,
           `Task ${taskId} is not awaiting input`,
         );
       }
-      const accepted: Record<string, unknown> = {};
-      for (const key of Object.keys(entry.pendingInput.requests)) {
+      const pending = entry.pendingInput;
+      let matched = false;
+      for (const key of Object.keys(pending.remaining)) {
         if (Object.prototype.hasOwnProperty.call(responses, key)) {
-          accepted[key] = responses[key];
+          pending.collected[key] = responses[key];
+          delete pending.remaining[key];
+          matched = true;
         }
       }
-      if (Object.keys(accepted).length === 0) return;
-      const pending = entry.pendingInput;
+      if (!matched) return;
+      entry.task.lastUpdatedAt = new Date().toISOString();
+      if (Object.keys(pending.remaining).length > 0) return;
       entry.pendingInput = undefined;
       entry.task.status = "working";
-      entry.task.lastUpdatedAt = new Date().toISOString();
-      pending.resolve(accepted);
+      pending.resolve({ ...pending.collected });
     },
 
-    async cancelTask(taskId: string, reason?: string): Promise<Task> {
+    async cancelTask(
+      taskId: string,
+      reason?: string,
+      sessionId?: string,
+    ): Promise<Task> {
       await store.updateTaskStatus(
         taskId,
         "cancelled",
         reason ?? "Task cancelled",
+        sessionId,
       );
-      return { ...requireEntry(taskId).task };
+      return snapshotTask(requireEntry(taskId, sessionId));
     },
 
     cleanup(): void {
@@ -363,10 +422,17 @@ export function registerTasksUpdateHandler(
   server: McpServer,
   taskStore: ManagedTaskStore,
 ): void {
-  server.server.setRequestHandler(TasksUpdateRequestSchema, async (request) => {
-    taskStore.submitInput(request.params.taskId, request.params.inputResponses);
-    return { resultType: "complete" };
-  });
+  server.server.setRequestHandler(
+    TasksUpdateRequestSchema,
+    async (request, extra) => {
+      taskStore.submitInput(
+        request.params.taskId,
+        request.params.inputResponses,
+        extra.sessionId,
+      );
+      return { resultType: "complete" };
+    },
+  );
 }
 
 /** Context passed to a background task tool runner. */
@@ -443,6 +509,7 @@ export function registerTaskTool<
           getTask(id: string): Promise<Task | null>;
         };
         taskRequestedTtl?: number | null;
+        sessionId?: string;
         signal: AbortSignal;
       };
 
@@ -467,6 +534,7 @@ export function registerTaskTool<
             task.taskId,
             requests,
             msg,
+            extra.sessionId,
           );
           await extra.taskStore
             .updateTaskStatus(task.taskId, "working", msg)
@@ -478,15 +546,17 @@ export function registerTaskTool<
       void (async () => {
         try {
           const result = await run(args, context);
-          const current = await extra.taskStore.getTask(task.taskId);
+          const current = await extra.taskStore
+            .getTask(task.taskId)
+            .catch(() => null);
           if (!current || isTerminalTaskStatus(current.status)) return;
-          await extra.taskStore.storeTaskResult(
-            task.taskId,
-            "completed",
-            result,
-          );
+          await extra.taskStore
+            .storeTaskResult(task.taskId, "completed", result)
+            .catch(() => {});
         } catch (error) {
-          const current = await extra.taskStore.getTask(task.taskId);
+          const current = await extra.taskStore
+            .getTask(task.taskId)
+            .catch(() => null);
           if (!current || isTerminalTaskStatus(current.status)) return;
           if (signal.aborted) {
             await extra.taskStore
