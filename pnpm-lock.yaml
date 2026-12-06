@@ -1806,6 +1806,28 @@ importers:
         specifier: ^7.3.1
         version: 7.3.1(@types/node@22.19.6)(jiti@2.7.0)(lightningcss@1.32.0)(terser@5.46.0)(tsx@4.21.0)(yaml@2.9.0)
 
+  examples/tui-agent:
+    dependencies:
+      '@json-render/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@json-render/tui':
+        specifier: workspace:*
+        version: link:../../packages/tui
+      tui:
+        specifier: ^0.2.1
+        version: 0.2.1
+      zod:
+        specifier: ^4.3.6
+        version: 4.3.6
+    devDependencies:
+      '@types/node':
+        specifier: ^22.10.0
+        version: 22.19.6
+      typescript:
+        specifier: ^5.7.2
+        version: 5.9.3
+
   examples/vite-renderers:
     dependencies:
       '@json-render/core':
