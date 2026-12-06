@@ -237,11 +237,54 @@ describe("@json-render/mcp server", () => {
       );
       expect(defs.some((d) => /^__schema\d+$/.test(d))).toBe(false);
 
+      expect(
+        (
+          await call(
+            one("Card", {
+              title: "Overview",
+              description: null,
+              maxWidth: null,
+              centered: null,
+              className: null,
+            }),
+          )
+        ).isError,
+      ).toBe(false);
       expect((await call(one("Card", { title: "Overview" }))).isError).toBe(
-        false,
+        true,
       );
       expect(
-        (await call(one("Card", { title: "Overview", bogus: true }))).isError,
+        (
+          await call({
+            root: "a",
+            elements: {
+              a: {
+                type: "Card",
+                props: {
+                  title: "Overview",
+                  description: null,
+                  maxWidth: null,
+                  centered: null,
+                  className: null,
+                },
+              },
+            },
+          })
+        ).isError,
+      ).toBe(true);
+      expect(
+        (
+          await call(
+            one("Card", {
+              title: "Overview",
+              description: null,
+              maxWidth: null,
+              centered: null,
+              className: null,
+              bogus: true,
+            }),
+          )
+        ).isError,
       ).toBe(true);
     } finally {
       await close();

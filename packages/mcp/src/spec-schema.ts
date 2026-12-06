@@ -252,12 +252,7 @@ export function buildMcpSpecSchema(catalog: Catalog): BuiltCatalogSpecSchema {
 
   const cache = new Map<z.ZodType, z.ZodType>();
   const transformShape = (shape: Record<string, z.ZodType>) =>
-    Object.fromEntries(
-      Object.entries(shape).map(([k, f]) => {
-        const next = dynamic(f);
-        return [k, f.def.type === "nullable" ? next.optional() : next];
-      }),
-    );
+    Object.fromEntries(Object.entries(shape).map(([k, f]) => [k, dynamic(f)]));
 
   const dynamic = (value: z.ZodType): z.ZodType => {
     const cached = cache.get(value);
@@ -428,6 +423,10 @@ export function buildMcpSpecSchema(catalog: Catalog): BuiltCatalogSpecSchema {
     );
   }
 
+  const childrenSchema = elShape.children?.optional
+    ? z.array(z.string()).optional()
+    : z.array(z.string());
+
   const elements = components.map(([type, component]) => {
     const namedSlots = (component.slots ?? []).filter((s) => s !== "default");
     const shape: Record<string, z.ZodType> = {
@@ -435,7 +434,7 @@ export function buildMcpSpecSchema(catalog: Catalog): BuiltCatalogSpecSchema {
       props: component.props
         ? strictProps(component.props)
         : z.strictObject({}),
-      children: z.array(z.string()).optional(),
+      children: childrenSchema,
       visible: visibility.optional(),
       repeat: repeat.optional(),
     };
