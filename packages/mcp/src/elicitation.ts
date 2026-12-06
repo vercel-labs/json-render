@@ -368,16 +368,17 @@ export function createRequestStateSigner(options?: {
         return { status: "invalid", reason: "malformed" };
       }
 
+      const expectedDigest = await digestClaim(claim);
       const currentMs = now();
       pruneConsumed(currentMs);
       if (parsed.exp <= currentMs) {
         return { status: "invalid", reason: "expired" };
       }
+      if (parsed.digest !== expectedDigest) {
+        return { status: "invalid", reason: "mismatch" };
+      }
       if (consumed.has(parsed.nonce)) {
         return { status: "invalid", reason: "replayed" };
-      }
-      if (parsed.digest !== (await digestClaim(claim))) {
-        return { status: "invalid", reason: "mismatch" };
       }
 
       consumed.set(parsed.nonce, parsed.exp);
