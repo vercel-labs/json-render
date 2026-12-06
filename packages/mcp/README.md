@@ -129,6 +129,14 @@ Returns `{ spec, loading, connected, connecting, error, app, callServerTool }`.
 
 Generate a self-contained HTML string from bundled JS/CSS for use as a UI resource.
 
+### Agnostic Protocol Utilities
+
+These subpaths depend only on `@modelcontextprotocol/sdk` and `zod` (no `@json-render/*` packages) and work with any `McpServer`.
+
+#### `@json-render/mcp/tasks`
+
+Explicit MCP Tasks state machine (`createTaskStore`, `registerTaskTool`, `registerTasksUpdateHandler`, `TASK_TRANSITIONS`, `isTerminalTaskStatus`) with bounded concurrency, TTL expiry, `AbortSignal` cancellation propagation, and `input_required` / `tasks/update` support.
+
 ## Client Support
 
 MCP Apps are supported by Claude, ChatGPT, VS Code (Copilot), Cursor, Goose, and Postman.
