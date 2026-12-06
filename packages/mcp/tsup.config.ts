@@ -8,6 +8,7 @@ export default defineConfig({
     "src/tasks.ts",
     "src/elicitation.ts",
     "src/events.ts",
+    "src/webmcp.ts",
   ],
   format: ["cjs", "esm"],
   dts: true,
