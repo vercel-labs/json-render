@@ -57,7 +57,7 @@ pnpm start:stdio
 ## How It Works
 
 1. The Vite build bundles the React app (with shadcn components and `useJsonRenderApp` hook) into a single self-contained HTML file
-2. The MCP server registers a `render-ui` tool with the catalog prompt as its description
+2. The MCP server registers a `render-ui` tool whose input schema is generated from the catalog, with a concise description covering spec semantics
 3. When the LLM calls the tool, it generates a json-render spec constrained to the catalog
 4. The host renders the bundled HTML in a sandboxed iframe
 5. The iframe receives the spec via the MCP Apps protocol and renders it with json-render

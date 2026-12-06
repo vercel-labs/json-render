@@ -289,6 +289,8 @@ describe("@json-render/mcp server", () => {
       ),
     );
     try {
+      const customTool = (await custom.client.listTools()).tools[0]!;
+      expect(customTool.description).toContain("OUTPUT FORMAT");
       expect((await custom.call({ title: "Hi" })).isError).toBe(false);
       expect((await custom.call({ title: 42 })).isError).toBe(true);
     } finally {
@@ -350,6 +352,7 @@ describe("@json-render/mcp server", () => {
             props: z.object({
               config: z.object({ title: z.string().optional() }),
               enabled: z.coerce.boolean(),
+              parsed: z.string().transform((v) => Number(v)),
             }),
             description: "Widget",
           },
@@ -362,12 +365,14 @@ describe("@json-render/mcp server", () => {
         one("Widget", {
           config: { $state: "/cfg" },
           enabled: { $state: "/on" },
+          parsed: "42",
         }),
       );
       expect(res.isError).toBe(false);
       expect(JSON.parse(res.text).elements.a.props).toEqual({
         config: { $state: "/cfg" },
         enabled: { $state: "/on" },
+        parsed: 42,
       });
     } finally {
       await permissive.close();

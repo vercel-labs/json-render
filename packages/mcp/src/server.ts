@@ -22,14 +22,20 @@ function compileCatalogTool(catalog: Catalog): CompiledTool {
   const cached = compiledTools.get(catalog);
   if (cached) return cached;
   const built = buildMcpSpecSchema(catalog);
-  const compiled = { built, description: buildToolDescription(built) };
+  const compiled = {
+    built,
+    description: buildToolDescription(catalog, built),
+  };
   compiledTools.set(catalog, compiled);
   return compiled;
 }
 
-function buildToolDescription(built: BuiltCatalogSpecSchema): string {
+function buildToolDescription(
+  catalog: Catalog,
+  built: BuiltCatalogSpecSchema,
+): string {
   if (built.kind === "custom") {
-    return "Render an interactive UI. Pass `spec`: a valid json-render spec conforming to `inputSchema`.";
+    return `Render an interactive UI. The spec argument must be a json-render spec conforming to the catalog.\n\n${catalog.prompt()}`;
   }
   const parts = [
     "`spec` is a flat UI tree `{ root, elements, state? }`. `root` is the root key in `elements`; every key in `children` or `slots` must exist in `elements`. Use only components, props, and actions from `inputSchema`.",
@@ -61,40 +67,18 @@ type SpecEvaluation =
   | { status: "valid"; spec: unknown }
   | { status: "invalid"; message: string };
 
-function formatZodIssues(error: unknown): string {
-  const issues = (
-    error as { issues?: { path?: PropertyKey[]; message: string }[] } | null
-  )?.issues;
-  if (!Array.isArray(issues) || issues.length === 0) return "Invalid spec.";
-  return [
-    "Invalid spec:",
-    ...issues.map((i) => {
-      const p = (i.path ?? []).map(String).join(".");
-      return p ? `- spec.${p}: ${i.message}` : `- ${i.message}`;
-    }),
-  ].join("\n");
-}
-
 function evaluateToolSpec(
-  catalog: Catalog,
   built: BuiltCatalogSpecSchema,
-  rawSpec: unknown,
+  parsedSpec: unknown,
 ): SpecEvaluation {
   if (built.kind === "custom") {
-    const result = catalog.validate(rawSpec);
-    return result.success
-      ? { status: "valid", spec: result.data }
-      : { status: "invalid", message: formatZodIssues(result.error) };
+    return { status: "valid", spec: parsedSpec };
   }
-  const parsed = built.schema.safeParse(rawSpec);
-  if (!parsed.success) {
-    return { status: "invalid", message: formatZodIssues(parsed.error) };
-  }
-  const structural = validateSpec(parsed.data as Spec);
+  const structural = validateSpec(parsedSpec as Spec);
   if (!structural.valid) {
     return { status: "invalid", message: formatSpecIssues(structural.issues) };
   }
-  return { status: "valid", spec: parsed.data };
+  return { status: "valid", spec: parsedSpec };
 }
 
 async function getExtApps() {
@@ -126,7 +110,7 @@ export async function registerJsonRenderTool(
       _meta: { ui: { resourceUri } },
     },
     async (args: { spec?: unknown }) => {
-      const outcome = evaluateToolSpec(catalog, compiled.built, args.spec);
+      const outcome = evaluateToolSpec(compiled.built, args.spec);
       return outcome.status === "invalid"
         ? {
             isError: true,

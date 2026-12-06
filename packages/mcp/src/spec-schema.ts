@@ -306,7 +306,7 @@ export function buildMcpSpecSchema(catalog: Catalog): BuiltCatalogSpecSchema {
   const strictProps = (schema: z.ZodType): z.ZodType => {
     if (
       !(schema instanceof z.ZodObject) ||
-      (schema.def.catchall && schema.def.catchall.def.type !== "never")
+      (schema.def.catchall && schema.def.catchall._zod.def.type !== "never")
     ) {
       return dynamic(schema);
     }
