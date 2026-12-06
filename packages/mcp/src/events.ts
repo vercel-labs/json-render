@@ -59,6 +59,10 @@ export interface EventHubOptions {
   maxHeartbeatMs?: number;
   /** Max concurrent push streams. Defaults to `32`. */
   maxConcurrentStreams?: number;
+  /** Max queued outbound events per push stream before terminating slow consumers. Defaults to `maxBufferedEvents`. */
+  maxStreamQueueSize?: number;
+  /** Max time in ms to wait for a single stream notification send before closing the stalled stream. Defaults to `30_000`. */
+  streamSendTimeoutMs?: number;
   /** Page size for `events/list`. Defaults to `64`. */
   pageSize?: number;
   /** Whether the server advertises `listChanged` on the Events capability. */
@@ -212,6 +216,14 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
   const minHeartbeatMs = options.minHeartbeatMs ?? 1_000;
   const maxHeartbeatMs = options.maxHeartbeatMs ?? 300_000;
   const maxConcurrentStreams = options.maxConcurrentStreams ?? 32;
+  const maxStreamQueueSize = Math.max(
+    1,
+    options.maxStreamQueueSize ?? maxBuffered,
+  );
+  const streamSendTimeoutMs = Math.max(
+    1,
+    options.streamSendTimeoutMs ?? 30_000,
+  );
   const pageSize = options.pageSize ?? 64;
   const listChanged = options.listChanged ?? false;
 
@@ -378,6 +390,13 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
         if (seq <= sub.enqueuedMaxSeq) continue;
         sub.enqueuedMaxSeq = seq;
         if (entry.match && !entry.match(sub.args, data)) continue;
+        if (sub.pendingQueue.length >= maxStreamQueueSize) {
+          void sub.close({
+            code: ERROR_EVENT_RESOURCE_EXHAUSTED,
+            message: `Event stream queue limit reached (${maxStreamQueueSize})`,
+          });
+          continue;
+        }
         sub.pendingQueue.push(buffered);
         if (sub.phase === "active") sub.pump();
       }
@@ -454,11 +473,47 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
       );
       const cursor = params.cursor ?? null;
       const { fromSeq, truncated } = resolveCursorPosition(entry, cursor);
-      const initialQueue =
+      const initialMatched =
         cursor !== null
           ? matchingAfter(entry, args, fromSeq, params.maxAgeMs)
           : [];
+      const initialQueue =
+        initialMatched.length > maxStreamQueueSize
+          ? initialMatched.slice(-maxStreamQueueSize)
+          : initialMatched;
+      const initialTruncated =
+        truncated || initialMatched.length > maxStreamQueueSize;
+      const activeCursorSeq =
+        initialMatched.length > maxStreamQueueSize && initialQueue[0]
+          ? initialQueue[0].seq - 1
+          : fromSeq;
       const meta = { [META_SUBSCRIPTION_ID]: sink.subscriptionId };
+
+      const sendWithTimeout = (
+        method: string,
+        payload: Record<string, unknown>,
+      ): Promise<void> =>
+        new Promise<void>((resolveSend, rejectSend) => {
+          const timer = setTimeout(() => {
+            rejectSend(
+              new McpError(
+                ERROR_EVENT_RESOURCE_EXHAUSTED,
+                `Event stream delivery timed out after ${streamSendTimeoutMs}ms`,
+              ),
+            );
+          }, streamSendTimeoutMs);
+          unrefTimer(timer as unknown as ReturnType<typeof setInterval>);
+          sink.send(method, payload).then(
+            () => {
+              clearTimeout(timer);
+              resolveSend();
+            },
+            (err) => {
+              clearTimeout(timer);
+              rejectSend(err);
+            },
+          );
+        });
 
       return new Promise((resolve) => {
         let settled = false;
@@ -477,7 +532,7 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
           eventName: params.name,
           args,
           phase: "opening",
-          lastSeq: fromSeq,
+          lastSeq: activeCursorSeq,
           enqueuedMaxSeq: entry.headSeq,
           pendingQueue: initialQueue,
           pumping: false,
@@ -493,7 +548,7 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
                   subscriber.pendingQueue.length > 0
                 ) {
                   const item = subscriber.pendingQueue.shift()!;
-                  await sink.send("notifications/events/event", {
+                  await sendWithTimeout("notifications/events/event", {
                     ...item.occurrence,
                     cursor: formatCursor(item.seq),
                     _meta: meta,
@@ -531,12 +586,10 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
             subscriber.pendingQueue.length = 0;
             streams.delete(subscriber);
             if (error) {
-              await sink
-                .send("notifications/events/terminated", {
-                  error,
-                  _meta: meta,
-                })
-                .catch(() => {});
+              await sendWithTimeout("notifications/events/terminated", {
+                error,
+                _meta: meta,
+              }).catch(() => {});
             }
             subscriber.phase = "closed";
             finish();
@@ -553,9 +606,9 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
 
         void (async () => {
           try {
-            await sink.send("notifications/events/active", {
-              cursor: formatCursor(fromSeq),
-              truncated,
+            await sendWithTimeout("notifications/events/active", {
+              cursor: formatCursor(activeCursorSeq),
+              truncated: initialTruncated,
               heartbeatMs,
               _meta: meta,
             });
@@ -565,7 +618,7 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
             while (subscriber.pendingQueue.length > 0) {
               if (subscriber.phase !== "replaying" || signal.aborted) return;
               const item = subscriber.pendingQueue.shift()!;
-              await sink.send("notifications/events/event", {
+              await sendWithTimeout("notifications/events/event", {
                 ...item.occurrence,
                 cursor: formatCursor(item.seq),
                 _meta: meta,
@@ -593,14 +646,12 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
                   ? current.headSeq
                   : subscriber.lastSeq;
               subscriber.lastSeq = seq;
-              void sink
-                .send("notifications/events/heartbeat", {
-                  cursor: formatCursor(seq),
-                  _meta: meta,
-                })
-                .catch(() => {
-                  void subscriber.close();
-                });
+              void sendWithTimeout("notifications/events/heartbeat", {
+                cursor: formatCursor(seq),
+                _meta: meta,
+              }).catch(() => {
+                void subscriber.close();
+              });
             }, heartbeatMs);
             unrefTimer(subscriber.timer);
 

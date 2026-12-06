@@ -277,4 +277,57 @@ describe("@json-render/mcp/events", () => {
     expect(heartbeatsAfterAbort).toBe(0);
     await hub.close();
   });
+
+  it("terminates slow consumers on queue overflow and closes stalled sinks on send timeout", async () => {
+    const hub = createEventHub({
+      maxConcurrentStreams: 1,
+      maxStreamQueueSize: 2,
+      streamSendTimeoutMs: 40,
+      minHeartbeatMs: 500,
+    });
+    hub.registerEvent({
+      name: "burst",
+      description: "Burst event",
+      delivery: ["push"],
+    });
+
+    const terminatedErrors: unknown[] = [];
+    const overflowDone = hub.openStream(
+      { name: "burst" },
+      {
+        subscriptionId: "slow-1",
+        send: async (method, params) => {
+          if (method === "notifications/events/terminated") {
+            terminatedErrors.push(params.error);
+            return;
+          }
+          if (method === "notifications/events/event") {
+            await new Promise<void>(() => {});
+          }
+        },
+      },
+      new AbortController().signal,
+    );
+
+    await new Promise((r) => setTimeout(r, 10));
+    hub.emit("burst", { i: 1 });
+    hub.emit("burst", { i: 2 });
+    hub.emit("burst", { i: 3 });
+    hub.emit("burst", { i: 4 });
+    await overflowDone;
+    expect(terminatedErrors).toEqual([
+      expect.objectContaining({ code: -32025 }),
+    ]);
+
+    const timeoutDone = hub.openStream(
+      { name: "burst" },
+      {
+        subscriptionId: "stalled-2",
+        send: () => new Promise<void>(() => {}),
+      },
+      new AbortController().signal,
+    );
+    await timeoutDone;
+    await hub.close();
+  });
 });
