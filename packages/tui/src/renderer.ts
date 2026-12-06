@@ -35,9 +35,9 @@ import {
   Button,
   hasDynamicExpression,
   inspectValueGraph,
-  isDialogOpen,
   renderDialogOverlay,
   resolveActiveTabChild,
+  resolveOpenDialogRect,
   secretChangesFor,
   standardComponents,
   syncReadOnlyDialogs,
@@ -653,29 +653,24 @@ function activeChildrenOf(
 function collectNestedDialogs(
   session: TuiSession,
   parent: ResolvedNode,
-  out: ResolvedNode[],
+  register: (node: ResolvedNode) => Rect | undefined,
 ): void {
   for (const child of activeChildrenOf(session, parent)) {
-    if (child.type === "Dialog") {
-      if (!out.includes(child)) out.push(child);
-      if (isDialogOpen(session, child)) {
-        collectNestedDialogs(session, child, out);
-      }
-    } else {
-      collectNestedDialogs(session, child, out);
+    if (child.type !== "Dialog" || register(child)) {
+      collectNestedDialogs(session, child, register);
     }
   }
 }
-function hasOpenDialogInTree(
+function hasVisibleModal(
   session: TuiSession,
   nodes: readonly ResolvedNode[],
+  modalRect: (node: ResolvedNode) => Rect | undefined,
 ): boolean {
-  for (const node of nodes) {
-    if (node.type === "Dialog" && isDialogOpen(session, node)) return true;
-    if (hasOpenDialogInTree(session, activeChildrenOf(session, node)))
-      return true;
-  }
-  return false;
+  return nodes.some((node) =>
+    node.type === "Dialog"
+      ? modalRect(node) !== undefined
+      : hasVisibleModal(session, activeChildrenOf(session, node), modalRect),
+  );
 }
 function guardModalFrame(frame: Frame, activeRefs: ReadonlySet<string>): void {
   frame.focusables = frame.focusables.filter((item) => item.trapped);
@@ -711,9 +706,12 @@ export function renderSession(
     renderError(frame, "Spec exceeds maximum render complexity.");
     return;
   }
-  const activeDialogs: ResolvedNode[] = [];
+  const activeDialogs = new Map<ResolvedNode, Rect | undefined>();
+  const modalRect = (node: ResolvedNode) =>
+    resolveOpenDialogRect(frame.rect, session, node);
   const registerDialog = (node: ResolvedNode) => {
-    if (!activeDialogs.includes(node)) activeDialogs.push(node);
+    if (!activeDialogs.has(node)) activeDialogs.set(node, modalRect(node));
+    return activeDialogs.get(node);
   };
   const phase = session.status.phase;
   const resolved =
@@ -730,7 +728,7 @@ export function renderSession(
     tracker.hadTrap &&
     tracker.savedFocus &&
     !pending &&
-    !hasOpenDialogInTree(session, roots)
+    !hasVisibleModal(session, roots, modalRect)
   ) {
     frame.focused = tracker.savedFocus;
   }
@@ -746,16 +744,14 @@ export function renderSession(
     );
   }
   const flowFocusables = new Set(frame.focusables.map((entry) => entry.id));
-  for (let index = 0; index < activeDialogs.length; index += 1) {
-    const dialog = activeDialogs[index];
-    if (dialog && isDialogOpen(session, dialog)) {
-      collectNestedDialogs(session, dialog, activeDialogs);
-    }
+  let top: { node: ResolvedNode; rect: Rect } | undefined;
+  for (const [node, rect] of activeDialogs) {
+    if (!rect) continue;
+    collectNestedDialogs(session, node, registerDialog);
+    if (!pending) top = { node, rect };
   }
-  const open = activeDialogs.filter((node) => isDialogOpen(session, node));
-  const top = pending ? undefined : open[open.length - 1];
-  for (const dialog of activeDialogs) {
-    if (dialog === top) continue;
+  for (const dialog of activeDialogs.keys()) {
+    if (dialog === top?.node) continue;
     renderDialogOverlay(
       createContext(
         frame,
@@ -765,16 +761,22 @@ export function renderSession(
         registry,
         registerDialog,
       ),
-      false,
     );
   }
   if (top) {
     const before = frame.agents.length;
     renderDialogOverlay(
-      createContext(frame, session, top, frame.rect, registry, registerDialog),
-      true,
+      createContext(
+        frame,
+        session,
+        top.node,
+        frame.rect,
+        registry,
+        registerDialog,
+      ),
+      top.rect,
     );
-    const refs = modalRefs(frame, before, top.id);
+    const refs = modalRefs(frame, before, top.node.id);
     tracker.activeModalRefs = refs;
     guardModalFrame(frame, refs);
   } else if (pending) {

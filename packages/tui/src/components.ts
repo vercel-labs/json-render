@@ -501,7 +501,7 @@ export function syncReadOnlyDialogs(
   }
 }
 /** Whether a resolved dialog is logically open, accounting for local or read-only dismissal. */
-export function isDialogOpen(session: TuiSession, node: ResolvedNode): boolean {
+function isDialogOpen(session: TuiSession, node: ResolvedNode): boolean {
   if (isUncontrolledDialog(node)) {
     const map = uncontrolledFor(session);
     const local = map.get(node.id);
@@ -1080,20 +1080,32 @@ export const standardComponents = {
     drawCanvas(ctx.frame, ctx.rect, canvas);
   },
 } satisfies ComponentRegistry;
+export function resolveOpenDialogRect(
+  frame: Rect,
+  session: TuiSession,
+  node: ResolvedNode,
+): Rect | undefined {
+  if (!isDialogOpen(session, node)) return;
+  const rect = resolveDialogRect(
+    frame,
+    asNumber(node.props.width),
+    asNumber(node.props.height),
+  );
+  if (rect.columns > 0 && rect.rows > 0) return rect;
+}
 /** Mount a dialog for state and agents, trapping only when it is the top-most modal. */
 export function renderDialogOverlay(
   ctx: ComponentRenderContext,
-  isTopModal: boolean,
+  rect?: Rect,
 ): void {
   const { frame, node, session } = ctx;
   const props = node.props;
   const readOnly = isReadOnlyDialog(node);
-  const open = isTopModal && isDialogOpen(session, node);
   Dialog.Root(
     frame,
     {
       ...rootProps(node),
-      open,
+      open: rect !== undefined,
       title: asString(props.title),
       dismissible:
         props.dismissible === undefined
@@ -1120,13 +1132,7 @@ export function renderDialogOverlay(
       },
     },
     (root) => {
-      if (!open) return;
-      const rect = resolveDialogRect(
-        frame.rect,
-        asNumber(props.width),
-        asNumber(props.height),
-      );
-      if (rect.columns <= 0 || rect.rows <= 0) return;
+      if (!rect) return;
       Dialog.Content(root, rect, (content) =>
         renderChildList(
           ctx,

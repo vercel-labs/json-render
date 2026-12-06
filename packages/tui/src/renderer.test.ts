@@ -486,6 +486,33 @@ describe("modals", () => {
     expect(blocked.ok).toBe(false);
     expect(blocked.error).toContain("refused");
   });
+  it("traps focus only while an open dialog has room to render", () => {
+    const tui = createTestTui({
+      columns: 60,
+      rows: 16,
+      spec: {
+        root: "root",
+        state: { width: 0 },
+        elements: {
+          root: el("Stack", {}, ["bg", "dialog"]),
+          bg: button("Background"),
+          dialog: el("Dialog", { open: true, width: { $state: "/width" } }, [
+            "inside",
+          ]),
+          inside: button("Inside"),
+        },
+      },
+    });
+    expect(tui.focused()).toBe("bg/face");
+    tui.session.setValue("/width", 30);
+    expect(tui.focused()).toBe("inside/face");
+    tui.session.setValue("/width", 0);
+    expect(tui.focused()).toBe("bg/face");
+    expect(
+      tui.agent().act({ steps: [{ ref: "bg", action: "activate", args: [] }] })
+        .ok,
+    ).toBe(true);
+  });
   it("restores flow focus and cursor when the host closes a dialog", () => {
     const spec: Spec = {
       root: "root",
