@@ -1,0 +1,619 @@
+import { z } from "zod";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
+
+/** Extension identifier and JSON-RPC error codes defined by SEP-3415. */
+export const EVENTS_EXTENSION_ID = "io.modelcontextprotocol/events";
+export const META_SUBSCRIPTION_ID = "io.modelcontextprotocol/subscriptionId";
+export const ERROR_EVENT_NOT_FOUND = -32023;
+export const ERROR_EVENT_RESOURCE_EXHAUSTED = -32025;
+export const ERROR_EVENT_UNSUPPORTED = -32026;
+
+/** Supported delivery modes for an event type. */
+export type EventDeliveryMode = "poll" | "push";
+
+/** Public event descriptor returned by `events/list`. */
+export interface EventTypeDescriptor {
+  name: string;
+  description: string;
+  delivery: EventDeliveryMode[];
+  inputSchema: Record<string, unknown>;
+  payloadSchema: Record<string, unknown>;
+}
+
+/** One event occurrence delivered over poll or push. */
+export interface EventOccurrence {
+  eventId: string;
+  name: string;
+  timestamp: string;
+  data: Record<string, unknown>;
+  cursor?: string | null;
+}
+
+/** Definition used to register an event type on an `EventHub`. */
+export interface EventDefinition<
+  TArgs extends Record<string, unknown> = Record<string, unknown>,
+  TData extends Record<string, unknown> = Record<string, unknown>,
+> {
+  name: string;
+  description: string;
+  delivery?: EventDeliveryMode[];
+  inputSchema?: z.ZodObject | Record<string, unknown>;
+  payloadSchema?: z.ZodType | Record<string, unknown>;
+  match?: (args: TArgs, data: TData) => boolean;
+}
+
+/** Options for `createEventHub`. */
+export interface EventHubOptions {
+  /** Max events retained per event type for cursor replay. Defaults to `256`. */
+  maxBufferedEvents?: number;
+  /** Default recommended poll interval in ms. Defaults to `1_000`. */
+  defaultNextPollMs?: number;
+  /** Default batch cap for `events/poll`. Defaults to `64`. */
+  defaultMaxEvents?: number;
+  /** Default heartbeat interval for `events/stream` in ms. Defaults to `30_000`. */
+  defaultHeartbeatMs?: number;
+  /** Minimum heartbeat interval in ms. Defaults to `1_000`. */
+  minHeartbeatMs?: number;
+  /** Maximum heartbeat interval in ms. Defaults to `300_000`. */
+  maxHeartbeatMs?: number;
+  /** Max concurrent push streams. Defaults to `32`. */
+  maxConcurrentStreams?: number;
+  /** Page size for `events/list`. Defaults to `64`. */
+  pageSize?: number;
+  /** Whether the server advertises `listChanged` on the Events capability. */
+  listChanged?: boolean;
+}
+
+/** Explicit lifecycle states for a push `events/stream` subscription. */
+export type EventStreamPhase = "opening" | "active" | "closing" | "closed";
+
+/** Notification sink passed to `EventHub.openStream`. */
+export interface EventStreamSink {
+  subscriptionId: string | number;
+  send: (method: string, params: Record<string, unknown>) => Promise<void>;
+}
+
+interface BufferedEntry {
+  seq: number;
+  atMs: number;
+  occurrence: Omit<EventOccurrence, "cursor">;
+}
+
+interface StreamSubscriber {
+  id: string | number;
+  eventName: string;
+  args: Record<string, unknown>;
+  phase: EventStreamPhase;
+  lastSeq: number;
+  heartbeatMs: number;
+  timer?: ReturnType<typeof setInterval>;
+  sink: EventStreamSink;
+  finish: () => void;
+  close: (error?: {
+    code: number;
+    message: string;
+    data?: unknown;
+  }) => Promise<void>;
+}
+
+interface RegisteredEvent {
+  descriptor: EventTypeDescriptor;
+  inputZod?: z.ZodObject;
+  match?: (
+    args: Record<string, unknown>,
+    data: Record<string, unknown>,
+  ) => boolean;
+  buffer: BufferedEntry[];
+  headSeq: number;
+}
+
+/** Agnostic MCP Events broker supporting SEP-3415 `events/list`, `events/poll`, and `events/stream`. */
+export interface EventHub {
+  readonly listChanged: boolean;
+  registerEvent<
+    TArgs extends Record<string, unknown> = Record<string, unknown>,
+    TData extends Record<string, unknown> = Record<string, unknown>,
+  >(
+    definition: EventDefinition<TArgs, TData>,
+  ): void;
+  removeEvent(name: string): Promise<void>;
+  emit(
+    name: string,
+    data: Record<string, unknown>,
+    options?: { eventId?: string; timestamp?: string },
+  ): EventOccurrence;
+  list(cursor?: string): {
+    resultType: "complete";
+    events: EventTypeDescriptor[];
+    nextCursor?: string;
+  };
+  poll(params: {
+    name: string;
+    arguments?: Record<string, unknown>;
+    cursor: string | null;
+    maxAgeMs?: number;
+    maxEvents?: number;
+  }): {
+    resultType: "complete";
+    events: EventOccurrence[];
+    cursor: string;
+    truncated: boolean;
+    hasMore: boolean;
+    nextPollMs: number;
+  };
+  openStream(
+    params: {
+      name: string;
+      arguments?: Record<string, unknown>;
+      cursor: string | null;
+      maxAgeMs?: number;
+      heartbeatMs?: number;
+    },
+    sink: EventStreamSink,
+    signal: AbortSignal,
+  ): Promise<{
+    resultType: "complete";
+    _meta: Record<string, unknown>;
+  }>;
+  close(): Promise<void>;
+}
+
+const CURSOR_PATTERN = /^([0-9a-f]{8}):(\d+)$/;
+
+function randomEpoch(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(4));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function unrefTimer(timer: ReturnType<typeof setInterval>): void {
+  if (
+    typeof timer === "object" &&
+    timer !== null &&
+    "unref" in timer &&
+    typeof (timer as { unref?: unknown }).unref === "function"
+  ) {
+    (timer as { unref: () => void }).unref();
+  }
+}
+
+function toJsonSchema(
+  schema: z.ZodType | Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  if (!schema) return { type: "object", properties: {} };
+  if (schema instanceof z.ZodType) {
+    return z.toJSONSchema(schema, { target: "draft-7", io: "input" }) as Record<
+      string,
+      unknown
+    >;
+  }
+  return schema;
+}
+
+/**
+ * Create an agnostic MCP Events hub implementing SEP-3415 cursor-indexed poll
+ * and push delivery with bounded buffering, heartbeats, and explicit stream
+ * lifecycle teardown.
+ */
+export function createEventHub(options: EventHubOptions = {}): EventHub {
+  const maxBuffered = options.maxBufferedEvents ?? 256;
+  const defaultNextPollMs = options.defaultNextPollMs ?? 1_000;
+  const defaultMaxEvents = options.defaultMaxEvents ?? 64;
+  const defaultHeartbeatMs = options.defaultHeartbeatMs ?? 30_000;
+  const minHeartbeatMs = options.minHeartbeatMs ?? 1_000;
+  const maxHeartbeatMs = options.maxHeartbeatMs ?? 300_000;
+  const maxConcurrentStreams = options.maxConcurrentStreams ?? 32;
+  const pageSize = options.pageSize ?? 64;
+  const listChanged = options.listChanged ?? false;
+
+  const epoch = randomEpoch();
+  const events = new Map<string, RegisteredEvent>();
+  const streams = new Set<StreamSubscriber>();
+
+  const formatCursor = (seq: number) => `${epoch}:${seq}`;
+
+  const requireEvent = (
+    name: string,
+    mode: EventDeliveryMode,
+  ): RegisteredEvent => {
+    const entry = events.get(name);
+    if (!entry) {
+      throw new McpError(ERROR_EVENT_NOT_FOUND, `Event not found: ${name}`, {
+        kind: "event",
+      });
+    }
+    if (!entry.descriptor.delivery.includes(mode)) {
+      throw new McpError(
+        ERROR_EVENT_UNSUPPORTED,
+        `Event "${name}" does not support ${mode} delivery`,
+        { feature: mode },
+      );
+    }
+    return entry;
+  };
+
+  const parseArgs = (
+    entry: RegisteredEvent,
+    raw: Record<string, unknown> | undefined,
+  ): Record<string, unknown> => {
+    const args = raw ?? {};
+    if (!entry.inputZod) return args;
+    const parsed = entry.inputZod.safeParse(args);
+    if (!parsed.success) {
+      throw new McpError(
+        ErrorCode.InvalidParams,
+        `Invalid arguments for event "${entry.descriptor.name}": ${parsed.error.issues[0]?.message ?? "invalid"}`,
+      );
+    }
+    return parsed.data as Record<string, unknown>;
+  };
+
+  const resolveCursorPosition = (
+    entry: RegisteredEvent,
+    cursor: string | null,
+  ): { fromSeq: number; truncated: boolean } => {
+    if (cursor === null) return { fromSeq: entry.headSeq, truncated: false };
+    const match = CURSOR_PATTERN.exec(cursor);
+    if (!match || match[1] !== epoch) {
+      const oldest = entry.buffer[0]?.seq ?? entry.headSeq + 1;
+      return { fromSeq: oldest - 1, truncated: true };
+    }
+    const seq = Number(match[2]);
+    const oldest = entry.buffer[0]?.seq;
+    if (seq > entry.headSeq || (oldest !== undefined && seq < oldest - 1)) {
+      return { fromSeq: (oldest ?? entry.headSeq + 1) - 1, truncated: true };
+    }
+    return { fromSeq: seq, truncated: false };
+  };
+
+  const matchingAfter = (
+    entry: RegisteredEvent,
+    args: Record<string, unknown>,
+    fromSeq: number,
+    maxAgeMs?: number,
+  ): BufferedEntry[] => {
+    const minAtMs =
+      maxAgeMs !== undefined && maxAgeMs >= 0 ? Date.now() - maxAgeMs : 0;
+    return entry.buffer.filter(
+      (item) =>
+        item.seq > fromSeq &&
+        item.atMs >= minAtMs &&
+        (!entry.match || entry.match(args, item.occurrence.data)),
+    );
+  };
+
+  const hub: EventHub = {
+    listChanged,
+
+    registerEvent(definition) {
+      const delivery = definition.delivery ?? ["poll", "push"];
+      if (delivery.length === 0) {
+        throw new McpError(
+          ErrorCode.InvalidParams,
+          `Event "${definition.name}" must declare at least one delivery mode`,
+        );
+      }
+      const inputZod =
+        definition.inputSchema instanceof z.ZodObject
+          ? definition.inputSchema
+          : undefined;
+      events.set(definition.name, {
+        descriptor: {
+          name: definition.name,
+          description: definition.description,
+          delivery: [...delivery],
+          inputSchema: toJsonSchema(definition.inputSchema),
+          payloadSchema: toJsonSchema(definition.payloadSchema),
+        },
+        inputZod,
+        match: definition.match as RegisteredEvent["match"],
+        buffer: [],
+        headSeq: 0,
+      });
+    },
+
+    async removeEvent(name) {
+      events.delete(name);
+      const closing: Promise<void>[] = [];
+      for (const sub of [...streams]) {
+        if (sub.eventName === name) {
+          closing.push(
+            sub.close({
+              code: ERROR_EVENT_NOT_FOUND,
+              message: `Event removed: ${name}`,
+              data: { kind: "event" },
+            }),
+          );
+        }
+      }
+      await Promise.allSettled(closing);
+    },
+
+    emit(name, data, emitOptions) {
+      const entry = events.get(name);
+      if (!entry) {
+        throw new McpError(ERROR_EVENT_NOT_FOUND, `Event not found: ${name}`, {
+          kind: "event",
+        });
+      }
+      entry.headSeq += 1;
+      const seq = entry.headSeq;
+      const atMs = Date.now();
+      const base: Omit<EventOccurrence, "cursor"> = {
+        eventId: emitOptions?.eventId ?? crypto.randomUUID(),
+        name,
+        timestamp: emitOptions?.timestamp ?? new Date(atMs).toISOString(),
+        data,
+      };
+      entry.buffer.push({ seq, atMs, occurrence: base });
+      if (entry.buffer.length > maxBuffered) {
+        entry.buffer.splice(0, entry.buffer.length - maxBuffered);
+      }
+      const cursor = formatCursor(seq);
+      for (const sub of [...streams]) {
+        if (sub.phase !== "active" || sub.eventName !== name) continue;
+        sub.lastSeq = seq;
+        if (entry.match && !entry.match(sub.args, data)) continue;
+        void sub.sink
+          .send("notifications/events/event", {
+            ...base,
+            cursor,
+            _meta: { [META_SUBSCRIPTION_ID]: sub.id },
+          })
+          .catch(() => {
+            void sub.close();
+          });
+      }
+      return { ...base, cursor };
+    },
+
+    list(cursor) {
+      const descriptors = [...events.values()].map((e) => e.descriptor);
+      let start = 0;
+      if (cursor !== undefined) {
+        const index = descriptors.findIndex((d) => d.name === cursor);
+        if (index === -1) {
+          throw new McpError(
+            ErrorCode.InvalidParams,
+            `Invalid cursor: ${cursor}`,
+          );
+        }
+        start = index + 1;
+      }
+      const page = descriptors.slice(start, start + pageSize);
+      const nextCursor =
+        start + pageSize < descriptors.length
+          ? page[page.length - 1]?.name
+          : undefined;
+      return {
+        resultType: "complete",
+        events: page,
+        ...(nextCursor ? { nextCursor } : {}),
+      };
+    },
+
+    poll(params) {
+      const entry = requireEvent(params.name, "poll");
+      const args = parseArgs(entry, params.arguments);
+      if (params.cursor === null) {
+        return {
+          resultType: "complete",
+          events: [],
+          cursor: formatCursor(entry.headSeq),
+          truncated: false,
+          hasMore: false,
+          nextPollMs: defaultNextPollMs,
+        };
+      }
+      const { fromSeq, truncated } = resolveCursorPosition(
+        entry,
+        params.cursor,
+      );
+      const matched = matchingAfter(entry, args, fromSeq, params.maxAgeMs);
+      const limit = Math.max(1, params.maxEvents ?? defaultMaxEvents);
+      const batch = matched.slice(0, limit);
+      const hasMore = matched.length > limit;
+      const nextSeq = hasMore ? batch[batch.length - 1]!.seq : entry.headSeq;
+      return {
+        resultType: "complete",
+        events: batch.map((b) => ({ ...b.occurrence })),
+        cursor: formatCursor(nextSeq),
+        truncated,
+        hasMore,
+        nextPollMs: defaultNextPollMs,
+      };
+    },
+
+    async openStream(params, sink, signal) {
+      const entry = requireEvent(params.name, "push");
+      const args = parseArgs(entry, params.arguments);
+      if (streams.size >= maxConcurrentStreams) {
+        throw new McpError(
+          ERROR_EVENT_RESOURCE_EXHAUSTED,
+          `Maximum concurrent event streams reached (${maxConcurrentStreams})`,
+        );
+      }
+      const heartbeatMs = Math.min(
+        maxHeartbeatMs,
+        Math.max(minHeartbeatMs, params.heartbeatMs ?? defaultHeartbeatMs),
+      );
+      const { fromSeq, truncated } = resolveCursorPosition(
+        entry,
+        params.cursor,
+      );
+      const meta = { [META_SUBSCRIPTION_ID]: sink.subscriptionId };
+
+      return new Promise((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          resolve({ resultType: "complete", _meta: meta });
+        };
+
+        const subscriber: StreamSubscriber = {
+          id: sink.subscriptionId,
+          eventName: params.name,
+          args,
+          phase: "opening",
+          lastSeq: entry.headSeq,
+          heartbeatMs,
+          sink,
+          finish,
+          async close(error) {
+            if (
+              subscriber.phase === "closing" ||
+              subscriber.phase === "closed"
+            ) {
+              return;
+            }
+            subscriber.phase = "closing";
+            if (subscriber.timer) clearInterval(subscriber.timer);
+            streams.delete(subscriber);
+            if (error) {
+              await sink
+                .send("notifications/events/terminated", {
+                  error,
+                  _meta: meta,
+                })
+                .catch(() => {});
+            }
+            subscriber.phase = "closed";
+            finish();
+          },
+        };
+
+        const onAbort = () => {
+          void subscriber.close();
+        };
+        if (signal.aborted) {
+          subscriber.phase = "closed";
+          finish();
+          return;
+        }
+        signal.addEventListener("abort", onAbort, { once: true });
+        streams.add(subscriber);
+
+        void (async () => {
+          try {
+            await sink.send("notifications/events/active", {
+              cursor: formatCursor(fromSeq),
+              truncated,
+              heartbeatMs,
+              _meta: meta,
+            });
+            if (subscriber.phase !== "opening") return;
+            subscriber.phase = "active";
+
+            if (params.cursor !== null) {
+              for (const item of matchingAfter(
+                entry,
+                args,
+                fromSeq,
+                params.maxAgeMs,
+              )) {
+                if (subscriber.phase !== "active") return;
+                subscriber.lastSeq = item.seq;
+                await sink.send("notifications/events/event", {
+                  ...item.occurrence,
+                  cursor: formatCursor(item.seq),
+                  _meta: meta,
+                });
+              }
+            }
+
+            subscriber.timer = setInterval(() => {
+              if (subscriber.phase !== "active") return;
+              const current = events.get(params.name);
+              const seq = current ? current.headSeq : subscriber.lastSeq;
+              subscriber.lastSeq = seq;
+              void sink
+                .send("notifications/events/heartbeat", {
+                  cursor: formatCursor(seq),
+                  _meta: meta,
+                })
+                .catch(() => {
+                  void subscriber.close();
+                });
+            }, heartbeatMs);
+            unrefTimer(subscriber.timer);
+          } catch {
+            await subscriber.close();
+          }
+        })();
+      });
+    },
+
+    async close() {
+      await Promise.allSettled([...streams].map((sub) => sub.close()));
+      streams.clear();
+    },
+  };
+
+  return hub;
+}
+
+const EventsListRequestSchema = z.object({
+  method: z.literal("events/list"),
+  params: z.object({ cursor: z.string().optional() }).optional(),
+});
+
+const EventsPollRequestSchema = z.object({
+  method: z.literal("events/poll"),
+  params: z.object({
+    name: z.string(),
+    arguments: z.record(z.string(), z.unknown()).optional(),
+    cursor: z.string().nullable(),
+    maxAgeMs: z.number().int().nonnegative().optional(),
+    maxEvents: z.number().int().positive().optional(),
+  }),
+});
+
+const EventsStreamRequestSchema = z.object({
+  method: z.literal("events/stream"),
+  params: z.object({
+    name: z.string(),
+    arguments: z.record(z.string(), z.unknown()).optional(),
+    cursor: z.string().nullable(),
+    maxAgeMs: z.number().int().nonnegative().optional(),
+    heartbeatMs: z.number().int().positive().optional(),
+  }),
+});
+
+/**
+ * Register SEP-3415 `events/list`, `events/poll`, and `events/stream` handlers
+ * on any `McpServer` and advertise the Events extension capability.
+ */
+export function registerEventsExtension(
+  server: McpServer,
+  hub: EventHub,
+): void {
+  server.server.registerCapabilities({
+    experimental: {
+      [EVENTS_EXTENSION_ID]: { listChanged: hub.listChanged },
+    },
+  });
+
+  server.server.setRequestHandler(EventsListRequestSchema, async (req) =>
+    hub.list(req.params?.cursor),
+  );
+
+  server.server.setRequestHandler(EventsPollRequestSchema, async (req) =>
+    hub.poll(req.params),
+  );
+
+  server.server.setRequestHandler(
+    EventsStreamRequestSchema,
+    async (req, extra) =>
+      hub.openStream(
+        req.params,
+        {
+          subscriptionId: extra.requestId,
+          send: async (method, params) => {
+            await extra.sendNotification({ method, params } as never);
+          },
+        },
+        extra.signal,
+      ),
+  );
+}
