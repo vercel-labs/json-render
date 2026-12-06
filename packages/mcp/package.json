@@ -56,6 +56,11 @@
       "types": "./dist/elicitation.d.ts",
       "import": "./dist/elicitation.mjs",
       "require": "./dist/elicitation.js"
+    },
+    "./events": {
+      "types": "./dist/events.d.ts",
+      "import": "./dist/events.mjs",
+      "require": "./dist/events.js"
     }
   },
   "files": [

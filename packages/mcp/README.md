@@ -141,6 +141,10 @@ Explicit MCP Tasks state machine (`createTaskStore`, `registerTaskTool`, `regist
 
 Explicit MCP Elicitation helpers (`resolveClientElicitationSupport`, `elicitForm`, `confirmAction`, `elicitUrl`, `createRequestStateSigner`, `buildMrtrElicitationResult`) supporting form mode, URL mode, capability negotiation, and HMAC-signed single-use SEP-2322 MRTR `requestState` tokens.
 
+#### `@json-render/mcp/events`
+
+Explicit SEP-3415 MCP Events broker (`createEventHub`, `registerEventsExtension`) supporting `events/list`, cursor-indexed `events/poll`, and long-lived push `events/stream` with heartbeats, truncation reporting, and termination notifications.
+
 ## Client Support
 
 MCP Apps are supported by Claude, ChatGPT, VS Code (Copilot), Cursor, Goose, and Postman.
