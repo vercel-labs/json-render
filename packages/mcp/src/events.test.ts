@@ -92,6 +92,7 @@ describe("@json-render/mcp/events", () => {
         maxAgeMs: 5_000,
       });
       expect(aged.events).toEqual([]);
+      expect(aged.truncated).toBe(true);
 
       hub.emit("item.changed", { kind: "doc", id: "1" }, { eventId: "e1" });
       hub.emit("item.changed", { kind: "img", id: "2" }, { eventId: "e2" });
@@ -373,5 +374,67 @@ describe("@json-render/mcp/events", () => {
       await hub.close();
       await Promise.allSettled([client.close(), server.close()]);
     }
+  });
+
+  it("reports maxAgeMs truncation on stream active and preserves delivery across event re-registration", async () => {
+    const hub = createEventHub({ minHeartbeatMs: 500 });
+    hub.registerEvent({
+      name: "updates",
+      description: "Updates v1",
+      delivery: ["poll", "push"],
+    });
+    const baseCursor = hub.poll({ name: "updates", cursor: null }).cursor;
+    hub.emit(
+      "updates",
+      { seq: 1 },
+      {
+        eventId: "old-1",
+        timestamp: new Date(Date.now() - 60_000).toISOString(),
+      },
+    );
+    hub.emit("updates", { seq: 2 }, { eventId: "fresh-2" });
+
+    let activeParams: Record<string, unknown> | undefined;
+    const delivered: string[] = [];
+    const controller = new AbortController();
+    const stream = hub.openStream(
+      { name: "updates", cursor: baseCursor, maxAgeMs: 5_000 },
+      {
+        subscriptionId: "sub-rereg",
+        send: async (method, params) => {
+          if (method === "notifications/events/active") activeParams = params;
+          if (method === "notifications/events/event") {
+            delivered.push(String(params.eventId));
+          }
+        },
+      },
+      controller.signal,
+    );
+
+    await new Promise((r) => setTimeout(r, 15));
+    expect(activeParams?.truncated).toBe(true);
+    expect(activeParams?.cursor).not.toBe(baseCursor);
+    expect(delivered).toEqual(["fresh-2"]);
+
+    hub.registerEvent({
+      name: "updates",
+      description: "Updates v2",
+      delivery: ["poll", "push"],
+    });
+    for (let i = 1; i <= 5; i++) {
+      hub.emit("updates", { seq: i }, { eventId: `after-${i}` });
+    }
+    await new Promise((r) => setTimeout(r, 15));
+    controller.abort();
+    await stream;
+    expect(delivered).toEqual([
+      "fresh-2",
+      "after-1",
+      "after-2",
+      "after-3",
+      "after-4",
+      "after-5",
+    ]);
+    await hub.close();
   });
 });

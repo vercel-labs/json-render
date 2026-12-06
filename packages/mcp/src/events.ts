@@ -296,15 +296,27 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
     args: Record<string, unknown>,
     fromSeq: number,
     maxAgeMs?: number,
-  ): BufferedEntry[] => {
+  ): {
+    items: BufferedEntry[];
+    ageTruncated: boolean;
+    skippedMaxSeq: number;
+  } => {
     const minAtMs =
       maxAgeMs !== undefined && maxAgeMs >= 0 ? Date.now() - maxAgeMs : 0;
-    return entry.buffer.filter(
-      (item) =>
-        item.seq > fromSeq &&
-        item.atMs >= minAtMs &&
-        (!entry.match || entry.match(args, item.occurrence.data)),
-    );
+    const items: BufferedEntry[] = [];
+    let ageTruncated = false;
+    let skippedMaxSeq = fromSeq;
+    for (const item of entry.buffer) {
+      if (item.seq <= fromSeq) continue;
+      if (entry.match && !entry.match(args, item.occurrence.data)) continue;
+      if (item.atMs < minAtMs) {
+        ageTruncated = true;
+        if (item.seq > skippedMaxSeq) skippedMaxSeq = item.seq;
+        continue;
+      }
+      items.push(item);
+    }
+    return { items, ageTruncated, skippedMaxSeq };
   };
 
   const hub: EventHub = {
@@ -318,6 +330,7 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
           `Event "${definition.name}" must declare at least one delivery mode`,
         );
       }
+      const existing = events.get(definition.name);
       const inputZod =
         definition.inputSchema instanceof z.ZodObject
           ? definition.inputSchema
@@ -333,8 +346,27 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
         inputZod,
         match: definition.match as RegisteredEvent["match"],
         buffer: [],
-        headSeq: 0,
+        headSeq: existing?.headSeq ?? 0,
       });
+      if (existing) {
+        const supportsPush = delivery.includes("push");
+        for (const sub of [...streams]) {
+          if (sub.eventName !== definition.name) continue;
+          if (!supportsPush) {
+            void sub.close({
+              code: ERROR_EVENT_UNSUPPORTED,
+              message: `Event "${definition.name}" no longer supports push delivery`,
+              data: { feature: "push", reason: "schema_changed" },
+            });
+          } else if (inputZod && !inputZod.safeParse(sub.args).success) {
+            void sub.close({
+              code: ERROR_EVENT_UNSUPPORTED,
+              message: `Event "${definition.name}" inputSchema changed incompatibly`,
+              data: { feature: "inputSchema", reason: "schema_changed" },
+            });
+          }
+        }
+      }
     },
 
     async removeEvent(name) {
@@ -447,7 +479,12 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
         };
       }
       const { fromSeq, truncated } = resolveCursorPosition(entry, cursor);
-      const matched = matchingAfter(entry, args, fromSeq, params.maxAgeMs);
+      const { items: matched, ageTruncated } = matchingAfter(
+        entry,
+        args,
+        fromSeq,
+        params.maxAgeMs,
+      );
       const limit = Math.max(1, params.maxEvents ?? defaultMaxEvents);
       const batch = matched.slice(0, limit);
       const hasMore = matched.length > limit;
@@ -456,7 +493,7 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
         resultType: "complete",
         events: batch.map((b) => ({ ...b.occurrence })),
         cursor: formatCursor(nextSeq),
-        truncated,
+        truncated: truncated || ageTruncated,
         hasMore,
         nextPollMs: defaultNextPollMs,
       };
@@ -477,20 +514,25 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
       );
       const cursor = params.cursor ?? null;
       const { fromSeq, truncated } = resolveCursorPosition(entry, cursor);
-      const initialMatched =
+      const replay =
         cursor !== null
           ? matchingAfter(entry, args, fromSeq, params.maxAgeMs)
-          : [];
-      const initialQueue =
-        initialMatched.length > maxStreamQueueSize
-          ? initialMatched.slice(-maxStreamQueueSize)
-          : initialMatched;
+          : { items: [], ageTruncated: false, skippedMaxSeq: fromSeq };
+      const initialMatched = replay.items;
+      const queueTruncated = initialMatched.length > maxStreamQueueSize;
+      const initialQueue = queueTruncated
+        ? initialMatched.slice(-maxStreamQueueSize)
+        : initialMatched;
       const initialTruncated =
-        truncated || initialMatched.length > maxStreamQueueSize;
+        truncated || replay.ageTruncated || queueTruncated;
       const activeCursorSeq =
-        initialMatched.length > maxStreamQueueSize && initialQueue[0]
+        queueTruncated && initialQueue[0]
           ? initialQueue[0].seq - 1
-          : fromSeq;
+          : replay.ageTruncated
+            ? initialQueue[0]
+              ? Math.min(initialQueue[0].seq - 1, replay.skippedMaxSeq)
+              : entry.headSeq
+            : fromSeq;
       const meta = { [META_SUBSCRIPTION_ID]: sink.subscriptionId };
 
       const sendWithTimeout = (
