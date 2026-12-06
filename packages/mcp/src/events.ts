@@ -66,7 +66,12 @@ export interface EventHubOptions {
 }
 
 /** Explicit lifecycle states for a push `events/stream` subscription. */
-export type EventStreamPhase = "opening" | "active" | "closing" | "closed";
+export type EventStreamPhase =
+  | "opening"
+  | "replaying"
+  | "active"
+  | "closing"
+  | "closed";
 
 /** Notification sink passed to `EventHub.openStream`. */
 export interface EventStreamSink {
@@ -86,9 +91,13 @@ interface StreamSubscriber {
   args: Record<string, unknown>;
   phase: EventStreamPhase;
   lastSeq: number;
+  enqueuedMaxSeq: number;
+  pendingQueue: BufferedEntry[];
+  pumping: boolean;
   heartbeatMs: number;
   timer?: ReturnType<typeof setInterval>;
   sink: EventStreamSink;
+  pump: () => void;
   finish: () => void;
   close: (error?: {
     code: number;
@@ -131,7 +140,7 @@ export interface EventHub {
   poll(params: {
     name: string;
     arguments?: Record<string, unknown>;
-    cursor: string | null;
+    cursor?: string | null;
     maxAgeMs?: number;
     maxEvents?: number;
   }): {
@@ -146,7 +155,7 @@ export interface EventHub {
     params: {
       name: string;
       arguments?: Record<string, unknown>;
-      cursor: string | null;
+      cursor?: string | null;
       maxAgeMs?: number;
       heartbeatMs?: number;
     },
@@ -338,31 +347,39 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
       }
       entry.headSeq += 1;
       const seq = entry.headSeq;
-      const atMs = Date.now();
+      const parsedTimestamp =
+        emitOptions?.timestamp !== undefined
+          ? Date.parse(emitOptions.timestamp)
+          : Number.NaN;
+      const atMs = Number.isFinite(parsedTimestamp)
+        ? parsedTimestamp
+        : Date.now();
       const base: Omit<EventOccurrence, "cursor"> = {
         eventId: emitOptions?.eventId ?? crypto.randomUUID(),
         name,
         timestamp: emitOptions?.timestamp ?? new Date(atMs).toISOString(),
         data,
       };
-      entry.buffer.push({ seq, atMs, occurrence: base });
+      const buffered: BufferedEntry = { seq, atMs, occurrence: base };
+      entry.buffer.push(buffered);
       if (entry.buffer.length > maxBuffered) {
         entry.buffer.splice(0, entry.buffer.length - maxBuffered);
       }
       const cursor = formatCursor(seq);
       for (const sub of [...streams]) {
-        if (sub.phase !== "active" || sub.eventName !== name) continue;
-        sub.lastSeq = seq;
+        if (
+          sub.eventName !== name ||
+          (sub.phase !== "opening" &&
+            sub.phase !== "replaying" &&
+            sub.phase !== "active")
+        ) {
+          continue;
+        }
+        if (seq <= sub.enqueuedMaxSeq) continue;
+        sub.enqueuedMaxSeq = seq;
         if (entry.match && !entry.match(sub.args, data)) continue;
-        void sub.sink
-          .send("notifications/events/event", {
-            ...base,
-            cursor,
-            _meta: { [META_SUBSCRIPTION_ID]: sub.id },
-          })
-          .catch(() => {
-            void sub.close();
-          });
+        sub.pendingQueue.push(buffered);
+        if (sub.phase === "active") sub.pump();
       }
       return { ...base, cursor };
     },
@@ -395,7 +412,8 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
     poll(params) {
       const entry = requireEvent(params.name, "poll");
       const args = parseArgs(entry, params.arguments);
-      if (params.cursor === null) {
+      const cursor = params.cursor ?? null;
+      if (cursor === null) {
         return {
           resultType: "complete",
           events: [],
@@ -405,10 +423,7 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
           nextPollMs: defaultNextPollMs,
         };
       }
-      const { fromSeq, truncated } = resolveCursorPosition(
-        entry,
-        params.cursor,
-      );
+      const { fromSeq, truncated } = resolveCursorPosition(entry, cursor);
       const matched = matchingAfter(entry, args, fromSeq, params.maxAgeMs);
       const limit = Math.max(1, params.maxEvents ?? defaultMaxEvents);
       const batch = matched.slice(0, limit);
@@ -437,10 +452,12 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
         maxHeartbeatMs,
         Math.max(minHeartbeatMs, params.heartbeatMs ?? defaultHeartbeatMs),
       );
-      const { fromSeq, truncated } = resolveCursorPosition(
-        entry,
-        params.cursor,
-      );
+      const cursor = params.cursor ?? null;
+      const { fromSeq, truncated } = resolveCursorPosition(entry, cursor);
+      const initialQueue =
+        cursor !== null
+          ? matchingAfter(entry, args, fromSeq, params.maxAgeMs)
+          : [];
       const meta = { [META_SUBSCRIPTION_ID]: sink.subscriptionId };
 
       return new Promise((resolve) => {
@@ -451,14 +468,52 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
           resolve({ resultType: "complete", _meta: meta });
         };
 
+        const onAbort = () => {
+          void subscriber.close();
+        };
+
         const subscriber: StreamSubscriber = {
           id: sink.subscriptionId,
           eventName: params.name,
           args,
           phase: "opening",
-          lastSeq: entry.headSeq,
+          lastSeq: fromSeq,
+          enqueuedMaxSeq: entry.headSeq,
+          pendingQueue: initialQueue,
+          pumping: false,
           heartbeatMs,
           sink,
+          pump() {
+            if (subscriber.pumping || subscriber.phase !== "active") return;
+            subscriber.pumping = true;
+            void (async () => {
+              try {
+                while (
+                  subscriber.phase === "active" &&
+                  subscriber.pendingQueue.length > 0
+                ) {
+                  const item = subscriber.pendingQueue.shift()!;
+                  await sink.send("notifications/events/event", {
+                    ...item.occurrence,
+                    cursor: formatCursor(item.seq),
+                    _meta: meta,
+                  });
+                  if (subscriber.phase !== "active") return;
+                  subscriber.lastSeq = item.seq;
+                }
+              } catch {
+                await subscriber.close();
+              } finally {
+                subscriber.pumping = false;
+                if (
+                  subscriber.phase === "active" &&
+                  subscriber.pendingQueue.length > 0
+                ) {
+                  subscriber.pump();
+                }
+              }
+            })();
+          },
           finish,
           async close(error) {
             if (
@@ -468,7 +523,12 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
               return;
             }
             subscriber.phase = "closing";
-            if (subscriber.timer) clearInterval(subscriber.timer);
+            signal.removeEventListener("abort", onAbort);
+            if (subscriber.timer) {
+              clearInterval(subscriber.timer);
+              subscriber.timer = undefined;
+            }
+            subscriber.pendingQueue.length = 0;
             streams.delete(subscriber);
             if (error) {
               await sink
@@ -483,9 +543,6 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
           },
         };
 
-        const onAbort = () => {
-          void subscriber.close();
-        };
         if (signal.aborted) {
           subscriber.phase = "closed";
           finish();
@@ -502,30 +559,39 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
               heartbeatMs,
               _meta: meta,
             });
-            if (subscriber.phase !== "opening") return;
-            subscriber.phase = "active";
+            if (subscriber.phase !== "opening" || signal.aborted) return;
+            subscriber.phase = "replaying";
 
-            if (params.cursor !== null) {
-              for (const item of matchingAfter(
-                entry,
-                args,
-                fromSeq,
-                params.maxAgeMs,
-              )) {
-                if (subscriber.phase !== "active") return;
-                subscriber.lastSeq = item.seq;
-                await sink.send("notifications/events/event", {
-                  ...item.occurrence,
-                  cursor: formatCursor(item.seq),
-                  _meta: meta,
-                });
-              }
+            while (subscriber.pendingQueue.length > 0) {
+              if (subscriber.phase !== "replaying" || signal.aborted) return;
+              const item = subscriber.pendingQueue.shift()!;
+              await sink.send("notifications/events/event", {
+                ...item.occurrence,
+                cursor: formatCursor(item.seq),
+                _meta: meta,
+              });
+              if (subscriber.phase !== "replaying" || signal.aborted) return;
+              subscriber.lastSeq = item.seq;
             }
 
+            if (subscriber.phase !== "replaying" || signal.aborted) return;
+            subscriber.phase = "active";
+
             subscriber.timer = setInterval(() => {
-              if (subscriber.phase !== "active") return;
+              if (subscriber.phase !== "active") {
+                if (subscriber.timer) {
+                  clearInterval(subscriber.timer);
+                  subscriber.timer = undefined;
+                }
+                return;
+              }
               const current = events.get(params.name);
-              const seq = current ? current.headSeq : subscriber.lastSeq;
+              const seq =
+                current &&
+                subscriber.pendingQueue.length === 0 &&
+                !subscriber.pumping
+                  ? current.headSeq
+                  : subscriber.lastSeq;
               subscriber.lastSeq = seq;
               void sink
                 .send("notifications/events/heartbeat", {
@@ -537,6 +603,8 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
                 });
             }, heartbeatMs);
             unrefTimer(subscriber.timer);
+
+            if (subscriber.pendingQueue.length > 0) subscriber.pump();
           } catch {
             await subscriber.close();
           }
@@ -563,7 +631,7 @@ const EventsPollRequestSchema = z.object({
   params: z.object({
     name: z.string(),
     arguments: z.record(z.string(), z.unknown()).optional(),
-    cursor: z.string().nullable(),
+    cursor: z.string().nullable().optional(),
     maxAgeMs: z.number().int().nonnegative().optional(),
     maxEvents: z.number().int().positive().optional(),
   }),
@@ -574,7 +642,7 @@ const EventsStreamRequestSchema = z.object({
   params: z.object({
     name: z.string(),
     arguments: z.record(z.string(), z.unknown()).optional(),
-    cursor: z.string().nullable(),
+    cursor: z.string().nullable().optional(),
     maxAgeMs: z.number().int().nonnegative().optional(),
     heartbeatMs: z.number().int().positive().optional(),
   }),

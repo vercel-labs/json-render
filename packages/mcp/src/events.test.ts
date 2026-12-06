@@ -69,13 +69,28 @@ describe("@json-render/mcp/events", () => {
           params: {
             name: "item.changed",
             arguments: { kind: "doc" },
-            cursor: null,
           },
         },
         AnyResult,
       )) as { events: unknown[]; cursor: string; truncated: boolean };
       expect(init.events).toEqual([]);
       expect(init.truncated).toBe(false);
+
+      hub.emit(
+        "item.changed",
+        { kind: "doc", id: "old" },
+        {
+          eventId: "e-old",
+          timestamp: new Date(Date.now() - 60_000).toISOString(),
+        },
+      );
+      const aged = hub.poll({
+        name: "item.changed",
+        arguments: { kind: "doc" },
+        cursor: init.cursor,
+        maxAgeMs: 5_000,
+      });
+      expect(aged.events).toEqual([]);
 
       hub.emit("item.changed", { kind: "doc", id: "1" }, { eventId: "e1" });
       hub.emit("item.changed", { kind: "img", id: "2" }, { eventId: "e2" });
@@ -152,7 +167,7 @@ describe("@json-render/mcp/events", () => {
       const streamPromise = client.request(
         {
           method: "events/stream",
-          params: { name: "status.changed", cursor: null, heartbeatMs: 25 },
+          params: { name: "status.changed", heartbeatMs: 25 },
         },
         AnyResult,
       );
@@ -177,5 +192,89 @@ describe("@json-render/mcp/events", () => {
     } finally {
       await close();
     }
+  });
+
+  it("preserves ordering across opening/replay and never leaks heartbeat timers on replay abort", async () => {
+    const hub = createEventHub({ minHeartbeatMs: 15, defaultHeartbeatMs: 15 });
+    hub.registerEvent({
+      name: "ordered",
+      description: "Ordered stream",
+      delivery: ["poll", "push"],
+    });
+
+    const startCursor = hub.poll({ name: "ordered", cursor: null }).cursor;
+    hub.emit("ordered", { n: 1 }, { eventId: "e1" });
+
+    let releaseActive!: () => void;
+    let releaseReplay!: () => void;
+    const delivered: string[] = [];
+    const controller = new AbortController();
+
+    const streamDone = hub.openStream(
+      { name: "ordered", cursor: startCursor, heartbeatMs: 15 },
+      {
+        subscriptionId: "sub-1",
+        send: async (method, params) => {
+          if (method === "notifications/events/active") {
+            await new Promise<void>((r) => {
+              releaseActive = r;
+            });
+            return;
+          }
+          if (method === "notifications/events/event") {
+            const id = String(params.eventId);
+            delivered.push(id);
+            if (id === "e1") {
+              await new Promise<void>((r) => {
+                releaseReplay = r;
+              });
+            }
+          }
+        },
+      },
+      controller.signal,
+    );
+
+    hub.emit("ordered", { n: 2 }, { eventId: "e2" });
+    releaseActive();
+    await new Promise((r) => setTimeout(r, 10));
+    hub.emit("ordered", { n: 3 }, { eventId: "e3" });
+    releaseReplay();
+    await new Promise((r) => setTimeout(r, 20));
+    controller.abort();
+    await streamDone;
+    expect(delivered).toEqual(["e1", "e2", "e3"]);
+
+    let releaseFinalReplay!: () => void;
+    let heartbeatsAfterAbort = 0;
+    const abortController = new AbortController();
+    const abortStream = hub.openStream(
+      { name: "ordered", cursor: startCursor, heartbeatMs: 15 },
+      {
+        subscriptionId: "sub-2",
+        send: async (method, params) => {
+          if (
+            method === "notifications/events/event" &&
+            params.eventId === "e3"
+          ) {
+            await new Promise<void>((r) => {
+              releaseFinalReplay = r;
+            });
+          }
+          if (method === "notifications/events/heartbeat") {
+            heartbeatsAfterAbort += 1;
+          }
+        },
+      },
+      abortController.signal,
+    );
+
+    await new Promise((r) => setTimeout(r, 15));
+    abortController.abort();
+    releaseFinalReplay();
+    await abortStream;
+    await new Promise((r) => setTimeout(r, 60));
+    expect(heartbeatsAfterAbort).toBe(0);
+    await hub.close();
   });
 });
