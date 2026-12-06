@@ -559,6 +559,21 @@ describe("repeat validation", () => {
       result.issues.some((issue) => issue.code === "repeat_limit_exceeded"),
     ).toBe(true);
   });
+
+  it("allows large flat specs above 4096 elements without triggering repeat_limit_exceeded", () => {
+    const childKeys: string[] = [];
+    const elements: Spec["elements"] = {
+      root: { type: "Stack", props: {}, children: childKeys },
+    };
+    for (let i = 0; i < 4097; i++) {
+      const k = `item-${i}`;
+      childKeys.push(k);
+      elements[k] = { type: "Text", props: {}, children: [] };
+    }
+    const result = validateSpec({ root: "root", elements });
+    expect(result.valid).toBe(true);
+    expect(result.issues).toEqual([]);
+  });
 });
 
 describe("visible condition validation", () => {
