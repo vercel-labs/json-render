@@ -9,6 +9,7 @@ import { schema as reactPdfSchema } from "../../react-pdf/src/schema";
 import { schema as reactSchema } from "../../react/src/schema";
 import { schema as solidSchema } from "../../solid/src/schema";
 import { schema as svelteSchema } from "../../svelte/src/schema";
+import { schema as tuiSchema } from "../../tui/src/schema";
 import { schema as vueSchema } from "../../vue/src/schema";
 
 const schemas: Record<string, Schema> = {
@@ -20,6 +21,7 @@ const schemas: Record<string, Schema> = {
   "react-pdf": reactPdfSchema,
   solid: solidSchema,
   svelte: svelteSchema,
+  tui: tuiSchema,
   vue: vueSchema,
 };
 
@@ -49,6 +51,7 @@ const interactiveSchemas: Record<string, Schema> = {
   solid: solidSchema,
   svelte: svelteSchema,
   ink: inkSchema,
+  tui: tuiSchema,
   "react-native": reactNativeSchema,
 };
 
