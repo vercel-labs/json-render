@@ -718,6 +718,21 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
   return hub;
 }
 
+const ServerDiscoverRequestSchema = z.object({
+  method: z.literal("server/discover"),
+  params: z.object({}).passthrough().optional(),
+});
+
+const SubscriptionsListenRequestSchema = z.object({
+  method: z.literal("subscriptions/listen"),
+  params: z
+    .object({
+      notifications: z.record(z.string(), z.unknown()).optional(),
+    })
+    .passthrough()
+    .optional(),
+});
+
 const EventsListRequestSchema = z.object({
   method: z.literal("events/list"),
   params: z.object({ cursor: z.string().optional() }).optional(),
@@ -758,6 +773,112 @@ export function registerEventsExtension(
       [EVENTS_EXTENSION_ID]: { listChanged: hub.listChanged },
     },
   } as unknown as ServerCapabilities);
+
+  let modernNegotiated = false;
+  const activeListeners = new Set<() => void>();
+  const MAX_LISTEN_STREAMS = 32;
+  const origConnect = server.server.connect.bind(server.server);
+  server.server.connect = async (transport) => {
+    modernNegotiated = false;
+    const origSend = transport.send.bind(transport);
+    transport.send = async (message, options) => {
+      if (
+        modernNegotiated &&
+        typeof message === "object" &&
+        message !== null &&
+        "result" in message &&
+        typeof message.result === "object" &&
+        message.result !== null &&
+        !("resultType" in message.result)
+      ) {
+        const res = message.result as Record<string, unknown>;
+        const isCatalogList =
+          "tools" in res ||
+          "resources" in res ||
+          "resourceTemplates" in res ||
+          "prompts" in res;
+        return origSend(
+          {
+            ...message,
+            result: {
+              resultType: "complete",
+              ...(isCatalogList
+                ? { ttlMs: 300_000, cacheScope: "public" }
+                : {}),
+              ...res,
+            },
+          },
+          options,
+        );
+      }
+      return origSend(message, options);
+    };
+    return origConnect(transport);
+  };
+
+  server.server.setRequestHandler(ServerDiscoverRequestSchema, async () => {
+    modernNegotiated = true;
+    const internal = server.server as unknown as {
+      _serverInfo?: { name: string; version: string; title?: string };
+      _instructions?: string;
+      _capabilities?: Record<string, unknown>;
+      getCapabilities?: () => Record<string, unknown>;
+    };
+    return {
+      resultType: "complete",
+      supportedVersions: ["2026-07-28"],
+      ttlMs: 3_600_000,
+      cacheScope: "public",
+      capabilities:
+        internal.getCapabilities?.() ?? internal._capabilities ?? {},
+      ...(internal._instructions
+        ? { instructions: internal._instructions }
+        : {}),
+      ...(internal._serverInfo
+        ? {
+            _meta: {
+              "io.modelcontextprotocol/serverInfo": internal._serverInfo,
+            },
+          }
+        : {}),
+    };
+  });
+
+  server.server.setRequestHandler(
+    SubscriptionsListenRequestSchema,
+    async (req, extra) => {
+      if (activeListeners.size >= MAX_LISTEN_STREAMS) {
+        throw new McpError(
+          ERROR_EVENT_RESOURCE_EXHAUSTED,
+          `Maximum concurrent subscription listeners reached (${MAX_LISTEN_STREAMS})`,
+        );
+      }
+      const requested = req.params?.notifications ?? {};
+      const honored: Record<string, unknown> = {};
+      if (hub.listChanged && requested.eventsListChanged === true) {
+        honored.eventsListChanged = true;
+      }
+      const meta = { [META_SUBSCRIPTION_ID]: extra.requestId };
+      await extra.sendNotification({
+        method: "notifications/subscriptions/acknowledged",
+        params: { notifications: honored, _meta: meta },
+      } as never);
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          extra.signal.removeEventListener("abort", done);
+          activeListeners.delete(done);
+          resolve();
+        };
+        if (extra.signal.aborted) {
+          resolve();
+          return;
+        }
+        activeListeners.add(done);
+        extra.signal.addEventListener("abort", done, { once: true });
+      });
+      return { resultType: "complete", _meta: meta };
+    },
+  );
 
   server.server.setRequestHandler(EventsListRequestSchema, async (req) =>
     hub.list(req.params?.cursor),

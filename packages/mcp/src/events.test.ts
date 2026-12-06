@@ -370,6 +370,50 @@ describe("@json-render/mcp/events", () => {
       expect(
         initResult?.result.capabilities.experimental?.[EVENTS_EXTENSION_ID],
       ).toBeUndefined();
+
+      const discovered = (await client.request(
+        { method: "server/discover", params: {} },
+        AnyResult,
+      )) as {
+        resultType: string;
+        supportedVersions: string[];
+        capabilities: { extensions?: Record<string, unknown> };
+      };
+      expect(discovered.resultType).toBe("complete");
+      expect(discovered.supportedVersions).toContain("2026-07-28");
+      expect(discovered.capabilities.extensions).toEqual({
+        [EVENTS_EXTENSION_ID]: { listChanged: true },
+      });
+
+      const acked: unknown[] = [];
+      client.setNotificationHandler(
+        z.object({
+          method: z.literal("notifications/subscriptions/acknowledged"),
+          params: z.record(z.string(), z.unknown()),
+        }),
+        (n) => {
+          acked.push(n.params);
+        },
+      );
+      const listenAbort = new AbortController();
+      const listenPromise = client
+        .request(
+          {
+            method: "subscriptions/listen",
+            params: { notifications: { eventsListChanged: true } },
+          },
+          AnyResult,
+          { signal: listenAbort.signal },
+        )
+        .catch(() => null);
+      await new Promise((r) => setTimeout(r, 15));
+      listenAbort.abort();
+      await listenPromise;
+      expect(acked).toEqual([
+        expect.objectContaining({
+          notifications: { eventsListChanged: true },
+        }),
+      ]);
     } finally {
       await hub.close();
       await Promise.allSettled([client.close(), server.close()]);
