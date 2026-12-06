@@ -1,0 +1,106 @@
+{
+  "name": "@json-render/tui",
+  "version": "0.23.2",
+  "license": "Apache-2.0",
+  "description": "Native-compilable TUI renderer for @json-render/core powered by Vercel Labs tui and tui/agent.",
+  "keywords": [
+    "json",
+    "cli",
+    "terminal",
+    "tui",
+    "scriptc",
+    "ai",
+    "generative-ui",
+    "llm",
+    "renderer",
+    "agents"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vercel-labs/json-render.git",
+    "directory": "packages/tui"
+  },
+  "homepage": "https://json-render.dev",
+  "bugs": {
+    "url": "https://github.com/vercel-labs/json-render/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "main": "./dist/index.mjs",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.mts",
+  "exports": {
+    ".": {
+      "scriptc": "./src/index.ts",
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      }
+    },
+    "./schema": {
+      "scriptc": "./src/schema.ts",
+      "import": {
+        "types": "./dist/schema.d.mts",
+        "default": "./dist/schema.mjs"
+      },
+      "require": {
+        "types": "./dist/schema.d.ts",
+        "default": "./dist/schema.js"
+      }
+    },
+    "./catalog": {
+      "scriptc": "./src/catalog.ts",
+      "import": {
+        "types": "./dist/catalog.d.mts",
+        "default": "./dist/catalog.mjs"
+      },
+      "require": {
+        "types": "./dist/catalog.d.ts",
+        "default": "./dist/catalog.js"
+      }
+    },
+    "./server": {
+      "scriptc": "./src/server.ts",
+      "import": {
+        "types": "./dist/server.d.mts",
+        "default": "./dist/server.mjs"
+      },
+      "require": {
+        "types": "./dist/server.d.ts",
+        "default": "./dist/server.js"
+      }
+    }
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "scriptc": {
+    "source": true
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsup",
+    "dev": "tsup --watch",
+    "check-types": "tsc --noEmit",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@json-render/core": "workspace:*"
+  },
+  "peerDependencies": {
+    "tui": "^0.2.1",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@internal/typescript-config": "workspace:*",
+    "@types/node": "^22.0.0",
+    "tsup": "^8.0.2",
+    "tui": "^0.2.1",
+    "typescript": "^5.4.5",
+    "zod": "^4.3.6"
+  }
+}
