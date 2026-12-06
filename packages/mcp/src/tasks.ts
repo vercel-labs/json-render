@@ -147,13 +147,20 @@ export function createTaskStore(
     return Math.min(maxTtlMs, Math.max(minTtlMs, Math.trunc(ttl)));
   };
 
+  const rejectPendingInput = (entry: StoredTask, reason: string) => {
+    if (!entry.pendingInput) return;
+    const pending = entry.pendingInput;
+    entry.pendingInput = undefined;
+    pending.reject(new Error(reason));
+  };
+
   const scheduleExpiry = (entry: StoredTask) => {
     if (entry.timer) clearTimeout(entry.timer);
     if (entry.task.ttl === null) return;
     entry.timer = setTimeout(() => {
       entries.delete(entry.task.taskId);
       entry.controller.abort(new Error("Task expired"));
-      entry.pendingInput?.reject(new Error("Task expired"));
+      rejectPendingInput(entry, "Task expired");
     }, entry.task.ttl);
     unrefTimer(entry.timer);
   };
@@ -235,11 +242,7 @@ export function createTaskStore(
       entry.result = result;
       entry.task.status = status;
       entry.task.lastUpdatedAt = new Date().toISOString();
-      if (entry.pendingInput) {
-        const pending = entry.pendingInput;
-        entry.pendingInput = undefined;
-        pending.reject(new Error(`Task transitioned to ${status}`));
-      }
+      rejectPendingInput(entry, `Task transitioned to ${status}`);
       scheduleExpiry(entry);
     },
 
@@ -267,13 +270,14 @@ export function createTaskStore(
       entry.task.lastUpdatedAt = new Date().toISOString();
       if (status === "cancelled") {
         entry.controller.abort(new Error(statusMessage ?? "Task cancelled"));
-        if (entry.pendingInput) {
-          const pending = entry.pendingInput;
-          entry.pendingInput = undefined;
-          pending.reject(new Error(statusMessage ?? "Task cancelled"));
-        }
       }
-      if (isTerminalTaskStatus(status)) scheduleExpiry(entry);
+      if (isTerminalTaskStatus(status)) {
+        rejectPendingInput(
+          entry,
+          statusMessage ?? `Task transitioned to ${status}`,
+        );
+        scheduleExpiry(entry);
+      }
     },
 
     async listTasks(
@@ -324,6 +328,12 @@ export function createTaskStore(
     ): Promise<Record<string, unknown>> {
       const entry = requireEntry(taskId, sessionId);
       assertTransition(entry.task.status, "input_required");
+      if (entry.pendingInput) {
+        throw new McpError(
+          ErrorCode.InvalidParams,
+          `Task ${taskId} already has pending input requests`,
+        );
+      }
       const keys = Object.keys(requests);
       if (keys.length === 0) return {};
       for (const key of keys) {
