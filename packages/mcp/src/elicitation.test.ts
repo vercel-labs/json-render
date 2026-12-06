@@ -195,5 +195,18 @@ describe("@json-render/mcp/elicitation", () => {
       status: "invalid",
       reason: "expired",
     });
+
+    const raceToken = await signer.issue(claim);
+    const raceResults = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        signer.verifyAndConsume(raceToken, claim),
+      ),
+    );
+    expect(raceResults.filter((r) => r.status === "valid")).toHaveLength(1);
+    expect(
+      raceResults.filter(
+        (r) => r.status === "invalid" && r.reason === "replayed",
+      ),
+    ).toHaveLength(4);
   });
 });
