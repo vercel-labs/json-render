@@ -46,6 +46,11 @@
       "types": "./dist/build-app-html-entry.d.ts",
       "import": "./dist/build-app-html-entry.mjs",
       "require": "./dist/build-app-html-entry.js"
+    },
+    "./tasks": {
+      "types": "./dist/tasks.d.ts",
+      "import": "./dist/tasks.mjs",
+      "require": "./dist/tasks.js"
     }
   },
   "files": [
