@@ -459,6 +459,51 @@ export interface RegisterTaskToolOptions<
   taskStore?: ManagedTaskStore;
 }
 
+function isManagedTaskStore(store: unknown): store is ManagedTaskStore {
+  return (
+    typeof store === "object" &&
+    store !== null &&
+    typeof (store as ManagedTaskStore).getSignal === "function" &&
+    typeof (store as ManagedTaskStore).requestInput === "function"
+  );
+}
+
+const externalTaskControllers = new WeakMap<
+  TaskStore,
+  Map<string, AbortController>
+>();
+
+function trackExternalTaskStore(
+  store: TaskStore,
+): Map<string, AbortController> {
+  const existing = externalTaskControllers.get(store);
+  if (existing) return existing;
+  const controllers = new Map<string, AbortController>();
+  externalTaskControllers.set(store, controllers);
+  const originalUpdate = store.updateTaskStatus.bind(store);
+  store.updateTaskStatus = async (taskId, status, statusMessage, sessionId) => {
+    await originalUpdate(taskId, status, statusMessage, sessionId);
+    if (status === "cancelled") {
+      const controller = controllers.get(taskId);
+      if (controller) {
+        controllers.delete(taskId);
+        controller.abort(new Error(statusMessage ?? "Task cancelled"));
+      }
+    }
+  };
+  return controllers;
+}
+
+function getServerTaskStore(server: McpServer): TaskStore | undefined {
+  const candidate = (server.server as unknown as { _taskStore?: unknown })
+    ._taskStore;
+  return typeof candidate === "object" &&
+    candidate !== null &&
+    typeof (candidate as TaskStore).updateTaskStatus === "function"
+    ? (candidate as TaskStore)
+    : undefined;
+}
+
 /**
  * Register a task-capable tool on any `McpServer` with automatic task creation,
  * status updates, cancellation propagation, and terminal-state error handling.
@@ -483,8 +528,16 @@ export function registerTaskTool<
     taskSupport = "optional",
     ttl,
     pollInterval,
-    taskStore: managedStore,
+    taskStore: explicitStore,
   } = options;
+  const serverStore = getServerTaskStore(server);
+  const managedStore =
+    explicitStore ??
+    (isManagedTaskStore(serverStore) ? serverStore : undefined);
+  const externalControllers =
+    !managedStore && serverStore
+      ? trackExternalTaskStore(serverStore)
+      : undefined;
 
   const handler = {
     async createTask(
@@ -517,7 +570,34 @@ export function registerTaskTool<
         ttl: extra.taskRequestedTtl ?? ttl,
         pollInterval,
       });
-      const signal = managedStore?.getSignal(task.taskId) ?? extra.signal;
+      const managedSignal = managedStore?.getSignal(task.taskId);
+      let fallbackController: AbortController | undefined;
+      let cancelWatcher: ReturnType<typeof setInterval> | undefined;
+      if (!managedSignal) {
+        fallbackController = new AbortController();
+        if (externalControllers) {
+          externalControllers.set(task.taskId, fallbackController);
+        } else {
+          const intervalMs = Math.max(
+            20,
+            Math.min(task.pollInterval ?? 1_000, 100),
+          );
+          cancelWatcher = setInterval(() => {
+            void extra.taskStore
+              .getTask(task.taskId)
+              .then((current) => {
+                if (!current || current.status === "cancelled") {
+                  fallbackController?.abort(
+                    new Error(current?.statusMessage ?? "Task cancelled"),
+                  );
+                }
+              })
+              .catch(() => {});
+          }, intervalMs);
+          unrefTimer(cancelWatcher as unknown as ReturnType<typeof setTimeout>);
+        }
+      }
+      const signal = managedSignal ?? fallbackController!.signal;
       const context: TaskExecutionContext = {
         taskId: task.taskId,
         signal,
@@ -572,6 +652,9 @@ export function registerTaskTool<
               isError: true,
             })
             .catch(() => {});
+        } finally {
+          if (cancelWatcher) clearInterval(cancelWatcher);
+          externalControllers?.delete(task.taskId);
         }
       })();
 
