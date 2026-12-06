@@ -123,6 +123,7 @@ interface RegisteredEvent {
   ) => boolean;
   buffer: BufferedEntry[];
   headSeq: number;
+  minRetainedSeq: number;
 }
 
 /** Agnostic MCP Events broker supporting SEP-3415 `events/list`, `events/poll`, and `events/stream`. */
@@ -173,6 +174,7 @@ export interface EventHub {
     resultType: "complete";
     _meta: Record<string, unknown>;
   }>;
+  onListChanged(listener: () => void): () => void;
   close(): Promise<void>;
 }
 
@@ -234,6 +236,16 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
   const epoch = randomEpoch();
   const events = new Map<string, RegisteredEvent>();
   const streams = new Set<StreamSubscriber>();
+  const listChangedListeners = new Set<() => void>();
+
+  const notifyListChanged = () => {
+    if (!listChanged) return;
+    for (const listener of [...listChangedListeners]) {
+      try {
+        listener();
+      } catch {}
+    }
+  };
 
   const formatCursor = (seq: number) => `${epoch}:${seq}`;
 
@@ -278,15 +290,14 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
     cursor: string | null,
   ): { fromSeq: number; truncated: boolean } => {
     if (cursor === null) return { fromSeq: entry.headSeq, truncated: false };
+    const retainedFloor = entry.buffer[0]?.seq ?? entry.minRetainedSeq;
     const match = CURSOR_PATTERN.exec(cursor);
     if (!match || match[1] !== epoch) {
-      const oldest = entry.buffer[0]?.seq ?? entry.headSeq + 1;
-      return { fromSeq: oldest - 1, truncated: true };
+      return { fromSeq: Math.max(retainedFloor - 1, 0), truncated: true };
     }
     const seq = Number(match[2]);
-    const oldest = entry.buffer[0]?.seq;
-    if (seq > entry.headSeq || (oldest !== undefined && seq < oldest - 1)) {
-      return { fromSeq: (oldest ?? entry.headSeq + 1) - 1, truncated: true };
+    if (seq > entry.headSeq || seq < retainedFloor - 1) {
+      return { fromSeq: Math.max(retainedFloor - 1, 0), truncated: true };
     }
     return { fromSeq: seq, truncated: false };
   };
@@ -335,6 +346,7 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
         definition.inputSchema instanceof z.ZodObject
           ? definition.inputSchema
           : undefined;
+      const nextHeadSeq = existing?.headSeq ?? 0;
       events.set(definition.name, {
         descriptor: {
           name: definition.name,
@@ -346,7 +358,8 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
         inputZod,
         match: definition.match as RegisteredEvent["match"],
         buffer: [],
-        headSeq: existing?.headSeq ?? 0,
+        headSeq: nextHeadSeq,
+        minRetainedSeq: nextHeadSeq + 1,
       });
       if (existing) {
         const supportsPush = delivery.includes("push");
@@ -367,10 +380,11 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
           }
         }
       }
+      notifyListChanged();
     },
 
     async removeEvent(name) {
-      events.delete(name);
+      const existed = events.delete(name);
       const closing: Promise<void>[] = [];
       for (const sub of [...streams]) {
         if (sub.eventName === name) {
@@ -384,6 +398,7 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
         }
       }
       await Promise.allSettled(closing);
+      if (existed) notifyListChanged();
     },
 
     emit(name, data, emitOptions) {
@@ -412,6 +427,7 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
       entry.buffer.push(buffered);
       if (entry.buffer.length > maxBuffered) {
         entry.buffer.splice(0, entry.buffer.length - maxBuffered);
+        entry.minRetainedSeq = entry.buffer[0]!.seq;
       }
       const cursor = formatCursor(seq);
       for (const sub of [...streams]) {
@@ -709,7 +725,15 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
       });
     },
 
+    onListChanged(listener) {
+      listChangedListeners.add(listener);
+      return () => {
+        listChangedListeners.delete(listener);
+      };
+    },
+
     async close() {
+      listChangedListeners.clear();
       await Promise.allSettled([...streams].map((sub) => sub.close()));
       streams.clear();
     },
@@ -775,8 +799,9 @@ export function registerEventsExtension(
   } as unknown as ServerCapabilities);
 
   let modernNegotiated = false;
-  const activeListeners = new Set<() => void>();
+  const activeListeners = new Set<symbol>();
   const MAX_LISTEN_STREAMS = 32;
+  const LISTEN_ACK_TIMEOUT_MS = 10_000;
   const origConnect = server.server.connect.bind(server.server);
   server.server.connect = async (transport) => {
     modernNegotiated = false;
@@ -803,7 +828,7 @@ export function registerEventsExtension(
             result: {
               resultType: "complete",
               ...(isCatalogList
-                ? { ttlMs: 300_000, cacheScope: "public" }
+                ? { ttlMs: 300_000, cacheScope: "private" }
                 : {}),
               ...res,
             },
@@ -828,7 +853,7 @@ export function registerEventsExtension(
       resultType: "complete",
       supportedVersions: ["2026-07-28"],
       ttlMs: 3_600_000,
-      cacheScope: "public",
+      cacheScope: "private",
       capabilities:
         internal.getCapabilities?.() ?? internal._capabilities ?? {},
       ...(internal._instructions
@@ -853,29 +878,89 @@ export function registerEventsExtension(
           `Maximum concurrent subscription listeners reached (${MAX_LISTEN_STREAMS})`,
         );
       }
+      const token = Symbol("listen");
+      activeListeners.add(token);
       const requested = req.params?.notifications ?? {};
-      const honored: Record<string, unknown> = {};
-      if (hub.listChanged && requested.eventsListChanged === true) {
-        honored.eventsListChanged = true;
-      }
+      const watchEventsListChanged =
+        hub.listChanged && requested.eventsListChanged === true;
+      const honored: Record<string, unknown> = watchEventsListChanged
+        ? { eventsListChanged: true }
+        : {};
       const meta = { [META_SUBSCRIPTION_ID]: extra.requestId };
-      await extra.sendNotification({
-        method: "notifications/subscriptions/acknowledged",
-        params: { notifications: honored, _meta: meta },
-      } as never);
-      await new Promise<void>((resolve) => {
-        const done = () => {
-          extra.signal.removeEventListener("abort", done);
-          activeListeners.delete(done);
-          resolve();
-        };
+      let unsubscribeListChanged: (() => void) | undefined;
+      try {
+        await new Promise<void>((resolveAck, rejectAck) => {
+          if (extra.signal.aborted) {
+            rejectAck(new Error("Subscription cancelled"));
+            return;
+          }
+          const onAbortAck = () => {
+            clearTimeout(timer);
+            rejectAck(new Error("Subscription cancelled"));
+          };
+          const timer = setTimeout(() => {
+            extra.signal.removeEventListener("abort", onAbortAck);
+            rejectAck(
+              new McpError(
+                ERROR_EVENT_RESOURCE_EXHAUSTED,
+                `Subscription acknowledgement timed out after ${LISTEN_ACK_TIMEOUT_MS}ms`,
+              ),
+            );
+          }, LISTEN_ACK_TIMEOUT_MS);
+          unrefTimer(timer as unknown as ReturnType<typeof setInterval>);
+          extra.signal.addEventListener("abort", onAbortAck, { once: true });
+          extra
+            .sendNotification({
+              method: "notifications/subscriptions/acknowledged",
+              params: { notifications: honored, _meta: meta },
+            } as never)
+            .then(
+              () => {
+                clearTimeout(timer);
+                extra.signal.removeEventListener("abort", onAbortAck);
+                resolveAck();
+              },
+              (err) => {
+                clearTimeout(timer);
+                extra.signal.removeEventListener("abort", onAbortAck);
+                rejectAck(err);
+              },
+            );
+        });
+
+        await new Promise<void>((resolve) => {
+          const done = () => {
+            extra.signal.removeEventListener("abort", done);
+            resolve();
+          };
+          if (extra.signal.aborted) {
+            resolve();
+            return;
+          }
+          if (watchEventsListChanged) {
+            unsubscribeListChanged = hub.onListChanged(() => {
+              void extra
+                .sendNotification({
+                  method: "notifications/events/list_changed",
+                  params: { _meta: meta },
+                } as never)
+                .catch(done);
+            });
+          }
+          extra.signal.addEventListener("abort", done, { once: true });
+        });
+      } catch {
         if (extra.signal.aborted) {
-          resolve();
-          return;
+          return { resultType: "complete", _meta: meta };
         }
-        activeListeners.add(done);
-        extra.signal.addEventListener("abort", done, { once: true });
-      });
+        throw new McpError(
+          ERROR_EVENT_RESOURCE_EXHAUSTED,
+          "Failed to acknowledge subscription listener",
+        );
+      } finally {
+        unsubscribeListChanged?.();
+        activeListeners.delete(token);
+      }
       return { resultType: "complete", _meta: meta };
     },
   );

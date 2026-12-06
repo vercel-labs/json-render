@@ -377,15 +377,18 @@ describe("@json-render/mcp/events", () => {
       )) as {
         resultType: string;
         supportedVersions: string[];
+        cacheScope?: string;
         capabilities: { extensions?: Record<string, unknown> };
       };
       expect(discovered.resultType).toBe("complete");
       expect(discovered.supportedVersions).toContain("2026-07-28");
+      expect(discovered.cacheScope).toBe("private");
       expect(discovered.capabilities.extensions).toEqual({
         [EVENTS_EXTENSION_ID]: { listChanged: true },
       });
 
       const acked: unknown[] = [];
+      const listChangedEvents: unknown[] = [];
       client.setNotificationHandler(
         z.object({
           method: z.literal("notifications/subscriptions/acknowledged"),
@@ -393,6 +396,15 @@ describe("@json-render/mcp/events", () => {
         }),
         (n) => {
           acked.push(n.params);
+        },
+      );
+      client.setNotificationHandler(
+        z.object({
+          method: z.literal("notifications/events/list_changed"),
+          params: z.record(z.string(), z.unknown()),
+        }),
+        (n) => {
+          listChangedEvents.push(n.params);
         },
       );
       const listenAbort = new AbortController();
@@ -407,6 +419,9 @@ describe("@json-render/mcp/events", () => {
         )
         .catch(() => null);
       await new Promise((r) => setTimeout(r, 15));
+      hub.registerEvent({ name: "dynamic.ev", description: "Dynamic" });
+      await hub.removeEvent("dynamic.ev");
+      await new Promise((r) => setTimeout(r, 15));
       listenAbort.abort();
       await listenPromise;
       expect(acked).toEqual([
@@ -414,6 +429,7 @@ describe("@json-render/mcp/events", () => {
           notifications: { eventsListChanged: true },
         }),
       ]);
+      expect(listChangedEvents.length).toBeGreaterThanOrEqual(2);
     } finally {
       await hub.close();
       await Promise.allSettled([client.close(), server.close()]);
@@ -465,6 +481,8 @@ describe("@json-render/mcp/events", () => {
       description: "Updates v2",
       delivery: ["poll", "push"],
     });
+    const stalePoll = hub.poll({ name: "updates", cursor: baseCursor });
+    expect(stalePoll.truncated).toBe(true);
     for (let i = 1; i <= 5; i++) {
       hub.emit("updates", { seq: i }, { eventId: `after-${i}` });
     }
