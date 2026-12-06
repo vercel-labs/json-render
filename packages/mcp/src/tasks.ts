@@ -571,33 +571,57 @@ export function registerTaskTool<
         pollInterval,
       });
       const managedSignal = managedStore?.getSignal(task.taskId);
-      let fallbackController: AbortController | undefined;
+      const runController = new AbortController();
       let cancelWatcher: ReturnType<typeof setInterval> | undefined;
-      if (!managedSignal) {
-        fallbackController = new AbortController();
-        if (externalControllers) {
-          externalControllers.set(task.taskId, fallbackController);
-        } else {
-          const intervalMs = Math.max(
-            20,
-            Math.min(task.pollInterval ?? 1_000, 100),
-          );
-          cancelWatcher = setInterval(() => {
-            void extra.taskStore
-              .getTask(task.taskId)
-              .then((current) => {
-                if (!current || current.status === "cancelled") {
-                  fallbackController?.abort(
-                    new Error(current?.statusMessage ?? "Task cancelled"),
-                  );
-                }
-              })
-              .catch(() => {});
-          }, intervalMs);
-          unrefTimer(cancelWatcher as unknown as ReturnType<typeof setTimeout>);
+      const forwardAbort = (source: AbortSignal) => {
+        if (!runController.signal.aborted) {
+          runController.abort(source.reason ?? new Error("Task cancelled"));
         }
+      };
+      const onRequestAbort = () => {
+        forwardAbort(extra.signal);
+        void extra.taskStore
+          .updateTaskStatus(task.taskId, "cancelled", "Request cancelled")
+          .catch(() => {});
+      };
+      if (extra.signal.aborted) {
+        onRequestAbort();
+      } else {
+        extra.signal.addEventListener("abort", onRequestAbort, { once: true });
       }
-      const signal = managedSignal ?? fallbackController!.signal;
+      const onManagedAbort = () => {
+        if (managedSignal) forwardAbort(managedSignal);
+      };
+      if (managedSignal) {
+        if (managedSignal.aborted) {
+          onManagedAbort();
+        } else {
+          managedSignal.addEventListener("abort", onManagedAbort, {
+            once: true,
+          });
+        }
+      } else if (externalControllers) {
+        externalControllers.set(task.taskId, runController);
+      } else {
+        const intervalMs = Math.max(
+          20,
+          Math.min(task.pollInterval ?? 1_000, 100),
+        );
+        cancelWatcher = setInterval(() => {
+          void extra.taskStore
+            .getTask(task.taskId)
+            .then((current) => {
+              if (!current || current.status === "cancelled") {
+                runController.abort(
+                  new Error(current?.statusMessage ?? "Task cancelled"),
+                );
+              }
+            })
+            .catch(() => {});
+        }, intervalMs);
+        unrefTimer(cancelWatcher as unknown as ReturnType<typeof setTimeout>);
+      }
+      const signal = runController.signal;
       const context: TaskExecutionContext = {
         taskId: task.taskId,
         signal,
@@ -653,6 +677,8 @@ export function registerTaskTool<
             })
             .catch(() => {});
         } finally {
+          extra.signal.removeEventListener("abort", onRequestAbort);
+          managedSignal?.removeEventListener("abort", onManagedAbort);
           if (cancelWatcher) clearInterval(cancelWatcher);
           externalControllers?.delete(task.taskId);
         }
