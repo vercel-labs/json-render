@@ -303,6 +303,30 @@ describe("@json-render/mcp/tasks", () => {
 
       store.submitInput(aTask.taskId, { ok: true }, "sess-a");
       expect(await inputPromise).toEqual({ ok: true });
+
+      const t1 = await store.createTask({ ttl: 10_000 }, "3", req, "sess-a");
+      const firstReq = store.requestInput(
+        t1.taskId,
+        { a: { prompt: "A" } },
+        "A",
+        "sess-a",
+      );
+      await expect(
+        store.requestInput(t1.taskId, { b: { prompt: "B" } }, "B", "sess-a"),
+      ).rejects.toThrow(/already has pending input/);
+      expect(store.getInputRequests(t1.taskId, "sess-a")).toHaveProperty("a");
+      await store.updateTaskStatus(t1.taskId, "failed", "boom", "sess-a");
+      await expect(firstReq).rejects.toThrow(/boom/);
+
+      const t2 = await store.createTask({ ttl: 10_000 }, "4", req, "sess-a");
+      const secondReq = store.requestInput(
+        t2.taskId,
+        { c: { prompt: "C" } },
+        "C",
+        "sess-a",
+      );
+      await store.updateTaskStatus(t2.taskId, "completed", "done", "sess-a");
+      await expect(secondReq).rejects.toThrow(/done/);
     } finally {
       store.cleanup();
     }
