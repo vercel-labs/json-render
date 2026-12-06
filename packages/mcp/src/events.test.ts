@@ -7,6 +7,7 @@ import {
   createEventHub,
   ERROR_EVENT_NOT_FOUND,
   ERROR_EVENT_UNSUPPORTED,
+  EVENTS_EXTENSION_ID,
   META_SUBSCRIPTION_ID,
   registerEventsExtension,
 } from "./events";
@@ -329,5 +330,48 @@ describe("@json-render/mcp/events", () => {
     );
     await timeoutDone;
     await hub.close();
+  });
+
+  it("advertises SEP-3415 capability under capabilities.extensions on initialize", async () => {
+    const hub = createEventHub({ listChanged: true });
+    const server = new McpServer({ name: "cap-test", version: "1.0.0" });
+    registerEventsExtension(server, hub);
+    const client = new Client({ name: "client", version: "1.0.0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const sent: unknown[] = [];
+    const origSend = b.send.bind(b);
+    b.send = async (msg, opts) => {
+      sent.push(msg);
+      return origSend(msg, opts);
+    };
+    await Promise.all([server.connect(b), client.connect(a)]);
+    try {
+      const initResult = sent.find(
+        (m) =>
+          typeof m === "object" &&
+          m !== null &&
+          "result" in m &&
+          typeof (m as { result?: { capabilities?: unknown } }).result
+            ?.capabilities === "object",
+      ) as
+        | {
+            result: {
+              capabilities: {
+                extensions?: Record<string, unknown>;
+                experimental?: Record<string, unknown>;
+              };
+            };
+          }
+        | undefined;
+      expect(initResult?.result.capabilities.extensions).toEqual({
+        [EVENTS_EXTENSION_ID]: { listChanged: true },
+      });
+      expect(
+        initResult?.result.capabilities.experimental?.[EVENTS_EXTENSION_ID],
+      ).toBeUndefined();
+    } finally {
+      await hub.close();
+      await Promise.allSettled([client.close(), server.close()]);
+    }
   });
 });

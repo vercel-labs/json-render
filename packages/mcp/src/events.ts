@@ -1,6 +1,10 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
+import {
+  ErrorCode,
+  McpError,
+  type ServerCapabilities,
+} from "@modelcontextprotocol/sdk/types.js";
 
 /** Extension identifier and JSON-RPC error codes defined by SEP-3415. */
 export const EVENTS_EXTENSION_ID = "io.modelcontextprotocol/events";
@@ -708,10 +712,10 @@ export function registerEventsExtension(
   hub: EventHub,
 ): void {
   server.server.registerCapabilities({
-    experimental: {
+    extensions: {
       [EVENTS_EXTENSION_ID]: { listChanged: hub.listChanged },
     },
-  });
+  } as unknown as ServerCapabilities);
 
   server.server.setRequestHandler(EventsListRequestSchema, async (req) =>
     hub.list(req.params?.cursor),
