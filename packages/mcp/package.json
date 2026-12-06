@@ -51,6 +51,11 @@
       "types": "./dist/tasks.d.ts",
       "import": "./dist/tasks.mjs",
       "require": "./dist/tasks.js"
+    },
+    "./elicitation": {
+      "types": "./dist/elicitation.d.ts",
+      "import": "./dist/elicitation.mjs",
+      "require": "./dist/elicitation.js"
     }
   },
   "files": [
