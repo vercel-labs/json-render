@@ -3,6 +3,7 @@ import { z } from "zod";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { InMemoryTaskStore } from "@modelcontextprotocol/sdk/experimental/tasks";
 import {
   InMemoryTaskMessageQueue,
   takeResult,
@@ -343,6 +344,55 @@ describe("@json-render/mcp/tasks", () => {
     } finally {
       process.off("unhandledRejection", onUnhandled);
       await pair.close();
+    }
+  });
+
+  it("aborts task runs on tasks/cancel even when options.taskStore is omitted", async () => {
+    for (const store of [createTaskStore(), new InMemoryTaskStore()]) {
+      const server = new McpServer(
+        { name: "cancel-no-opt", version: "1.0.0" },
+        {
+          capabilities: {
+            tasks: { list: {}, cancel: {}, requests: { tools: { call: {} } } },
+          },
+          taskStore: store,
+        },
+      );
+      let aborted = false;
+      registerTaskTool(
+        server,
+        "slow",
+        { taskSupport: "required" },
+        async (_args, ctx) =>
+          new Promise((resolve) => {
+            ctx.signal.addEventListener("abort", () => {
+              aborted = true;
+              resolve({ content: [{ type: "text", text: "stopped" }] });
+            });
+          }),
+      );
+      const client = new Client({ name: "client", version: "1.0.0" });
+      const [a, b] = InMemoryTransport.createLinkedPair();
+      await Promise.all([server.connect(b), client.connect(a)]);
+      try {
+        await client.listTools();
+        const stream = client.experimental.tasks.callToolStream({
+          name: "slow",
+          arguments: {},
+        });
+        const created = await stream.next();
+        const taskId =
+          created.value?.type === "taskCreated"
+            ? created.value.task.taskId
+            : "";
+        const cancelled = await client.experimental.tasks.cancelTask(taskId);
+        expect(cancelled.status).toBe("cancelled");
+        expect(aborted).toBe(true);
+        await stream.return(undefined);
+      } finally {
+        store.cleanup();
+        await Promise.allSettled([client.close(), server.close()]);
+      }
     }
   });
 });
