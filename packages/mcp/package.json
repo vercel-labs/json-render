@@ -61,6 +61,16 @@
       "types": "./dist/events.d.ts",
       "import": "./dist/events.mjs",
       "require": "./dist/events.js"
+    },
+    "./webmcp": {
+      "import": {
+        "types": "./dist/webmcp.d.mts",
+        "default": "./dist/webmcp.mjs"
+      },
+      "require": {
+        "types": "./dist/webmcp.d.ts",
+        "default": "./dist/webmcp.js"
+      }
     }
   },
   "files": [

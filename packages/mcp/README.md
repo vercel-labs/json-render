@@ -145,6 +145,10 @@ Explicit MCP Elicitation helpers (`resolveClientElicitationSupport`, `elicitForm
 
 Explicit SEP-3415 MCP Events broker (`createEventHub`, `registerEventsExtension`) supporting `events/list`, cursor-indexed `events/poll`, and long-lived push `events/stream` with heartbeats, truncation reporting, and termination notifications.
 
+#### `@json-render/mcp/webmcp`
+
+Browser-side W3C WebMCP (`document.modelContext`) helper (`isWebMcpSupported`, `getModelContext`, `defineWebMcpTool`, `registerWebMcpTool`, `registerWebMcpTools`) with Zod schema conversion, runtime validation for Zod `inputSchema` (plain JSON Schema objects are forwarded as metadata), feature-detected `waitForToolsUntil`, `outputSchema` pass-through (supported by Chrome 159+), best-effort rollback of batch registrations on failure, and `AbortSignal`-based teardown. Depends only on `zod` and works in any browser app.
+
 ## Client Support
 
 MCP Apps are supported by Claude, ChatGPT, VS Code (Copilot), Cursor, Goose, and Postman.
