@@ -894,6 +894,66 @@
       ]
     },
     {
+      "path": "/docs/api/tui",
+      "file": "content/docs/api/tui.mdx",
+      "title": "@json-render/tui",
+      "metadataTitle": "@json-render/tui API | json-render",
+      "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/api/tui\")\n\n# @json-render/tui\n",
+      "sourceSha256": "c583edd01d3594f4f7746abbe4cd30edd87df26e30b7277bd7306a796a76fa68",
+      "bodySha256": "648dfce13a4f95bd0737c9cca585e51f3cd86e76deef8a5c6daea910960a2bb0",
+      "markdownSha256": "b5beb7232e77b579a9a7522ff991fce6af1f1fb949061457b3501f75e3fd2364",
+      "headings": [
+        {
+          "title": "Installation",
+          "id": "installation"
+        },
+        {
+          "title": "Quick start",
+          "id": "quick-start"
+        },
+        {
+          "title": "Standard components",
+          "id": "standard-components"
+        },
+        {
+          "title": "Shared values",
+          "id": "shared-values"
+        },
+        {
+          "title": "Expressions",
+          "id": "expressions"
+        },
+        {
+          "title": "Built-in actions",
+          "id": "built-in-actions"
+        },
+        {
+          "title": "Session state machine",
+          "id": "session-state-machine"
+        },
+        {
+          "title": "createSession",
+          "id": "createsession"
+        },
+        {
+          "title": "Runtime",
+          "id": "runtime"
+        },
+        {
+          "title": "Streaming",
+          "id": "streaming"
+        },
+        {
+          "title": "Agents",
+          "id": "agents"
+        },
+        {
+          "title": "Subpath exports",
+          "id": "subpath-exports"
+        }
+      ]
+    },
+    {
       "path": "/docs/api/jotai",
       "file": "content/docs/api/jotai.mdx",
       "title": "@json-render/jotai",
@@ -3334,10 +3394,10 @@
       "file": "content/docs/renderers.mdx",
       "title": "Renderers",
       "metadataTitle": "Renderers | json-render",
-      "prefix": "import { pageMetadata } from \"@/lib/page-metadata\";\nexport const metadata = pageMetadata(\"docs/renderers\");\n\n# Renderers\n",
-      "sourceSha256": "316613936dd01db8cd41b5a94e9ba05326e48fa501c5432b4f47eca08463cb49",
-      "bodySha256": "c23123510fca30acf67c29a2a6417be3394b9e826e18571b4acfc00989cd8a62",
-      "markdownSha256": "ba2d7b0ba53a7b9c2856af21df5c3a3bb99c2661f93bd750ac08eaaf1e1ba5cc",
+      "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/renderers\")\n\n# Renderers\n",
+      "sourceSha256": "2353aa4a08f1e7d61c35a99eebc397131e7c6d5c907e6b5bca4a938ab07b730c",
+      "bodySha256": "cefe82bc1569c5366fdf592fc252acbd3c252fc94dca1d7d1c0a7302a3692338",
+      "markdownSha256": "4742158294e14e57b2d82807862fbfa4e29338703e59fea94e89efb7e0aace23",
       "headings": [
         {
           "title": "React",
@@ -3382,6 +3442,10 @@
         {
           "title": "Ink (Terminal)",
           "id": "ink-terminal"
+        },
+        {
+          "title": "TUI (Native Terminal)",
+          "id": "tui-native-terminal"
         },
         {
           "title": "Custom Renderers",
