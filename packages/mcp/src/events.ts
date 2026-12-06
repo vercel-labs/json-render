@@ -63,7 +63,7 @@ export interface EventHubOptions {
   maxHeartbeatMs?: number;
   /** Max concurrent push streams. Defaults to `32`. */
   maxConcurrentStreams?: number;
-  /** Max queued outbound events per push stream before terminating slow consumers. Defaults to `maxBufferedEvents`. */
+  /** Max queued outbound live events per push stream before terminating slow consumers. Defaults to `maxBufferedEvents` (minimum `1`). */
   maxStreamQueueSize?: number;
   /** Max time in ms to wait for a single stream notification send before closing the stalled stream. Defaults to `30_000`. */
   streamSendTimeoutMs?: number;
@@ -100,6 +100,7 @@ interface StreamSubscriber {
   phase: EventStreamPhase;
   lastSeq: number;
   enqueuedMaxSeq: number;
+  replayQueue: BufferedEntry[];
   pendingQueue: BufferedEntry[];
   pumping: boolean;
   heartbeatMs: number;
@@ -534,21 +535,13 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
         cursor !== null
           ? matchingAfter(entry, args, fromSeq, params.maxAgeMs)
           : { items: [], ageTruncated: false, skippedMaxSeq: fromSeq };
-      const initialMatched = replay.items;
-      const queueTruncated = initialMatched.length > maxStreamQueueSize;
-      const initialQueue = queueTruncated
-        ? initialMatched.slice(-maxStreamQueueSize)
-        : initialMatched;
-      const initialTruncated =
-        truncated || replay.ageTruncated || queueTruncated;
-      const activeCursorSeq =
-        queueTruncated && initialQueue[0]
-          ? initialQueue[0].seq - 1
-          : replay.ageTruncated
-            ? initialQueue[0]
-              ? Math.min(initialQueue[0].seq - 1, replay.skippedMaxSeq)
-              : entry.headSeq
-            : fromSeq;
+      const initialReplay = replay.items;
+      const initialTruncated = truncated || replay.ageTruncated;
+      const activeCursorSeq = replay.ageTruncated
+        ? initialReplay[0]
+          ? Math.min(initialReplay[0].seq - 1, replay.skippedMaxSeq)
+          : entry.headSeq
+        : fromSeq;
       const meta = { [META_SUBSCRIPTION_ID]: sink.subscriptionId };
 
       const sendWithTimeout = (
@@ -596,7 +589,8 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
           phase: "opening",
           lastSeq: activeCursorSeq,
           enqueuedMaxSeq: entry.headSeq,
-          pendingQueue: initialQueue,
+          replayQueue: initialReplay,
+          pendingQueue: [],
           pumping: false,
           heartbeatMs,
           sink,
@@ -645,6 +639,7 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
               clearInterval(subscriber.timer);
               subscriber.timer = undefined;
             }
+            subscriber.replayQueue.length = 0;
             subscriber.pendingQueue.length = 0;
             streams.delete(subscriber);
             if (error) {
@@ -677,9 +672,9 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
             if (subscriber.phase !== "opening" || signal.aborted) return;
             subscriber.phase = "replaying";
 
-            while (subscriber.pendingQueue.length > 0) {
+            while (subscriber.replayQueue.length > 0) {
               if (subscriber.phase !== "replaying" || signal.aborted) return;
-              const item = subscriber.pendingQueue.shift()!;
+              const item = subscriber.replayQueue.shift()!;
               await sendWithTimeout("notifications/events/event", {
                 ...item.occurrence,
                 cursor: formatCursor(item.seq),

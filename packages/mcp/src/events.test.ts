@@ -333,6 +333,62 @@ describe("@json-render/mcp/events", () => {
     await hub.close();
   });
 
+  it("delivers a full 256-event replay backlog plus live emits arriving during the opening handshake", async () => {
+    const hub = createEventHub();
+    hub.registerEvent({
+      name: "backlog",
+      description: "Full backlog test",
+      delivery: ["poll", "push"],
+    });
+
+    const initialCursor = hub.poll({ name: "backlog", cursor: null }).cursor;
+    for (let i = 1; i <= 256; i += 1) {
+      hub.emit("backlog", { i }, { eventId: `e${i}` });
+    }
+
+    let releaseActive!: () => void;
+    const delivered: string[] = [];
+    const terminated: unknown[] = [];
+    const controller = new AbortController();
+
+    const streamDone = hub.openStream(
+      { name: "backlog", cursor: initialCursor, heartbeatMs: 60_000 },
+      {
+        subscriptionId: "full-replay",
+        send: async (method, params) => {
+          if (method === "notifications/events/active") {
+            await new Promise<void>((r) => {
+              releaseActive = r;
+            });
+            return;
+          }
+          if (method === "notifications/events/terminated") {
+            terminated.push(params.error);
+            return;
+          }
+          if (method === "notifications/events/event") {
+            delivered.push(String(params.eventId));
+            if (delivered.length === 257) {
+              controller.abort();
+            }
+          }
+        },
+      },
+      controller.signal,
+    );
+
+    hub.emit("backlog", { i: 257 }, { eventId: "e257" });
+    releaseActive();
+    await streamDone;
+
+    expect(terminated).toEqual([]);
+    expect(delivered).toHaveLength(257);
+    expect(delivered[0]).toBe("e1");
+    expect(delivered[255]).toBe("e256");
+    expect(delivered[256]).toBe("e257");
+    await hub.close();
+  });
+
   it("advertises SEP-3415 capability under capabilities.extensions on initialize", async () => {
     const hub = createEventHub({ listChanged: true });
     const server = new McpServer({ name: "cap-test", version: "1.0.0" });
