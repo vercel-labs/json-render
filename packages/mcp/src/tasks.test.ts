@@ -162,13 +162,28 @@ describe("@json-render/mcp/tasks", () => {
                 },
               },
             },
+            role: {
+              method: "elicitation/create",
+              params: {
+                mode: "form",
+                message: "Your role?",
+                requestedSchema: {
+                  type: "object",
+                  properties: { role: { type: "string" } },
+                },
+              },
+            },
           },
-          "Waiting for name",
+          "Waiting for name and role",
         );
-        const answer = answers.name as { content?: { name?: string } };
+        const name = answers.name as { content?: { name?: string } };
+        const role = answers.role as { content?: { role?: string } };
         return {
           content: [
-            { type: "text", text: `Hello ${answer.content?.name ?? ""}` },
+            {
+              type: "text",
+              text: `Hello ${name.content?.name ?? ""} (${role.content?.role ?? ""})`,
+            },
           ],
         };
       },
@@ -198,8 +213,21 @@ describe("@json-render/mcp/tasks", () => {
       const askId =
         created.value?.type === "taskCreated" ? created.value.task.taskId : "";
       await new Promise((r) => setTimeout(r, 15));
-      expect((await store.getTask(askId))?.status).toBe("input_required");
-      expect(store.getInputRequests(askId)).toHaveProperty("name");
+
+      const sep2663TaskSchema = z
+        .object({
+          status: z.string(),
+          inputRequests: z.record(z.string(), z.unknown()).optional(),
+        })
+        .passthrough();
+
+      const waiting = await client.request(
+        { method: "tasks/get", params: { taskId: askId } },
+        sep2663TaskSchema,
+      );
+      expect(waiting.status).toBe("input_required");
+      expect(waiting.inputRequests).toHaveProperty("name");
+      expect(waiting.inputRequests).toHaveProperty("role");
 
       await client.request(
         {
@@ -214,16 +242,107 @@ describe("@json-render/mcp/tasks", () => {
         z.object({ resultType: z.literal("complete") }),
       );
 
+      const partial = await client.request(
+        { method: "tasks/get", params: { taskId: askId } },
+        sep2663TaskSchema,
+      );
+      expect(partial.status).toBe("input_required");
+      expect(partial.inputRequests).not.toHaveProperty("name");
+      expect(partial.inputRequests).toHaveProperty("role");
+
+      await client.request(
+        {
+          method: "tasks/update",
+          params: {
+            taskId: askId,
+            inputResponses: {
+              role: { action: "accept", content: { role: "admin" } },
+            },
+          },
+        },
+        z.object({ resultType: z.literal("complete") }),
+      );
+
       await new Promise((r) => setTimeout(r, 20));
       const finalTask = await store.getTask(askId);
       expect(finalTask?.status).toBe("completed");
       const result = (await store.getTaskResult(askId)) as {
         content: { text: string }[];
       };
-      expect(result.content[0]!.text).toBe("Hello Ada");
+      expect(result.content[0]!.text).toBe("Hello Ada (admin)");
       await askStream.return(undefined);
     } finally {
       await close();
+    }
+  });
+
+  it("isolates tasks across sessions and handles expiry while running without unhandled rejections", async () => {
+    const store = createTaskStore({ minTtlMs: 25, defaultTtlMs: 25 });
+    const req = { method: "tools/call", params: {} };
+    try {
+      const aTask = await store.createTask({ ttl: 10_000 }, "1", req, "sess-a");
+      const bTask = await store.createTask({ ttl: 10_000 }, "2", req, "sess-b");
+      const inputPromise = store.requestInput(
+        aTask.taskId,
+        { ok: { prompt: "confirm" } },
+        "Confirm",
+        "sess-a",
+      );
+
+      expect(
+        (await store.listTasks(undefined, "sess-b")).tasks.map((t) => t.taskId),
+      ).toEqual([bTask.taskId]);
+      expect(await store.getTask(aTask.taskId, "sess-b")).toBeNull();
+      expect(() =>
+        store.submitInput(aTask.taskId, { ok: true }, "sess-b"),
+      ).toThrow(/Task not found/);
+      await expect(
+        store.cancelTask(aTask.taskId, "steal", "sess-b"),
+      ).rejects.toThrow(/Task not found/);
+
+      store.submitInput(aTask.taskId, { ok: true }, "sess-a");
+      expect(await inputPromise).toEqual({ ok: true });
+    } finally {
+      store.cleanup();
+    }
+
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    const pair = await createPair(
+      createTaskStore({
+        minTtlMs: 20,
+        defaultTtlMs: 20,
+        defaultPollIntervalMs: 10,
+      }),
+    );
+    registerTaskTool(
+      pair.server,
+      "expire",
+      { taskSupport: "required", taskStore: pair.store, ttl: 20 },
+      async (_args, ctx) => {
+        await new Promise<void>((resolve) => {
+          ctx.signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+        throw new Error("boom after expiry");
+      },
+    );
+    await pair.connect();
+    try {
+      await pair.client.listTools();
+      const stream = pair.client.experimental.tasks.callToolStream({
+        name: "expire",
+        arguments: {},
+      });
+      await stream.next();
+      await new Promise((r) => setTimeout(r, 60));
+      await stream.return(undefined);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      await pair.close();
     }
   });
 });
