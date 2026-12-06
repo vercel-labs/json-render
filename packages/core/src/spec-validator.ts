@@ -221,6 +221,7 @@ export function validateSpec(
   const repeatValidatedKeys = new Set<string>();
   const repeatValidatedContexts = new Set<string>();
   const ancestors = new Set<string>();
+  let extraRepeatContexts = 0;
   let repeatLimitExceeded = false;
   const validateRepeatPaths = (
     key: string,
@@ -231,19 +232,22 @@ export function validateSpec(
     if (repeatLimitExceeded || ancestors.has(key)) return;
     const element = spec.elements[key];
     if (!element) return;
-    repeatValidatedKeys.add(key);
     const contextKey = `${key}\u0000${repeatBasePath ?? ""}\u0000${sampleAvailable}`;
     if (repeatValidatedContexts.has(contextKey)) return;
-    if (repeatValidatedContexts.size >= MAX_REPEAT_VALIDATION_CONTEXTS) {
-      repeatLimitExceeded = true;
-      issues.push({
-        severity: "error",
-        message: `Repeat validation exceeded maximum of ${MAX_REPEAT_VALIDATION_CONTEXTS} traversal contexts.`,
-        elementKey: key,
-        code: "repeat_limit_exceeded",
-      });
-      return;
+    if (repeatValidatedKeys.has(key)) {
+      if (extraRepeatContexts >= MAX_REPEAT_VALIDATION_CONTEXTS) {
+        repeatLimitExceeded = true;
+        issues.push({
+          severity: "error",
+          message: `Repeat validation exceeded maximum of ${MAX_REPEAT_VALIDATION_CONTEXTS} traversal contexts.`,
+          elementKey: key,
+          code: "repeat_limit_exceeded",
+        });
+        return;
+      }
+      extraRepeatContexts += 1;
     }
+    repeatValidatedKeys.add(key);
     repeatValidatedContexts.add(contextKey);
 
     let childRepeatBasePath = repeatBasePath;

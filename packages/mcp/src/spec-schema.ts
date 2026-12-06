@@ -45,6 +45,25 @@ const FLAT_ELEMENT_KEYS = new Set([
   "repeat",
 ]);
 
+const OPAQUE_ACTION_VALUE_KEYS = new Set(["params", "set"]);
+
+function stripNullPlaceholders(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stripNullPlaceholders);
+  if (value === null || typeof value !== "object") return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, field] of Object.entries(value as Record<string, unknown>)) {
+    if (field === null) continue;
+    out[key] = OPAQUE_ACTION_VALUE_KEYS.has(key)
+      ? field
+      : stripNullPlaceholders(field);
+  }
+  return out;
+}
+
+function stripOptionalNulls(value: unknown): unknown {
+  return value == null ? undefined : stripNullPlaceholders(value);
+}
+
 const SKIP_WRAP = new Set([
   "optional",
   "nullable",
@@ -335,10 +354,17 @@ export function buildMcpSpecSchema(catalog: Catalog): BuiltCatalogSpecSchema {
     const openParams = z.record(z.string(), jsonValue);
     const invoke = z.strictObject({
       action: actionName,
-      params: openParams.optional(),
+      params: openParams.nullish(),
     });
     const setStep = z.strictObject({ set: openParams });
-    const confirm = tag(ActionConfirmSchema.strict(), "ActionConfirm");
+    const confirm = tag(
+      ActionConfirmSchema.extend({
+        confirmLabel: z.string().nullish(),
+        cancelLabel: z.string().nullish(),
+        variant: z.enum(["default", "danger"]).nullish(),
+      }).strict(),
+      "ActionConfirm",
+    );
     const onSuccess = tag(
       z.union([
         z.union([z.strictObject({ navigate: z.string() }), setStep, invoke]),
@@ -356,10 +382,10 @@ export function buildMcpSpecSchema(catalog: Catalog): BuiltCatalogSpecSchema {
       "ActionOnError",
     );
     const extras = {
-      confirm: confirm.optional(),
-      onSuccess: onSuccess.optional(),
-      onError: onError.optional(),
-      preventDefault: z.boolean().optional(),
+      confirm: confirm.nullish(),
+      onSuccess: onSuccess.nullish(),
+      onError: onError.nullish(),
+      preventDefault: z.boolean().nullish(),
     };
     const builtIns: Record<string, [z.ZodType, boolean]> = {
       setState: [z.strictObject({ statePath: dynStr, value: jsonValue }), true],
@@ -397,7 +423,7 @@ export function buildMcpSpecSchema(catalog: Catalog): BuiltCatalogSpecSchema {
           : [openParams, false];
       const obj = z.strictObject({
         action: z.literal(name),
-        params: required ? params : params.optional(),
+        params: required ? params : params.nullish(),
         ...extras,
       });
       return entry.description ? obj.describe(entry.description) : obj;
@@ -408,7 +434,7 @@ export function buildMcpSpecSchema(catalog: Catalog): BuiltCatalogSpecSchema {
         ? unionOf(variants, "action")
         : z.strictObject({
             action: z.string(),
-            params: openParams.optional(),
+            params: openParams.nullish(),
             ...extras,
           }),
       "ActionBinding",
@@ -418,7 +444,7 @@ export function buildMcpSpecSchema(catalog: Catalog): BuiltCatalogSpecSchema {
       "ActionBindingList",
     );
     actionBindings = tag(
-      z.record(z.string(), actionBindingList),
+      z.record(z.string(), actionBindingList.nullish()),
       "ActionBindings",
     );
   }
@@ -448,17 +474,19 @@ export function buildMcpSpecSchema(catalog: Catalog): BuiltCatalogSpecSchema {
         .optional();
     }
     if (supportsActions) {
-      if (component.events === undefined) shape.on = actionBindings!.optional();
-      else if (component.events.length) {
+      if (component.events === undefined) {
+        shape.on = actionBindings!.nullish().transform(stripOptionalNulls);
+      } else if (component.events.length) {
         shape.on = z
           .strictObject(
             Object.fromEntries(
-              component.events.map((e) => [e, actionBindingList!.optional()]),
+              component.events.map((e) => [e, actionBindingList!.nullish()]),
             ),
           )
-          .optional();
+          .nullish()
+          .transform(stripOptionalNulls);
       }
-      shape.watch = actionBindings!.optional();
+      shape.watch = actionBindings!.nullish().transform(stripOptionalNulls);
     }
     const desc = [
       component.description,

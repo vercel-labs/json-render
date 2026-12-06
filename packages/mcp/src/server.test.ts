@@ -153,6 +153,49 @@ describe("@json-render/mcp server", () => {
         expect((await call(one("Text", { text: expr }))).isError).toBe(false);
       }
 
+      const nullPlaceholders = await call(
+        one(
+          "StrictBtn",
+          { label: "Go" },
+          {
+            on: {
+              press: [
+                {
+                  action: "validateForm",
+                  params: null,
+                  confirm: {
+                    title: "Confirm",
+                    message: "Proceed?",
+                    confirmLabel: null,
+                    cancelLabel: null,
+                    variant: null,
+                  },
+                  onSuccess: null,
+                  onError: null,
+                  preventDefault: null,
+                },
+                {
+                  action: "setState",
+                  params: { statePath: "/x", value: null },
+                  confirm: null,
+                  onSuccess: null,
+                  onError: null,
+                  preventDefault: null,
+                },
+              ],
+            },
+          },
+        ),
+      );
+      expect(nullPlaceholders.isError).toBe(false);
+      expect(JSON.parse(nullPlaceholders.text).elements.a.on.press).toEqual([
+        {
+          action: "validateForm",
+          confirm: { title: "Confirm", message: "Proceed?" },
+        },
+        { action: "setState", params: { statePath: "/x", value: null } },
+      ]);
+
       const rejected = [
         one("Text", { text: 123 }),
         one("Text", { text: "a", count: -1 }),
