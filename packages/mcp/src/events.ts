@@ -215,7 +215,7 @@ function toJsonSchema(
  * lifecycle teardown.
  */
 export function createEventHub(options: EventHubOptions = {}): EventHub {
-  const maxBuffered = options.maxBufferedEvents ?? 256;
+  const maxBuffered = Math.max(0, options.maxBufferedEvents ?? 256);
   const defaultNextPollMs = options.defaultNextPollMs ?? 1_000;
   const defaultMaxEvents = options.defaultMaxEvents ?? 64;
   const defaultHeartbeatMs = options.defaultHeartbeatMs ?? 30_000;
@@ -427,7 +427,7 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
       entry.buffer.push(buffered);
       if (entry.buffer.length > maxBuffered) {
         entry.buffer.splice(0, entry.buffer.length - maxBuffered);
-        entry.minRetainedSeq = entry.buffer[0]!.seq;
+        entry.minRetainedSeq = entry.buffer[0]?.seq ?? seq + 1;
       }
       const cursor = formatCursor(seq);
       for (const sub of [...streams]) {
