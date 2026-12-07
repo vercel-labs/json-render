@@ -1,0 +1,95 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { describe, expect, it } from "vitest";
+import type { ComponentSchema, StaticEvalCatalog } from "@json-render/core";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createStartApp, renderPage, type ServerRegistry } from "./server";
+import type { StartAppSpec } from "./types";
+
+const permissive = {
+  safeParse: (value: unknown) => ({ success: true as const, data: value }),
+} as unknown as ComponentSchema;
+
+const catalog: StaticEvalCatalog = {
+  data: {
+    components: {
+      Frame: { props: permissive },
+      Text: { props: permissive },
+    },
+  },
+};
+
+const components: ServerRegistry = {
+  Frame: ({ props, children }) => (
+    <section data-frame>
+      {String(props.title)}
+      {children}
+    </section>
+  ),
+  Text: ({ props }) => <span>{String(props.text)}</span>,
+};
+
+const spec: StartAppSpec = {
+  state: { user: "Ada" },
+  layouts: {
+    main: {
+      root: "shell",
+      elements: {
+        shell: { type: "Frame", props: { title: "Site" }, children: ["slot"] },
+        slot: { type: "Slot", props: {}, children: [] },
+      },
+    },
+  },
+  routes: {
+    "/": {
+      layout: "main",
+      page: {
+        root: "heading",
+        elements: {
+          heading: {
+            type: "Text",
+            props: { text: { $state: "/user" } },
+            children: [],
+          },
+        },
+      },
+    },
+  },
+};
+
+describe("renderPage", () => {
+  it("renders a page into a layout slot with catalog and merged state", async () => {
+    const data = await createStartApp({ spec }).getPageData({
+      pathname: "/",
+    });
+    expect(data).not.toBeNull();
+    const html = renderToStaticMarkup(
+      renderPage(data!, { components, catalog, state: { user: "Grace" } }),
+    );
+    expect(html).toContain("Site");
+    expect(html).toContain("Grace");
+    expect(html).not.toContain("Ada");
+  });
+
+  it("loads the built server entries free of client-only code", () => {
+    const root = process.cwd();
+    const esmPath = join(root, "packages/tanstack-start/dist/server.mjs");
+    const cjsPath = join(root, "packages/tanstack-start/dist/server.js");
+    const esm = pathToFileURL(esmPath).href;
+    const script = `const assert = require("node:assert"); (async () => { const esm = await import(${JSON.stringify(esm)}); const cjs = require(${JSON.stringify(cjsPath)}); for (const mod of [esm, cjs]) { assert.equal(typeof mod.renderPage, "function"); } })().catch((error) => { console.error(error); process.exit(1); });`;
+    execFileSync(
+      process.execPath,
+      ["--conditions=react-server", "-e", script],
+      {
+        cwd: root,
+      },
+    );
+    for (const file of [esmPath, cjsPath]) {
+      const source = readFileSync(file, "utf8");
+      expect(source).not.toContain("createContext");
+      expect(source).not.toContain("use client");
+    }
+  });
+});
