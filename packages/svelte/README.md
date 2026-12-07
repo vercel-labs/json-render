@@ -146,6 +146,26 @@ const chat = createChatUI({ endpoint: "/api/chat" });
 | `SvelteSchema` | Schema type for the Svelte renderer |
 | `SvelteSpec` | Spec type for the Svelte renderer |
 
+## Server rendering
+
+Import `ServerRenderer` and `resolveServerTree` from `@json-render/svelte/server` to render static specs with Svelte 5's `svelte/server` `render()` without `JsonUIProvider` or `$effect` state providers.
+
+```svelte
+<script lang="ts">
+  import { ServerRenderer, type ServerComponents } from "@json-render/svelte/server";
+  import { catalog } from "./catalog";
+  import Layout from "./Layout.svelte";
+
+  const components = { Layout } satisfies ServerComponents<typeof catalog>;
+  let { spec } = $props();
+</script>
+
+<ServerRenderer {spec} {components} {catalog} />
+```
+
+- Components receive `{ props, children, renderSlot }`. Render default children with `{@render children?.()}` and named slots with `{@render renderSlot?.("header")}`.
+- Resolves the tree eagerly via `@json-render/core`'s `evaluateStaticSpec`, throwing `StaticEvalError` unless `onError` returns a fallback component or `null`.
+
 ## Documentation
 
 Nested lists can set `repeat.statePath` to `{ "$item": "field" }` to iterate an array on the enclosing repeat item.

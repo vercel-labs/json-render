@@ -284,3 +284,11 @@ Use `createChatUI` for chat + UI responses:
 const chat = createChatUI({ api: "/api/chat-ui" });
 await chat.send("Build a settings panel");
 ```
+
+## Server Rendering (`@json-render/svelte/server`)
+
+Use `@json-render/svelte/server` for static SSR without `JsonUIProvider` or reactive state effects:
+
+- Exports: `ServerRenderer`, `resolveServerTree(spec, options)`, and types `ServerComponentProps`, `ServerComponent`, `ServerComponents<C>`, `ServerRegistry`, `ServerFallback`, `ServerRenderOptions`, `ServerRendererProps`.
+- Components receive `{ props, children, renderSlot }` (`children?: Snippet`, `renderSlot?: Snippet<[string]>`). Render named slots with `{@render renderSlot?.("header")}`.
+- Works with both `render()` from `svelte/server` and client `hydrate()`. Throws `StaticEvalError` unless `onError` returns a fallback component or `null`.

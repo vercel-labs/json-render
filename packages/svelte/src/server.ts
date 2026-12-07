@@ -15,7 +15,7 @@ import {
 export interface ServerComponentProps<P = Record<string, unknown>> {
   props: P;
   children?: Snippet;
-  slots?: Record<string, Snippet>;
+  renderSlot?: Snippet<[string]>;
 }
 
 /** A component that renders static spec content. */

@@ -212,4 +212,30 @@ describe("server renderer", () => {
       "<span>static</span>",
     );
   });
+
+  it("bounds empty named slots without a catalog", () => {
+    const tooMany = Object.fromEntries(
+      Array.from({ length: 65 }, (_, i) => [`s${i}`, [] as string[]]),
+    );
+    expect(
+      errorFrom(() =>
+        resolveServerTree(
+          single("Layout", { title: "x" }, { slots: tooMany }),
+          { components },
+        ),
+      ).code,
+    ).toBe("invalid_slot");
+
+    const ten = Object.fromEntries(
+      Array.from({ length: 10 }, (_, i) => [`s${i}`, [] as string[]]),
+    );
+    expect(
+      errorFrom(() =>
+        resolveServerTree(single("Layout", { title: "x" }, { slots: ten }), {
+          components,
+          maxNodes: 5,
+        }),
+      ).code,
+    ).toBe("limit");
+  });
 });
