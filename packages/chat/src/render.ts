@@ -59,6 +59,10 @@ export interface ToCardOptions {
 
 const DEFAULT_MAX_ELEMENTS = 1000;
 
+// Slack caps an action_id at 255 characters and truncates past that, so two
+// longer ids that differ only after the cap would arrive as the same id.
+const ACTION_ID_MAX = 255;
+
 export class CardSpecError extends Error {
   constructor(
     public readonly issues: string[],
@@ -156,6 +160,28 @@ function validateStructure(
           `${key}: Actions only holds Button and LinkButton elements`,
         );
     }
+    if (el.type === "Actions") {
+      // Slack rejects a block whose buttons repeat an action_id, and the
+      // whole message with it, so one Actions must use each id once. It also
+      // truncates an action_id to 255 characters, which would merge two
+      // longer ids that differ past the cap, so reject those as well.
+      const counts = new Map<string, number>();
+      for (const childKey of el.children) {
+        const child = elements[childKey];
+        if (child?.type !== "Button") continue;
+        const id = String(child.props.id);
+        counts.set(id, (counts.get(id) ?? 0) + 1);
+        if (id.length > ACTION_ID_MAX)
+          issues.push(
+            `${key}: button id is ${id.length} characters; an action_id allows at most ${ACTION_ID_MAX}`,
+          );
+      }
+      for (const [id, count] of counts)
+        if (count > 1)
+          issues.push(
+            `${key}: button id ${JSON.stringify(id)} is used ${count} times in one Actions; give each button a distinct id`,
+          );
+    }
     if (el.type === "Table") {
       const width = el.props.headers.length;
       el.props.rows.forEach((row: string[], i: number) => {
@@ -230,6 +256,22 @@ function validateLimits(
   return issues;
 }
 
+/**
+ * Pick the action id for a button that has none of its own. Slack derives
+ * `link-<url>` for such a button, so two links to the same URL would repeat
+ * an action_id, and a Button already declaring that literal id would collide
+ * with them. Derive the same readable id, then fit it to Slack's limit and
+ * add a suffix until it is distinct from `used`. The result only depends on
+ * the group's buttons and their order, so a rerender reproduces it.
+ */
+function derivedActionId(base: string, used: Set<string>): string {
+  const fit = (suffix: string) =>
+    base.slice(0, ACTION_ID_MAX - suffix.length) + suffix;
+  let id = fit("");
+  for (let n = 2; used.has(id); n++) id = fit(`-${n}`);
+  return id;
+}
+
 function toChild(key: string, elements: Record<string, Element>): CardChild {
   const el = elements[key]!;
   const p = el.props;
@@ -285,19 +327,34 @@ function toChild(key: string, elements: Record<string, Element>): CardChild {
               },
       });
     }
-    case "Actions":
-      return build.actions(
-        children().map((b) =>
-          b.type === "LinkButton"
-            ? build.linkButton({ label: b.props.label, url: b.props.url })
-            : build.button({
-                id: b.props.id,
-                label: b.props.label,
-                style: b.props.style ?? undefined,
-                value: b.props.value ?? undefined,
-              }),
-        ),
+    case "Actions": {
+      const buttons = children();
+      // Reserve every declared Button id before deriving link ids, so a link
+      // never depends on coming early in the group to keep its own id.
+      const used = new Set(
+        buttons
+          .filter((b) => b.type !== "LinkButton")
+          .map((b) => String(b.props.id)),
       );
+      return build.actions(
+        buttons.map((b) => {
+          if (b.type !== "LinkButton")
+            return build.button({
+              id: b.props.id,
+              label: b.props.label,
+              style: b.props.style ?? undefined,
+              value: b.props.value ?? undefined,
+            });
+          const id = derivedActionId(`link-${b.props.url}`, used);
+          used.add(id);
+          return build.linkButton({
+            id,
+            label: b.props.label,
+            url: b.props.url,
+          });
+        }),
+      );
+    }
     default:
       throw new CardSpecError([`${key}: ${el.type} cannot be nested here`]);
   }
@@ -461,12 +518,29 @@ function prune(elements: Record<string, Element>, rootKey: string) {
     const el = elements[key];
     if (!el) return false;
     const accepts = ACCEPTS[el.type];
-    el.children = el.children.filter(
-      (child) =>
-        elements[child] !== undefined &&
-        (!accepts || accepts.includes(elements[child]!.type)) &&
-        visit(child),
-    );
+    // A streaming card keeps the first button of each id in an Actions group,
+    // because a repeated group would otherwise post duplicate action_ids and
+    // Slack would reject the whole edit. toCard rejects the duplicates before
+    // it gets here, so only the partial card drops them.
+    const ids = new Set<string>();
+    el.children = el.children.filter((child) => {
+      const target = elements[child];
+      if (
+        target === undefined ||
+        (accepts && !accepts.includes(target.type)) ||
+        !visit(child)
+      )
+        return false;
+      if (el.type !== "Actions" || target.type !== "Button") return true;
+      const id = String(target.props.id);
+      // Slack truncates an action_id to 255 characters, so a longer id can
+      // collide with another button; toCard rejects it before this point and
+      // the partial card leaves the button out.
+      if (id.length > ACTION_ID_MAX) return false;
+      if (ids.has(id)) return false;
+      ids.add(id);
+      return true;
+    });
     const keep =
       key === rootKey ||
       (GROUPS.has(el.type)

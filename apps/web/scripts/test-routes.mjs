@@ -1,23 +1,19 @@
 import assert from "node:assert/strict";
 import process from "node:process";
 import { spawn } from "node:child_process";
-import { createServer } from "node:net";
+import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 
 const cwd = fileURLToPath(new URL("../", import.meta.url));
-const socket = createServer();
-await new Promise((resolve, reject) => {
-  socket.once("error", reject);
-  socket.listen(0, "127.0.0.1", resolve);
-});
-const port = socket.address().port;
-await new Promise((resolve, reject) =>
-  socket.close((error) => (error ? reject(error) : resolve())),
-);
 
-function launch(args, env) {
-  const child = spawn(process.execPath, args, { cwd, stdio: "inherit", env });
+function launch(args, env, stdout = "inherit") {
+  const child = spawn(process.execPath, args, {
+    cwd,
+    stdio: ["inherit", stdout, "inherit"],
+    env,
+  });
   const result = { child, done: false, exited: undefined };
   result.exited = new Promise((resolve) => {
     child.once("error", (error) => {
@@ -40,9 +36,16 @@ const server = launch(
     "--hostname",
     "127.0.0.1",
   ],
-  { ...process.env, NODE_ENV: "production", PORT: String(port) },
+  { ...process.env, NODE_ENV: "production", PORT: "0" },
+  "pipe",
 );
-const url = `http://127.0.0.1:${port}`;
+let url;
+server.child.stdout.pipe(process.stdout, { end: false });
+createInterface({ input: server.child.stdout }).on("line", (line) => {
+  url ??= /^-\s+Local:\s+(http:\/\/127\.0\.0\.1:\d+)\s*$/.exec(
+    stripVTControlCharacters(line),
+  )?.[1];
+});
 let tests;
 let shutdown;
 let stopping = false;
@@ -77,17 +80,19 @@ try {
   while (Date.now() < deadline && !stopping) {
     if (server.done)
       throw new Error(`Docs server exited with ${await server.exited}`);
-    try {
-      const response = await fetch(`${url}/robots.txt`, {
-        signal: AbortSignal.timeout(1000),
-      });
-      await response.body?.cancel();
-      if (response.ok) {
-        ready = true;
-        break;
+    if (url) {
+      try {
+        const response = await fetch(`${url}/robots.txt`, {
+          signal: AbortSignal.timeout(1000),
+        });
+        await response.body?.cancel();
+        if (response.ok) {
+          ready = true;
+          break;
+        }
+      } catch {
+        ready = false;
       }
-    } catch {
-      ready = false;
     }
     await sleep(100);
   }

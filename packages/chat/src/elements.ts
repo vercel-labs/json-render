@@ -68,7 +68,7 @@ export const button = (
 ): ButtonElement => ({ type: "button", ...options });
 
 export const linkButton = (
-  options: Pick<LinkButtonElement, "label" | "url">,
+  options: Pick<LinkButtonElement, "id" | "label" | "url">,
 ): LinkButtonElement => ({ type: "link-button", ...options });
 
 export const actions = (

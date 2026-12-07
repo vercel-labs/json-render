@@ -12,8 +12,10 @@ public indirect enum DynamicValue: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         if let container = try? decoder.container(keyedBy: DynamicCodingKey.self) {
             if container.contains(DynamicCodingKey("$state")) {
-                self = .state(try container.decode(String.self, forKey: DynamicCodingKey("$state")))
-                return
+                if let value = try? container.decode(String.self, forKey: DynamicCodingKey("$state")) {
+                    self = .state(value)
+                    return
+                }
             }
         }
         let single = try decoder.singleValueContainer()
@@ -47,8 +49,10 @@ public indirect enum RepeatStatePath: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         if let container = try? decoder.container(keyedBy: DynamicCodingKey.self) {
             if container.contains(DynamicCodingKey("$item")) {
-                self = .item(try container.decode(String.self, forKey: DynamicCodingKey("$item")))
-                return
+                if let value = try? container.decode(String.self, forKey: DynamicCodingKey("$item")) {
+                    self = .item(value)
+                    return
+                }
             }
         }
         let single = try decoder.singleValueContainer()
@@ -78,17 +82,24 @@ public indirect enum RepeatStatePath: Codable, Equatable, Sendable {
 public indirect enum ComparisonValue: Codable, Equatable, Sendable {
     case number(Double)
     case state(String)
+    case record([String: JSONValue])
 
     public init(from decoder: Decoder) throws {
         if let container = try? decoder.container(keyedBy: DynamicCodingKey.self) {
             if container.contains(DynamicCodingKey("$state")) {
-                self = .state(try container.decode(String.self, forKey: DynamicCodingKey("$state")))
-                return
+                if let value = try? container.decode(String.self, forKey: DynamicCodingKey("$state")) {
+                    self = .state(value)
+                    return
+                }
             }
         }
         let single = try decoder.singleValueContainer()
         if let value = try? single.decode(Double.self) {
             self = .number(value)
+            return
+        }
+        if let value = try? single.decode([String: JSONValue].self) {
+            self = .record(value)
             return
         }
         throw DecodingError.dataCorruptedError(
@@ -105,6 +116,9 @@ public indirect enum ComparisonValue: Codable, Equatable, Sendable {
         case .state(let value):
             var container = encoder.container(keyedBy: DynamicCodingKey.self)
             try container.encode(value, forKey: DynamicCodingKey("$state"))
+        case .record(let value):
+            var container = encoder.singleValueContainer()
+            try container.encode(value)
         }
     }
 }
@@ -307,11 +321,78 @@ public struct IndexCondition: Codable, Equatable, Sendable {
     }
 }
 
+/// Generated from packages/core (inline object type).
+public struct ValueCondition: Codable, Equatable, Sendable {
+    public var value: JSONValue
+    public var eq: JSONValue?
+    public var neq: JSONValue?
+    public var gt: ComparisonValue?
+    public var gte: ComparisonValue?
+    public var lt: ComparisonValue?
+    public var lte: ComparisonValue?
+    public var not: Bool?
+
+    public init(value: JSONValue, eq: JSONValue? = nil, neq: JSONValue? = nil, gt: ComparisonValue? = nil, gte: ComparisonValue? = nil, lt: ComparisonValue? = nil, lte: ComparisonValue? = nil, not: Bool? = nil) {
+        self.value = value
+        self.eq = eq
+        self.neq = neq
+        self.gt = gt
+        self.gte = gte
+        self.lt = lt
+        self.lte = lte
+        self.not = not
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case value = "$value"
+        case eq
+        case neq
+        case gt
+        case gte
+        case lt
+        case lte
+        case not
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.value = try container.decode(JSONValue.self, forKey: .value)
+        if container.contains(.eq) {
+            self.eq = try container.decode(JSONValue.self, forKey: .eq)
+        } else {
+            self.eq = nil
+        }
+        if container.contains(.neq) {
+            self.neq = try container.decode(JSONValue.self, forKey: .neq)
+        } else {
+            self.neq = nil
+        }
+        self.gt = try container.decodeIfPresent(ComparisonValue.self, forKey: .gt)
+        self.gte = try container.decodeIfPresent(ComparisonValue.self, forKey: .gte)
+        self.lt = try container.decodeIfPresent(ComparisonValue.self, forKey: .lt)
+        self.lte = try container.decodeIfPresent(ComparisonValue.self, forKey: .lte)
+        self.not = try container.decodeIfPresent(Bool.self, forKey: .not)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(value, forKey: .value)
+        try container.encodeIfPresent(eq, forKey: .eq)
+        try container.encodeIfPresent(neq, forKey: .neq)
+        try container.encodeIfPresent(gt, forKey: .gt)
+        try container.encodeIfPresent(gte, forKey: .gte)
+        try container.encodeIfPresent(lt, forKey: .lt)
+        try container.encodeIfPresent(lte, forKey: .lte)
+        try container.encodeIfPresent(not, forKey: .not)
+    }
+}
+
 /// Generated from packages/core (union type).
 public indirect enum SingleCondition: Codable, Equatable, Sendable {
     case stateCondition(StateCondition)
     case itemCondition(ItemCondition)
     case indexCondition(IndexCondition)
+    case valueCondition(ValueCondition)
 
     public init(from decoder: Decoder) throws {
         let single = try decoder.singleValueContainer()
@@ -325,6 +406,10 @@ public indirect enum SingleCondition: Codable, Equatable, Sendable {
         }
         if let value = try? single.decode(IndexCondition.self) {
             self = .indexCondition(value)
+            return
+        }
+        if let value = try? single.decode(ValueCondition.self) {
+            self = .valueCondition(value)
             return
         }
         throw DecodingError.dataCorruptedError(
@@ -342,6 +427,9 @@ public indirect enum SingleCondition: Codable, Equatable, Sendable {
             var container = encoder.singleValueContainer()
             try container.encode(value)
         case .indexCondition(let value):
+            var container = encoder.singleValueContainer()
+            try container.encode(value)
+        case .valueCondition(let value):
             var container = encoder.singleValueContainer()
             try container.encode(value)
         }
@@ -501,7 +589,7 @@ public struct ActionConfirm: Codable, Equatable, Sendable {
 }
 
 /// Generated from packages/core (inline object type).
-public struct ActionOnSuccessAction: Codable, Equatable, Sendable {
+public struct ActionOnSuccessStepAction: Codable, Equatable, Sendable {
     public var action: String
     public var params: [String: DynamicValue]?
 
@@ -529,30 +617,32 @@ public struct ActionOnSuccessAction: Codable, Equatable, Sendable {
 }
 
 /// Generated from packages/core (union type).
-public indirect enum ActionOnSuccess: Codable, Equatable, Sendable {
+public indirect enum ActionOnSuccessStep: Codable, Equatable, Sendable {
     case navigate(String)
     case set([String: JSONValue])
-    case action(ActionOnSuccessAction)
+    case action(ActionOnSuccessStepAction)
 
     public init(from decoder: Decoder) throws {
         if let container = try? decoder.container(keyedBy: DynamicCodingKey.self) {
             if container.contains(DynamicCodingKey("navigate")) {
-                self = .navigate(try container.decode(String.self, forKey: DynamicCodingKey("navigate")))
-                return
+                if let value = try? container.decode(String.self, forKey: DynamicCodingKey("navigate")) {
+                    self = .navigate(value)
+                    return
+                }
             }
             if container.contains(DynamicCodingKey("set")) {
                 self = .set(try container.decode([String: JSONValue].self, forKey: DynamicCodingKey("set")))
                 return
             }
             if container.contains(DynamicCodingKey("action")) {
-                self = .action(try ActionOnSuccessAction(from: decoder))
+                self = .action(try ActionOnSuccessStepAction(from: decoder))
                 return
             }
         }
         let single = try decoder.singleValueContainer()
         throw DecodingError.dataCorruptedError(
             in: single,
-            debugDescription: "ActionOnSuccess does not match any known shape"
+            debugDescription: "ActionOnSuccessStep does not match any known shape"
         )
     }
 
@@ -570,8 +660,41 @@ public indirect enum ActionOnSuccess: Codable, Equatable, Sendable {
     }
 }
 
+/// Generated from packages/core (union type).
+public indirect enum ActionOnSuccess: Codable, Equatable, Sendable {
+    case actionOnSuccessStep(ActionOnSuccessStep)
+    case array([ActionOnSuccessStep])
+
+    public init(from decoder: Decoder) throws {
+        let single = try decoder.singleValueContainer()
+        if let value = try? single.decode(ActionOnSuccessStep.self) {
+            self = .actionOnSuccessStep(value)
+            return
+        }
+        if let value = try? single.decode([ActionOnSuccessStep].self) {
+            self = .array(value)
+            return
+        }
+        throw DecodingError.dataCorruptedError(
+            in: single,
+            debugDescription: "ActionOnSuccess does not match any known shape"
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case .actionOnSuccessStep(let value):
+            var container = encoder.singleValueContainer()
+            try container.encode(value)
+        case .array(let value):
+            var container = encoder.singleValueContainer()
+            try container.encode(value)
+        }
+    }
+}
+
 /// Generated from packages/core (inline object type).
-public struct ActionOnErrorAction: Codable, Equatable, Sendable {
+public struct ActionOnErrorStepAction: Codable, Equatable, Sendable {
     public var action: String
     public var params: [String: DynamicValue]?
 
@@ -599,9 +722,9 @@ public struct ActionOnErrorAction: Codable, Equatable, Sendable {
 }
 
 /// Generated from packages/core (union type).
-public indirect enum ActionOnError: Codable, Equatable, Sendable {
+public indirect enum ActionOnErrorStep: Codable, Equatable, Sendable {
     case set([String: JSONValue])
-    case action(ActionOnErrorAction)
+    case action(ActionOnErrorStepAction)
 
     public init(from decoder: Decoder) throws {
         if let container = try? decoder.container(keyedBy: DynamicCodingKey.self) {
@@ -610,14 +733,14 @@ public indirect enum ActionOnError: Codable, Equatable, Sendable {
                 return
             }
             if container.contains(DynamicCodingKey("action")) {
-                self = .action(try ActionOnErrorAction(from: decoder))
+                self = .action(try ActionOnErrorStepAction(from: decoder))
                 return
             }
         }
         let single = try decoder.singleValueContainer()
         throw DecodingError.dataCorruptedError(
             in: single,
-            debugDescription: "ActionOnError does not match any known shape"
+            debugDescription: "ActionOnErrorStep does not match any known shape"
         )
     }
 
@@ -628,6 +751,39 @@ public indirect enum ActionOnError: Codable, Equatable, Sendable {
             try container.encode(value, forKey: DynamicCodingKey("set"))
         case .action(let value):
             try value.encode(to: encoder)
+        }
+    }
+}
+
+/// Generated from packages/core (union type).
+public indirect enum ActionOnError: Codable, Equatable, Sendable {
+    case actionOnErrorStep(ActionOnErrorStep)
+    case array([ActionOnErrorStep])
+
+    public init(from decoder: Decoder) throws {
+        let single = try decoder.singleValueContainer()
+        if let value = try? single.decode(ActionOnErrorStep.self) {
+            self = .actionOnErrorStep(value)
+            return
+        }
+        if let value = try? single.decode([ActionOnErrorStep].self) {
+            self = .array(value)
+            return
+        }
+        throw DecodingError.dataCorruptedError(
+            in: single,
+            debugDescription: "ActionOnError does not match any known shape"
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case .actionOnErrorStep(let value):
+            var container = encoder.singleValueContainer()
+            try container.encode(value)
+        case .array(let value):
+            var container = encoder.singleValueContainer()
+            try container.encode(value)
         }
     }
 }

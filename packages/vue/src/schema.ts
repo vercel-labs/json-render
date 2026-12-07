@@ -24,12 +24,15 @@ export const schema = defineSchema(
           children: s.array(s.string()),
           /** Named slots mapped to child element keys */
           slots: { ...s.record(s.array(s.string())), ...s.optional() },
+          on: { ...s.any(), ...s.optional() },
           /** Visibility condition */
           visible: { ...s.any(), ...s.optional() },
           /** Repeat children from a state array */
           repeat: { ...s.any(), ...s.optional() },
+          watch: { ...s.any(), ...s.optional() },
         }),
       ),
+      state: { ...s.record(s.any()), ...s.optional() },
     }),
 
     // What the CATALOG must provide

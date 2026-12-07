@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import type { Schema, SchemaType } from "./schema";
 import { schema as imageSchema } from "../../image/src/schema";
 import { schema as inkSchema } from "../../ink/src/schema";
@@ -38,6 +39,70 @@ describe("renderer schema repeat parity", () => {
 
       expect(repeat?.kind).toBe("any");
       expect(repeat?.optional).toBe(true);
+    },
+  );
+});
+
+const interactiveSchemas: Record<string, Schema> = {
+  react: reactSchema,
+  vue: vueSchema,
+  solid: solidSchema,
+  svelte: svelteSchema,
+  ink: inkSchema,
+  "react-native": reactNativeSchema,
+};
+
+const componentCatalog = {
+  components: {
+    Box: {
+      props: z.object({}),
+      slots: ["default"],
+      description: "Box",
+      events: ["press"],
+    },
+  },
+  actions: { go: { description: "Run go" } },
+};
+
+describe("renderer schema state parity", () => {
+  it.each(Object.entries(schemas))(
+    "%s preserves top-level state through validation",
+    (_name, schema) => {
+      const catalog = (schema as any).createCatalog(componentCatalog);
+      const spec = {
+        root: "box",
+        elements: { box: { type: "Box", props: {}, children: [] } },
+        state: { count: 1, rows: [{ id: "a" }], nested: { on: true } },
+      };
+
+      const result = catalog.validate(spec);
+      expect(result.success).toBe(true);
+      expect(result.data).toEqual(spec);
+    },
+  );
+});
+
+describe("interactive renderer element field parity", () => {
+  it.each(Object.entries(interactiveSchemas))(
+    "%s preserves element on and watch through validation",
+    (_name, schema) => {
+      const catalog = (schema as any).createCatalog(componentCatalog);
+      const spec = {
+        root: "box",
+        elements: {
+          box: {
+            type: "Box",
+            props: {},
+            children: [],
+            on: { press: { action: "go" } },
+            watch: { "/count": [{ action: "go" }] },
+          },
+        },
+      };
+
+      const result = catalog.validate(spec);
+      expect(result.success).toBe(true);
+      expect(result.data).toEqual(spec);
     },
   );
 });

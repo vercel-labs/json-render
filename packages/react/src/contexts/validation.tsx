@@ -130,7 +130,7 @@ function validationConfigEqual(
 export function ValidationProvider({
   customFunctions = EMPTY_VALIDATION_FUNCTIONS,
   children,
-}: ValidationProviderProps) {
+}: ValidationProviderProps): React.ReactElement {
   const { state, getSnapshot } = useStateStore();
 
   const [fieldStates, setFieldStates] = useState<

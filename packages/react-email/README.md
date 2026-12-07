@@ -91,9 +91,9 @@ const html = await renderToHtml(spec, { registry });
 | Component | Description |
 |-----------|-------------|
 | `Container` | Constrains content width. |
-| `Section` | Groups related content. |
+| `Section` | Groups related content. Accepts `className` for media queries. |
 | `Row` | Horizontal layout row. |
-| `Column` | Column within a Row. |
+| `Column` | Column within a Row. Accepts `className` for media queries. |
 
 ### Content
 
@@ -103,8 +103,12 @@ const html = await renderToHtml(spec, { registry });
 | `Text` | Body text paragraph. |
 | `Link` | Hyperlink. |
 | `Button` | Call-to-action button. |
-| `Image` | Image from URL. |
+| `Image` | Image from URL. Accepts `className`; set `href` to link it. |
 | `Hr` | Horizontal rule. |
+
+### Links
+
+`Image` (its `href` wrapper), `Link`, and `Button` only render `http:`, `https:`, `mailto:`, `tel:`, `sms:`, and relative URLs. Any other scheme, such as `javascript:` or `data:`, is dropped with a `console.warn` instead of being written into the email HTML.
 
 ### Utility
 
@@ -127,6 +131,24 @@ Both accept an optional second argument with:
 - `registry` — Custom component registry (merged with standard components)
 - `includeStandard` — Include built-in standard components (default: `true`)
 - `state` — Initial state for `$state` / `$cond` dynamic prop resolution
+- `functions` — Named functions for `$computed` expressions in props
+- `directives` — Custom directives for user-defined `$`-prefixed dynamic values
+
+```typescript
+import { defineDirective } from "@json-render/core";
+import { z } from "zod";
+
+const html = await renderToHtml(spec, {
+  functions: { shout: (args) => `${String(args.value).toUpperCase()}!` },
+  directives: [
+    defineDirective({
+      name: "$double",
+      schema: z.object({ $double: z.number() }),
+      resolve: (value) => value.$double * 2,
+    }),
+  ],
+});
+```
 
 Nested lists can set `repeat.statePath` to `{ "$item": "field" }` to iterate an array on the enclosing repeat item.
 

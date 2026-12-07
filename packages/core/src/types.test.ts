@@ -856,7 +856,7 @@ describe("createMixedStreamParser", () => {
 
     parser.push("Hello, here is your UI:\n");
     expect(texts).toHaveLength(1);
-    expect(texts[0]).toBe("Hello, here is your UI:");
+    expect(texts[0]).toBe("Hello, here is your UI:\n");
     expect(patches).toHaveLength(0);
   });
 
@@ -872,7 +872,7 @@ describe("createMixedStreamParser", () => {
       'Here is the dashboard:\n{"op":"add","path":"/root","value":"dash"}\n',
     );
     expect(texts).toHaveLength(1);
-    expect(texts[0]).toBe("Here is the dashboard:");
+    expect(texts[0]).toBe("Here is the dashboard:\n");
     expect(patches).toHaveLength(1);
     expect(patches[0]!.path).toBe("/root");
   });
@@ -925,7 +925,7 @@ describe("createMixedStreamParser", () => {
     expect(texts[0]).toBe("Some trailing text");
   });
 
-  it("skips empty lines", () => {
+  it("keeps blank lines as paragraph breaks", () => {
     const patches: SpecStreamLine[] = [];
     const texts: string[] = [];
     const parser = createMixedStreamParser({
@@ -935,7 +935,7 @@ describe("createMixedStreamParser", () => {
 
     parser.push("\n\n\n");
     expect(patches).toHaveLength(0);
-    expect(texts).toHaveLength(0);
+    expect(texts).toEqual(["\n", "\n", "\n"]);
   });
 });
 
@@ -1434,8 +1434,8 @@ describe("createMixedStreamParser - fence mode", () => {
 
     expect(patches.length).toBe(1);
     expect(patches[0].op).toBe("add");
-    expect(texts).toContain("Hello");
-    expect(texts).toContain("Goodbye");
+    expect(texts).toContain("Hello\n");
+    expect(texts).toContain("Goodbye\n");
   });
 
   it("fence delimiters are not emitted as text or patches", () => {

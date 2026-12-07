@@ -1,6 +1,7 @@
 import { describe, it, expect, expectTypeOf } from "vitest";
 import { z } from "zod";
 import { defineSchema, defineCatalog } from "./schema";
+import { defineDirective } from "./directives";
 import type { Spec } from "./types";
 
 // =============================================================================
@@ -16,6 +17,7 @@ const testSchema = defineSchema((s) => ({
         props: s.propsOf("catalog.components"),
         children: s.array(s.string()),
         slots: { ...s.record(s.array(s.string())), ...s.optional() },
+        on: { ...s.eventsOf("catalog.components"), ...s.optional() },
         visible: { ...s.any(), ...s.optional() },
       }),
     ),
@@ -24,6 +26,7 @@ const testSchema = defineSchema((s) => ({
     components: s.map({
       props: s.zod(),
       slots: s.array(s.string()),
+      events: s.array(s.string()),
       description: s.string(),
       example: s.any(),
     }),
@@ -543,6 +546,30 @@ describe("catalog.prompt", () => {
     expect(prompt).toContain("DYNAMIC PROPS:");
     expect(prompt).toContain("RULES:");
   });
+
+  it("documents $value conditions and directive comparison operands", () => {
+    const catalog = defineCatalog(testSchema, {
+      components: {
+        Text: {
+          props: z.object({ content: z.string() }),
+          description: "",
+          slots: [],
+        },
+      },
+      actions: {},
+    });
+    const scale = defineDirective({
+      name: "$scale",
+      schema: z.object({ $scale: z.number(), arg: z.number().optional() }),
+      resolve: (value) => value,
+    });
+
+    const prompt = catalog.prompt({ directives: [scale] });
+
+    expect(prompt).toContain('"$value": <expression>');
+    expect(prompt).toContain("Comparison operands");
+    expect(prompt).toContain('{ "$scale": ... }');
+  });
 });
 
 // =============================================================================
@@ -658,6 +685,591 @@ describe("catalog.validate", () => {
     expect(result.success).toBe(true);
     expect(result.data).toBeDefined();
     expect(result.data!.root).toBe("t");
+  });
+
+  it("checks props against the selected component when there are several", () => {
+    const result = catalog.validate({
+      root: "t",
+      elements: {
+        t: { type: "Text", props: { content: 42 }, children: [] },
+      },
+    });
+    expect(result.success).toBe(false);
+    expect(result.error!.issues).toHaveLength(1);
+    expect(result.error!.issues[0]!.code).toBe("invalid_type");
+    expect(result.error!.issues[0]!.path).toEqual([
+      "elements",
+      "t",
+      "props",
+      "content",
+    ]);
+  });
+
+  it("rejects props that belong to a different component", () => {
+    const result = catalog.validate({
+      root: "card-1",
+      elements: {
+        "card-1": { type: "Card", props: { content: "Hi" }, children: [] },
+      },
+    });
+    expect(result.success).toBe(false);
+    expect(result.error!.issues[0]!.path).toEqual([
+      "elements",
+      "card-1",
+      "props",
+      "title",
+    ]);
+  });
+
+  it("validates each element against its own component", () => {
+    const result = catalog.validate({
+      root: "card-1",
+      elements: {
+        "card-1": {
+          type: "Card",
+          props: { title: "Hello" },
+          children: ["text-1"],
+        },
+        "text-1": { type: "Text", props: { content: 1 }, children: [] },
+      },
+    });
+    expect(result.success).toBe(false);
+    expect(result.error!.issues.map((issue) => issue.path)).toEqual([
+      ["elements", "text-1", "props", "content"],
+    ]);
+  });
+
+  it("reports nested prop issues at their full path", () => {
+    const nested = defineCatalog(testSchema, {
+      components: {
+        Field: {
+          props: z.object({
+            label: z.string(),
+            meta: z.object({ count: z.number() }),
+          }),
+          description: "",
+          slots: [],
+        },
+        Text: {
+          props: z.object({ content: z.string() }),
+          description: "",
+          slots: [],
+        },
+      },
+      actions: {},
+    });
+    const result = nested.validate({
+      root: "f",
+      elements: {
+        f: {
+          type: "Field",
+          props: { label: "a", meta: { count: "x" } },
+          children: [],
+        },
+      },
+    });
+    expect(result.success).toBe(false);
+    expect(result.error!.issues.map((issue) => issue.path)).toEqual([
+      ["elements", "f", "props", "meta", "count"],
+    ]);
+  });
+
+  it("validates discriminated union props against the selected component", () => {
+    const badges = defineCatalog(testSchema, {
+      components: {
+        Badge: {
+          props: z.discriminatedUnion("tone", [
+            z.object({ tone: z.literal("info"), text: z.string() }),
+            z.object({ tone: z.literal("count"), count: z.number() }),
+          ]),
+          description: "",
+          slots: [],
+        },
+        Text: {
+          props: z.object({ content: z.string() }),
+          description: "",
+          slots: [],
+        },
+      },
+      actions: {},
+    });
+    const valid = {
+      root: "b",
+      elements: {
+        b: {
+          type: "Badge",
+          props: { tone: "count", count: 3 },
+          children: [],
+        },
+      },
+    };
+    expect(badges.validate(valid).success).toBe(true);
+    const result = badges.validate({
+      root: "b",
+      elements: {
+        b: {
+          type: "Badge",
+          props: { tone: "count", count: "3" },
+          children: [],
+        },
+      },
+    });
+    expect(result.success).toBe(false);
+    expect(result.error!.issues[0]!.path).toEqual([
+      "elements",
+      "b",
+      "props",
+      "count",
+    ]);
+  });
+
+  it("accepts and rejects the same props with one component or several", () => {
+    const Bar = {
+      props: z.object({ done: z.number().int().min(0).max(10) }),
+      description: "",
+    };
+    const Label = { props: z.object({ text: z.string() }), description: "" };
+    const one = defineCatalog(testSchema, { components: { Bar }, actions: {} });
+    const two = defineCatalog(testSchema, {
+      components: { Bar, Label },
+      actions: {},
+    });
+    const spec = (done: number) => ({
+      root: "a",
+      elements: { a: { type: "Bar", props: { done }, children: [] } },
+    });
+    expect(one.validate(spec(99)).success).toBe(false);
+    expect(two.validate(spec(99)).success).toBe(false);
+    expect(one.validate(spec(5)).success).toBe(true);
+    expect(two.validate(spec(5)).success).toBe(true);
+  });
+
+  it("pairs props with a ref under any key and allows optional props", () => {
+    const sceneSchema = defineSchema((s) => ({
+      spec: s.object({
+        clips: s.array(
+          s.object({
+            component: s.ref("catalog.components"),
+            props: { ...s.propsOf("catalog.components"), ...s.optional() },
+          }),
+        ),
+      }),
+      catalog: s.object({
+        components: s.map({ props: s.zod() }),
+      }),
+    }));
+    const scenes = defineCatalog(sceneSchema, {
+      components: {
+        Title: { props: z.object({ text: z.string() }) },
+        Image: { props: z.object({ src: z.string() }) },
+      },
+    });
+    const title = { component: "Title", props: { text: "Hi" } };
+    const bare = { component: "Image" };
+    const wrong = { component: "Image", props: { text: "Hi" } };
+    expect(scenes.validate({ clips: [title] }).success).toBe(true);
+    expect(scenes.validate({ clips: [bare] }).success).toBe(true);
+    const result = scenes.validate({ clips: [wrong] });
+    expect(result.success).toBe(false);
+    expect(result.error!.issues[0]!.path).toEqual(["clips", 0, "props", "src"]);
+  });
+
+  it("leaves props open when no sibling ref selects the component", () => {
+    const looseSchema = defineSchema((s) => ({
+      spec: s.object({
+        name: s.string(),
+        props: s.propsOf("catalog.components"),
+      }),
+      catalog: s.object({
+        components: s.map({ props: s.zod() }),
+      }),
+    }));
+    const loose = defineCatalog(looseSchema, {
+      components: {
+        Title: { props: z.object({ text: z.string() }) },
+        Image: { props: z.object({ src: z.string() }) },
+      },
+    });
+    expect(loose.validate({ name: "Image", props: { text: 1 } }).success).toBe(
+      true,
+    );
+  });
+
+  it("keeps the JSON Schema for props open with several components", () => {
+    const openSchema = defineSchema((s) => ({
+      spec: s.object({
+        root: s.string(),
+        elements: s.record(
+          s.object({
+            type: s.ref("catalog.components"),
+            props: s.record(s.any()),
+            children: s.array(s.string()),
+            slots: { ...s.record(s.array(s.string())), ...s.optional() },
+            on: { ...s.eventsOf("catalog.components"), ...s.optional() },
+            visible: { ...s.any(), ...s.optional() },
+          }),
+        ),
+      }),
+      catalog: testSchema.definition.catalog,
+    }));
+    const data = {
+      components: {
+        Text: { props: z.object({ content: z.string() }), description: "" },
+        Card: { props: z.object({ title: z.string() }), description: "" },
+      },
+      actions: {},
+    };
+    const paired = defineCatalog(testSchema, data);
+    const open = defineCatalog(openSchema, data);
+    expect(paired.jsonSchema()).toEqual(open.jsonSchema());
+    expect(paired.jsonSchema({ strict: true })).toEqual(
+      open.jsonSchema({ strict: true }),
+    );
+  });
+});
+
+// =============================================================================
+// catalog.validate() with dynamic prop expressions
+// =============================================================================
+
+describe("catalog.validate dynamic prop expressions", () => {
+  const catalog = defineCatalog(testSchema, {
+    components: {
+      Text: {
+        props: z.object({ content: z.string() }),
+        description: "",
+        slots: [],
+      },
+      Card: {
+        props: z.object({
+          title: z.string(),
+          meta: z.object({ label: z.string() }),
+          tags: z.array(z.string()),
+        }),
+        description: "",
+        slots: ["default"],
+      },
+    },
+    actions: {},
+  });
+
+  const expressions: [string, Record<string, unknown>][] = [
+    ["$state", { $state: "/title" }],
+    ["$item", { $item: "label" }],
+    ["$index", { $index: true }],
+    ["$bindState", { $bindState: "/form/email" }],
+    ["$bindItem", { $bindItem: "value" }],
+    [
+      "$cond",
+      {
+        $cond: { $state: "/dark", eq: true },
+        $then: { $state: "/darkColor" },
+        $else: "#ffffff",
+      },
+    ],
+    ["$template", { $template: "Hello, ${/name}!" }],
+    [
+      "$computed",
+      { $computed: "fullName", args: { first: { $state: "/first" } } },
+    ],
+  ];
+
+  it("accepts built-in expressions where the schema expects a string", () => {
+    for (const [name, expression] of expressions) {
+      const result = catalog.validate({
+        root: "t",
+        elements: {
+          t: { type: "Text", props: { content: expression }, children: [] },
+        },
+      });
+      expect(result.success, `${name} expression`).toBe(true);
+      expect(result.data?.elements.t?.props).toEqual({ content: expression });
+    }
+  });
+
+  it("accepts a dynamic expression where the schema expects an array", () => {
+    const props = {
+      title: "List",
+      meta: { label: "Items" },
+      tags: { $state: "/tags" },
+    };
+    const result = catalog.validate({
+      root: "c",
+      elements: { c: { type: "Card", props, children: [] } },
+    });
+    expect(result.success).toBe(true);
+    expect(result.data?.elements.c?.props).toEqual(props);
+  });
+
+  it("accepts dynamic expressions nested in object and array props", () => {
+    const props = {
+      title: { $template: "Items: ${/cart/count}" },
+      meta: { label: { $state: "/label" } },
+      tags: [{ $item: "tag" }, { $index: true }, "static"],
+    };
+    const result = catalog.validate({
+      root: "c",
+      elements: { c: { type: "Card", props, children: [] } },
+    });
+    expect(result.success).toBe(true);
+    expect(result.data?.elements.c?.props).toEqual(props);
+  });
+
+  it("rejects unregistered $-prefixed keys and accepts registered custom directives", () => {
+    const content = { $format: "date", value: { $state: "/createdAt" } };
+    const spec = {
+      root: "t",
+      elements: { t: { type: "Text", props: { content }, children: [] } },
+    };
+
+    const withoutDirectives = catalog.validate(spec);
+    expect(withoutDirectives.success).toBe(false);
+    expect(withoutDirectives.error!.issues.map((issue) => issue.path)).toEqual([
+      ["elements", "t", "props", "content"],
+    ]);
+
+    const formatDirective = defineDirective({
+      name: "$format",
+      schema: z.object({ $format: z.string(), value: z.unknown() }),
+      resolve: (val) => String(val.value ?? ""),
+    });
+    const withDirectives = catalog.validate(spec, {
+      directives: [formatDirective],
+    });
+    expect(withDirectives.success).toBe(true);
+  });
+
+  it("does not let an unregistered $-key bypass concrete constraints on nested objects", () => {
+    const boundedCatalog = defineCatalog(testSchema, {
+      components: {
+        Text: {
+          props: z.object({ content: z.string() }),
+          description: "",
+          slots: [],
+        },
+        Table: {
+          props: z.object({
+            columns: z.array(
+              z.object({
+                header: z.string(),
+                width: z.number().int().min(1).max(200),
+              }),
+            ),
+          }),
+          description: "",
+          slots: [],
+        },
+      },
+      actions: {},
+    });
+
+    const result = boundedCatalog.validate({
+      root: "tbl",
+      elements: {
+        tbl: {
+          type: "Table",
+          props: {
+            columns: [{ header: "Name", width: 9999, $bogus: true }],
+          },
+          children: [],
+        },
+      },
+    });
+    expect(result.success).toBe(false);
+    expect(result.error!.issues.map((issue) => issue.path)).toEqual([
+      ["elements", "tbl", "props", "columns", 0, "width"],
+    ]);
+  });
+
+  it("validates concrete sibling props inside unions alongside dynamic expressions", () => {
+    const unionCatalog = defineCatalog(testSchema, {
+      components: {
+        Text: {
+          props: z.object({ content: z.string() }),
+          description: "",
+          slots: [],
+        },
+        Action: {
+          props: z.object({
+            item: z.union([
+              z.object({
+                kind: z.literal("a"),
+                label: z.string(),
+                count: z.number(),
+              }),
+              z.object({
+                kind: z.literal("b"),
+                url: z.string(),
+              }),
+            ]),
+          }),
+          description: "",
+          slots: [],
+        },
+        TypedAction: {
+          props: z.object({
+            item: z.discriminatedUnion("kind", [
+              z.object({
+                kind: z.literal("a"),
+                label: z.string(),
+                count: z.number(),
+              }),
+              z.object({
+                kind: z.literal("b"),
+                url: z.string(),
+              }),
+            ]),
+          }),
+          description: "",
+          slots: [],
+        },
+      },
+      actions: {},
+    });
+
+    // Valid concrete siblings + dynamic label passes
+    const valid = unionCatalog.validate({
+      root: "a",
+      elements: {
+        a: {
+          type: "Action",
+          props: {
+            item: { kind: "a", label: { $state: "/label" }, count: 3 },
+          },
+          children: [],
+        },
+      },
+    });
+    expect(valid.success).toBe(true);
+
+    // Invalid concrete sibling next to dynamic label fails
+    const invalidSibling = unionCatalog.validate({
+      root: "a",
+      elements: {
+        a: {
+          type: "Action",
+          props: {
+            item: { kind: "a", label: { $state: "/label" }, count: "bad" },
+          },
+          children: [],
+        },
+      },
+    });
+    expect(invalidSibling.success).toBe(false);
+
+    // Missing required concrete sibling next to dynamic label fails
+    const missingSibling = unionCatalog.validate({
+      root: "a",
+      elements: {
+        a: {
+          type: "Action",
+          props: {
+            item: { kind: "a", label: { $state: "/label" } },
+          },
+          children: [],
+        },
+      },
+    });
+    expect(missingSibling.success).toBe(false);
+
+    // Discriminated union still rejects invalid concrete sibling
+    const invalidDisc = unionCatalog.validate({
+      root: "a",
+      elements: {
+        a: {
+          type: "TypedAction",
+          props: {
+            item: { kind: "a", label: { $state: "/label" }, count: "bad" },
+          },
+          children: [],
+        },
+      },
+    });
+    expect(invalidDisc.success).toBe(false);
+    expect(invalidDisc.error!.issues.map((issue) => issue.path)).toEqual([
+      ["elements", "a", "props", "item", "count"],
+    ]);
+  });
+
+  it("rejects only the invalid concrete literal next to dynamic expressions", () => {
+    const result = catalog.validate({
+      root: "c",
+      elements: {
+        c: {
+          type: "Card",
+          props: {
+            title: { $state: "/title" },
+            meta: { label: { $template: "${/label}" } },
+            tags: "not-an-array",
+          },
+          children: [],
+        },
+      },
+    });
+    expect(result.success).toBe(false);
+    expect(result.error!.issues).toHaveLength(1);
+    expect(result.error!.issues[0]!.code).toBe("invalid_type");
+    expect(result.error!.issues[0]!.path).toEqual([
+      "elements",
+      "c",
+      "props",
+      "tags",
+    ]);
+  });
+
+  it("still rejects a concrete literal where an expression would be accepted", () => {
+    const result = catalog.validate({
+      root: "t",
+      elements: { t: { type: "Text", props: { content: 42 }, children: [] } },
+    });
+    expect(result.success).toBe(false);
+    expect(result.error!.issues.map((issue) => issue.path)).toEqual([
+      ["elements", "t", "props", "content"],
+    ]);
+  });
+
+  it("still reports missing required props next to dynamic expressions", () => {
+    const result = catalog.validate({
+      root: "c",
+      elements: {
+        c: {
+          type: "Card",
+          props: { title: { $state: "/title" } },
+          children: [],
+        },
+      },
+    });
+    expect(result.success).toBe(false);
+    expect(result.error!.issues.map((issue) => issue.path)).toEqual([
+      ["elements", "c", "props", "meta"],
+      ["elements", "c", "props", "tags"],
+    ]);
+  });
+
+  it("rejects malformed expressions and plain objects", () => {
+    for (const content of [{ $state: 42 }, { literal: "object" }]) {
+      const result = catalog.validate({
+        root: "t",
+        elements: { t: { type: "Text", props: { content }, children: [] } },
+      });
+      expect(result.success).toBe(false);
+      expect(result.error!.issues.map((issue) => issue.path)).toEqual([
+        ["elements", "t", "props", "content"],
+      ]);
+    }
+  });
+
+  it("rejects an expression as the whole props object", () => {
+    const result = catalog.validate({
+      root: "t",
+      elements: {
+        t: { type: "Text", props: { $state: "/props" }, children: [] },
+      },
+    });
+    expect(result.success).toBe(false);
+    expect(result.error!.issues.map((issue) => issue.path)).toEqual([
+      ["elements", "t", "props", "content"],
+    ]);
   });
 });
 
@@ -960,8 +1572,385 @@ describe("catalog.jsonSchema", () => {
 });
 
 // =============================================================================
-// catalog.zodSchema()
+// catalog.jsonSchema() event bindings
 // =============================================================================
+
+describe("catalog.jsonSchema event bindings", () => {
+  // A flat element object keeps the element shape visible in strict mode,
+  // where record/map values are emitted as opaque objects.
+  const flatEventSchema = defineSchema(
+    (s) => ({
+      spec: s.object({
+        element: s.object({
+          type: s.ref("catalog.components"),
+          props: s.propsOf("catalog.components"),
+          on: { ...s.eventsOf("catalog.components"), ...s.optional() },
+        }),
+      }),
+      catalog: testSchema.definition.catalog,
+    }),
+    {
+      builtInActions: [{ name: "setState", description: "Update state" }],
+    },
+  );
+
+  function eventCatalog() {
+    return defineCatalog(testSchema, {
+      components: {
+        Button: {
+          props: z.object({ label: z.string() }),
+          description: "",
+          events: ["press"],
+        },
+        Input: {
+          props: z.object({ value: z.string() }),
+          description: "",
+          events: ["change"],
+        },
+      },
+      actions: { go: { description: "" } },
+    });
+  }
+
+  type JsonObject = Record<string, any>;
+
+  function findPropertyNames(value: unknown): boolean {
+    if (typeof value !== "object" || value === null) return false;
+    if ("propertyNames" in value) return true;
+    return Object.values(value).some(findPropertyNames);
+  }
+
+  // Checks a value against the strict JSON Schema subset this package emits:
+  // objects, arrays, anyOf, enum, and primitive types.
+  function accepts(schema: JsonObject, value: unknown): boolean {
+    if (schema.anyOf) {
+      return schema.anyOf.some((option: JsonObject) => accepts(option, value));
+    }
+    if (schema.enum) return schema.enum.includes(value);
+    if (schema.type === "null") return value === null;
+    if (schema.type === "string") return typeof value === "string";
+    if (schema.type === "boolean") return typeof value === "boolean";
+    if (schema.type === "array") {
+      return (
+        Array.isArray(value) &&
+        value.every((item) => accepts(schema.items, item))
+      );
+    }
+    if (schema.type !== "object") return true;
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      return false;
+    }
+    const record = value as JsonObject;
+    const required: string[] = schema.required ?? [];
+    if (!required.every((key) => key in record)) return false;
+    const properties = schema.properties ?? {};
+    if (
+      schema.additionalProperties === false &&
+      !Object.keys(record).every((key) => key in properties)
+    ) {
+      return false;
+    }
+    return Object.entries(record).every(
+      ([key, item]) => !(key in properties) || accepts(properties[key], item),
+    );
+  }
+
+  it("describes the element-level on field keyed by declared events", () => {
+    const schema = eventCatalog().jsonSchema() as JsonObject;
+    expect(JSON.stringify(schema)).toContain('"on"');
+
+    const element = schema.properties.elements
+      .additionalProperties as JsonObject;
+    const on = element.properties.on as JsonObject;
+    expect(on.type).toBe("object");
+    expect(Object.keys(on.properties)).toEqual(["press", "change"]);
+    expect(on.additionalProperties).toBe(false);
+    expect(on.required ?? []).toEqual([]);
+  });
+
+  it("references catalog actions from each event binding", () => {
+    const schema = eventCatalog().jsonSchema() as JsonObject;
+    const on = schema.properties.elements.additionalProperties.properties
+      .on as JsonObject;
+    const press = on.properties.press as JsonObject;
+    const binding = press.anyOf[0] as JsonObject;
+    expect(binding.properties.action).toEqual({ enum: ["go"] });
+    expect(press.anyOf[1]).toEqual({
+      type: "array",
+      items: binding,
+    });
+  });
+
+  it("includes built-in action names in the action enum", () => {
+    const catalog = defineCatalog(flatEventSchema, {
+      components: {
+        Button: {
+          props: z.object({ label: z.string() }),
+          description: "",
+          events: ["press"],
+        },
+      },
+      actions: { go: { description: "" } },
+    });
+    const schema = catalog.jsonSchema() as JsonObject;
+    const on = schema.properties.element.properties.on as JsonObject;
+    const binding = on.properties.press.anyOf[0] as JsonObject;
+    expect(binding.properties.action).toEqual({ enum: ["go", "setState"] });
+  });
+
+  it("preserves validated on bindings", () => {
+    const catalog = eventCatalog();
+    const spec = {
+      root: "button",
+      elements: {
+        button: {
+          type: "Button",
+          props: { label: "Go" },
+          children: [],
+          on: {
+            press: [
+              { action: "go", params: { name: { $state: "/name" } } },
+              { action: "go" },
+            ],
+          },
+        },
+      },
+    };
+    const result = catalog.validate(spec);
+    expect(result.success).toBe(true);
+    expect(result.data).toEqual(spec);
+  });
+
+  it("rejects undeclared events, unknown actions, and malformed bindings", () => {
+    const catalog = eventCatalog();
+    const withOn = (on: unknown) => ({
+      root: "button",
+      elements: {
+        button: {
+          type: "Button",
+          props: { label: "Go" },
+          children: [],
+          on,
+        },
+      },
+    });
+    expect(catalog.validate(withOn(undefined)).success).toBe(true);
+    expect(catalog.validate(withOn({ click: { action: "go" } })).success).toBe(
+      false,
+    );
+    expect(
+      catalog.validate(withOn({ press: { action: "missing" } })).success,
+    ).toBe(false);
+    expect(catalog.validate(withOn({ press: {} })).success).toBe(false);
+    expect(
+      catalog.validate(
+        withOn({ press: { action: "go", onSuccess: { action: "missing" } } }),
+      ).success,
+    ).toBe(false);
+  });
+
+  it("keeps on open when no component declares events", () => {
+    const catalog = defineCatalog(testSchema, {
+      components: {
+        Text: {
+          props: z.object({ content: z.string() }),
+          description: "",
+        },
+      },
+      actions: { go: { description: "" } },
+    });
+    const spec = {
+      root: "text",
+      elements: {
+        text: {
+          type: "Text",
+          props: { content: "Hi" },
+          children: [],
+          on: { press: { action: "go" } },
+        },
+      },
+    };
+    expect(catalog.validate(spec).success).toBe(true);
+    const schema = catalog.jsonSchema() as JsonObject;
+    const on = schema.properties.elements.additionalProperties.properties
+      .on as JsonObject;
+    expect(on.type).toBe("object");
+    expect(on.additionalProperties).toBeDefined();
+  });
+
+  it("emits strict-compatible nullable event properties", () => {
+    const catalog = defineCatalog(flatEventSchema, {
+      components: {
+        Button: {
+          props: z.object({ label: z.string() }),
+          description: "",
+          events: ["press"],
+        },
+      },
+      actions: { go: { description: "" } },
+    });
+    const schema = catalog.jsonSchema({ strict: true }) as JsonObject;
+    expect(findPropertyNames(schema)).toBe(false);
+
+    const on = schema.properties.element.properties.on as JsonObject;
+    expect(on.anyOf[1]).toEqual({ type: "null" });
+    const onObject = on.anyOf[0] as JsonObject;
+    expect(onObject.additionalProperties).toBe(false);
+    expect(onObject.required).toEqual(["press"]);
+
+    const press = onObject.properties.press as JsonObject;
+    expect(press.anyOf[1]).toEqual({ type: "null" });
+    const eventValue = press.anyOf[0] as JsonObject;
+    expect(eventValue.anyOf[0].properties.action).toEqual({
+      enum: ["go", "setState"],
+    });
+    expect(eventValue.anyOf[1].type).toBe("array");
+  });
+
+  it("round-trips a strict eventsOf payload with null placeholders", () => {
+    const catalog = defineCatalog(flatEventSchema, {
+      components: {
+        Button: {
+          props: z.object({ label: z.string() }),
+          description: "",
+          events: ["press"],
+        },
+        Input: {
+          props: z.object({ value: z.string() }),
+          description: "",
+          events: ["change"],
+        },
+      },
+      actions: { go: { description: "" } },
+    });
+    const schema = catalog.jsonSchema({ strict: true }) as JsonObject;
+    const on = schema.properties.element.properties.on as JsonObject;
+    const onObject = on.anyOf[0] as JsonObject;
+    // Strict mode requires every declared event key, so unselected events are
+    // represented by null.
+    expect(onObject.required).toEqual(["press", "change"]);
+
+    const press = onObject.properties.press as JsonObject;
+    const eventValue = press.anyOf[0] as JsonObject;
+    const binding = eventValue.anyOf[0] as JsonObject;
+    // Optional binding fields become required nullable placeholders.
+    for (const field of [
+      "params",
+      "confirm",
+      "onSuccess",
+      "onError",
+      "preventDefault",
+    ]) {
+      expect(binding.required).toContain(field);
+      expect(binding.properties[field].anyOf).toContainEqual({ type: "null" });
+    }
+
+    // A payload matching that strict shape, as a structured-output client
+    // would send it.
+    const strictPayload = {
+      element: {
+        type: "Button",
+        props: { label: "Go" },
+        on: {
+          press: {
+            action: "go",
+            params: null,
+            confirm: null,
+            onSuccess: null,
+            onError: null,
+            preventDefault: null,
+          },
+          change: null,
+        },
+      },
+    };
+
+    const result = catalog.validate(strictPayload);
+    expect(result.success).toBe(true);
+    expect(result.data).toEqual({
+      element: {
+        type: "Button",
+        props: { label: "Go" },
+        on: { press: { action: "go" } },
+      },
+    });
+  });
+
+  it("round-trips a strict confirm with null optional fields", () => {
+    const catalog = defineCatalog(flatEventSchema, {
+      components: {
+        Button: {
+          props: z.object({ label: z.string() }),
+          description: "",
+          events: ["press"],
+        },
+      },
+      actions: { remove: { description: "" } },
+    });
+    const schema = catalog.jsonSchema({ strict: true }) as JsonObject;
+    const on = schema.properties.element.properties.on as JsonObject;
+    const eventValue = on.anyOf[0].properties.press.anyOf[0] as JsonObject;
+    const binding = eventValue.anyOf[0] as JsonObject;
+    const confirm = binding.properties.confirm as JsonObject;
+    // Optional dialog fields are required nullable placeholders in strict mode.
+    expect(confirm.anyOf[0].required).toEqual([
+      "title",
+      "message",
+      "confirmLabel",
+      "cancelLabel",
+      "variant",
+    ]);
+    for (const field of ["confirmLabel", "cancelLabel", "variant"]) {
+      expect(confirm.anyOf[0].properties[field].anyOf).toContainEqual({
+        type: "null",
+      });
+    }
+
+    // The strict shape as a structured-output client sends it, including the
+    // nullable placeholders of nested handler steps.
+    const strictPayload = {
+      element: {
+        type: "Button",
+        props: { label: "Delete" },
+        on: {
+          press: {
+            action: "remove",
+            params: null,
+            confirm: {
+              title: "Delete?",
+              message: "Sure?",
+              confirmLabel: null,
+              cancelLabel: null,
+              variant: null,
+            },
+            onSuccess: { action: "remove", params: null },
+            onError: [{ action: "remove", params: null }],
+            preventDefault: null,
+          },
+        },
+      },
+    };
+    expect(accepts(schema, strictPayload)).toBe(true);
+
+    const result = catalog.validate(strictPayload);
+    expect(result.success).toBe(true);
+    // Null placeholders are normalized away, keeping the dialog text.
+    expect(result.data).toEqual({
+      element: {
+        type: "Button",
+        props: { label: "Delete" },
+        on: {
+          press: {
+            action: "remove",
+            confirm: { title: "Delete?", message: "Sure?" },
+            onSuccess: { action: "remove" },
+            onError: [{ action: "remove" }],
+          },
+        },
+      },
+    });
+  });
+});
 
 describe("catalog.zodSchema", () => {
   it("returns a Zod schema that validates valid specs", () => {

@@ -505,7 +505,7 @@ function ReactiveElementRenderer({
   // container itself so a false gate hides the shell, not just the items.
   const repeatVisibility =
     element.repeat !== undefined && repeatScope == null
-      ? splitRepeatVisibility(element.visible)
+      ? splitRepeatVisibility(element.visible, directives)
       : { container: element.visible, itemFilter: undefined };
   const repeatItemFilter = repeatVisibility.itemFilter;
 
@@ -731,6 +731,8 @@ function ReactiveElementRenderer({
       loading={loading}
       fallback={fallback}
       itemFilter={repeatItemFilter}
+      functions={functions}
+      directives={directives}
       signatures={signatures}
     />
   ) : resolvedElement.children ? (
@@ -813,6 +815,8 @@ function RepeatChildren({
   fallback,
   signatures,
   itemFilter,
+  functions,
+  directives,
 }: {
   element: UIElement;
   spec: Spec;
@@ -821,6 +825,8 @@ function RepeatChildren({
   fallback?: ComponentRenderer;
   signatures: Record<string, number>;
   itemFilter?: UIElement["visible"];
+  functions?: Record<string, ComputedFunction>;
+  directives?: DirectiveRegistry;
 }) {
   const { state } = useStateStore();
   const { ctx } = useVisibility();
@@ -841,7 +847,9 @@ function RepeatChildren({
 
   // Per-item filter from the container's own $item/$index visible condition.
   // Original indices are preserved so item state paths still point at the
-  // right array entry.
+  // right array entry. The filter runs inside the item scope, so it receives
+  // the item's `repeatBasePath` (for `$bindItem`) plus the renderer's
+  // `$computed` functions and custom directives.
   const entries = items
     .map((itemValue, index) => ({ itemValue, index }))
     .filter(
@@ -851,6 +859,9 @@ function RepeatChildren({
           ...ctx,
           repeatItem: itemValue,
           repeatIndex: index,
+          repeatBasePath: resolveRepeatItemStatePath(statePath, index),
+          functions,
+          directives,
         }),
     );
 
@@ -905,7 +916,12 @@ function RepeatChildren({
 /**
  * Main renderer component
  */
-export function Renderer({ spec, registry, loading, fallback }: RendererProps) {
+export function Renderer({
+  spec,
+  registry,
+  loading,
+  fallback,
+}: RendererProps): React.ReactElement | null {
   const signatures = useElementSignatures(spec);
   if (!spec || !spec.root) {
     return null;
@@ -977,7 +993,7 @@ export function JSONUIProvider({
   directives,
   onStateChange,
   children,
-}: JSONUIProviderProps) {
+}: JSONUIProviderProps): React.ReactElement {
   const directiveRegistry = useMemo(
     () => (directives ? createDirectiveRegistry(directives) : undefined),
     [directives],
@@ -988,7 +1004,10 @@ export function JSONUIProvider({
       initialState={initialState}
       onStateChange={onStateChange}
     >
-      <VisibilityProvider>
+      <VisibilityProvider
+        functions={functions ?? EMPTY_FUNCTIONS}
+        directives={directiveRegistry}
+      >
         <ValidationProvider customFunctions={validationFunctions}>
           <ActionProvider handlers={handlers} navigate={navigate}>
             <FunctionsContext.Provider value={functions ?? EMPTY_FUNCTIONS}>
@@ -1303,7 +1322,10 @@ export function createRenderer<
         initialState={state}
         onStateChange={onStateChange}
       >
-        <VisibilityProvider>
+        <VisibilityProvider
+          functions={functions ?? EMPTY_FUNCTIONS}
+          directives={directiveRegistry}
+        >
           <ValidationProvider>
             <ActionProvider handlers={actionHandlers}>
               <FunctionsContext.Provider value={functions ?? EMPTY_FUNCTIONS}>

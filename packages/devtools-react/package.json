@@ -1,6 +1,6 @@
 {
   "name": "@json-render/devtools-react",
-  "version": "0.23.1",
+  "version": "0.23.2",
   "license": "Apache-2.0",
   "description": "React adapter for @json-render/devtools. Drop-in <JsonRenderDevtools /> component.",
   "keywords": [
@@ -54,6 +54,6 @@
     "typescript": "^5.4.5"
   },
   "peerDependencies": {
-    "react": "^19.2.3"
+    "react": "^18.0.0 || ^19.0.0"
   }
 }

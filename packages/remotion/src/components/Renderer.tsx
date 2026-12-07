@@ -107,7 +107,7 @@ interface RendererProps {
 export function Renderer({
   spec,
   components: customComponents,
-}: RendererProps) {
+}: RendererProps): React.ReactElement {
   // Merge standard + custom components (custom overrides standard)
   const components: ComponentRegistry = {
     ...standardComponents,

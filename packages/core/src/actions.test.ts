@@ -1,11 +1,14 @@
 import { describe, it, expect, vi } from "vitest";
 import {
+  DEFAULT_MAX_ACTION_STEPS,
   resolveAction,
   executeAction,
   interpolateString,
   actionBinding,
+  ActionBindingSchema,
   ActionOnSuccessSchema,
   ActionOnErrorSchema,
+  type ActionBinding,
 } from "./actions";
 import { findFormValue } from "./types";
 
@@ -24,6 +27,54 @@ describe("onSuccess/onError schemas", () => {
       params: { message: "Failed" },
     });
     expect(parsed).toEqual({ action: "toast", params: { message: "Failed" } });
+  });
+
+  it("parses an array of onSuccess steps", () => {
+    const steps = [
+      { set: { "/isLoading": false } },
+      { action: "toast", params: { message: "Saved" } },
+      { navigate: "/done" },
+    ];
+
+    expect(ActionOnSuccessSchema.parse(steps)).toEqual(steps);
+  });
+
+  it("parses an array of onError steps", () => {
+    const steps = [
+      { set: { "/page": 1, "/isLoading": false } },
+      { action: "toast", params: { message: "Failed" } },
+    ];
+
+    expect(ActionOnErrorSchema.parse(steps)).toEqual(steps);
+  });
+
+  it("rejects a malformed step inside an onSuccess array", () => {
+    expect(() =>
+      ActionOnSuccessSchema.parse([
+        { set: { "/isLoading": false } },
+        { foo: 1 },
+      ]),
+    ).toThrow();
+  });
+
+  it("rejects a malformed step inside an onError array", () => {
+    expect(() =>
+      ActionOnErrorSchema.parse([{ set: { "/isLoading": false } }, { foo: 1 }]),
+    ).toThrow();
+  });
+
+  it("parses a binding whose onSuccess and onError are step arrays", () => {
+    const parsed = ActionBindingSchema.parse({
+      action: "save",
+      onSuccess: [{ set: { "/isLoading": false } }, { navigate: "/done" }],
+      onError: [{ set: { "/error": "$error.message" } }],
+    });
+
+    expect(parsed.onSuccess).toEqual([
+      { set: { "/isLoading": false } },
+      { navigate: "/done" },
+    ]);
+    expect(parsed.onError).toEqual([{ set: { "/error": "$error.message" } }]);
   });
 });
 
@@ -274,6 +325,376 @@ describe("executeAction", () => {
       action: "toast",
       params: { message: "Save failed" },
     });
+  });
+
+  it("stops a handler list at the execution step budget", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const setState = vi.fn();
+
+    await executeAction({
+      action: {
+        action: "save",
+        params: {},
+        onSuccess: Array.from({ length: 5000 }, () => ({
+          set: { "/isLoading": false },
+        })),
+      },
+      handler: vi.fn().mockResolvedValue(undefined),
+      setState,
+      maxSteps: 8,
+    });
+
+    expect(setState).toHaveBeenCalledTimes(8);
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  it("stops an error handler list at the execution step budget", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const setState = vi.fn();
+
+    await executeAction({
+      action: {
+        action: "save",
+        params: {},
+        onError: Array.from({ length: 5000 }, () => ({
+          set: { "/error": "$error.message" },
+        })),
+      },
+      handler: vi.fn().mockRejectedValue(new Error("boom")),
+      setState,
+      maxSteps: 4,
+    });
+
+    expect(setState).toHaveBeenCalledTimes(4);
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  it("stops a handler list at the default step budget", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const setState = vi.fn();
+
+    await executeAction({
+      action: {
+        action: "save",
+        params: {},
+        onSuccess: Array.from({ length: 5000 }, () => ({
+          set: { "/isLoading": false },
+        })),
+      },
+      handler: vi.fn().mockResolvedValue(undefined),
+      setState,
+    });
+
+    expect(setState).toHaveBeenCalledTimes(DEFAULT_MAX_ACTION_STEPS);
+    warn.mockRestore();
+  });
+
+  it("shares one step budget with nested success handlers", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const handler = vi.fn().mockResolvedValue(undefined);
+    const setState = vi.fn();
+    // Resolving each chained step, the way a provider does, keeps the budget of
+    // the execution that dispatched it.
+    const run = (binding: ActionBinding): Promise<void> =>
+      executeAction({
+        action: resolveAction(binding, {}),
+        handler,
+        setState,
+        executeAction: run,
+      });
+
+    // A branching tree: with a budget per execution, the leaves alone would run
+    // far more steps than the cap allows.
+    function node(depth: number): ActionBinding {
+      if (depth === 0) return { action: "leaf", params: {} };
+      return {
+        action: `node-${depth}`,
+        params: {},
+        onSuccess: [
+          { set: { [`/n${depth}`]: true } },
+          { ...node(depth - 1) },
+          { ...node(depth - 1) },
+        ] as ActionBinding["onSuccess"],
+      };
+    }
+
+    await run(node(6));
+
+    // Every executed step is a set step or a chained action, which calls the
+    // handler once. The root handler is not a step.
+    expect(setState.mock.calls.length + handler.mock.calls.length - 1).toBe(
+      DEFAULT_MAX_ACTION_STEPS,
+    );
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  it("shares one step budget with nested error handlers", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const setState = vi.fn();
+    const handler = vi.fn(async (params: Record<string, unknown>) => {
+      if (params.fail) throw new Error("boom");
+    });
+    const run = (binding: ActionBinding): Promise<void> =>
+      executeAction({
+        action: resolveAction(binding, {}),
+        handler,
+        setState,
+        executeAction: run,
+      });
+
+    const inner = {
+      action: "save",
+      params: { fail: true },
+      onSuccess: Array.from({ length: 200 }, () => ({
+        set: { "/ok": true },
+      })),
+      onError: Array.from({ length: 200 }, () => ({
+        set: { "/error": true },
+      })),
+    } as unknown as ActionBinding;
+
+    await run({
+      action: "outer",
+      params: {},
+      onSuccess: [inner] as ActionBinding["onSuccess"],
+    });
+
+    // The chained step takes one step, the remaining error steps take the rest.
+    expect(setState).toHaveBeenCalledTimes(DEFAULT_MAX_ACTION_STEPS - 1);
+    expect(setState).toHaveBeenCalledWith("/error", true);
+    expect(setState).not.toHaveBeenCalledWith("/ok", true);
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  it.each([0, -1])("runs no steps when maxSteps is %i", async (maxSteps) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const setState = vi.fn();
+    const executeActionFn = vi.fn();
+
+    await executeAction({
+      action: {
+        action: "save",
+        params: {},
+        onSuccess: [{ set: { "/done": true } }],
+      },
+      handler: vi.fn().mockResolvedValue(undefined),
+      setState,
+      executeAction: executeActionFn,
+      maxSteps,
+    });
+    await executeAction({
+      action: {
+        action: "save",
+        params: {},
+        onError: [{ set: { "/error": true } }],
+      },
+      handler: vi.fn().mockRejectedValue(new Error("boom")),
+      setState,
+      executeAction: executeActionFn,
+      maxSteps,
+    });
+
+    expect(setState).not.toHaveBeenCalled();
+    expect(executeActionFn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it("keeps a chained budget at one warning per chain", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const setState = vi.fn();
+    const run = (binding: ActionBinding): Promise<void> =>
+      executeAction({
+        action: resolveAction(binding, {}),
+        handler: vi.fn().mockResolvedValue(undefined),
+        setState,
+        executeAction: run,
+      });
+
+    const inner = {
+      action: "inner",
+      params: {},
+      onSuccess: Array.from({ length: 100 }, () => ({ set: { "/x": true } })),
+    } as unknown as ActionBinding;
+
+    await run({ action: "outer", params: {}, onSuccess: [inner] });
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  it("runs an array of onSuccess steps in order", async () => {
+    const calls: string[] = [];
+    const setState = vi.fn((path: string) => calls.push(`set:${path}`));
+    const navigate = vi.fn((path: string) => calls.push(`nav:${path}`));
+    const executeActionFn = vi.fn(async (binding: ActionBinding) => {
+      calls.push(`action:${binding.action}`);
+    });
+
+    await executeAction({
+      action: {
+        action: "save",
+        params: {},
+        onSuccess: [
+          { set: { "/isLoading": false } },
+          { action: "toast", params: { message: "Saved" } },
+          { navigate: "/done" },
+        ],
+      },
+      handler: vi.fn().mockResolvedValue(undefined),
+      setState,
+      navigate,
+      executeAction: executeActionFn,
+    });
+
+    expect(calls).toEqual(["set:/isLoading", "action:toast", "nav:/done"]);
+  });
+
+  it("awaits each async onSuccess step before running the next", async () => {
+    const order: string[] = [];
+    let resolveSlow!: () => void;
+    const slowDone = new Promise<void>((resolve) => {
+      resolveSlow = resolve;
+    });
+    const executeActionFn = vi.fn(async (binding: ActionBinding) => {
+      if (binding.action === "slow") {
+        await slowDone;
+        order.push("slow");
+      }
+    });
+    const setState = vi.fn(() => order.push("set"));
+
+    const promise = executeAction({
+      action: {
+        action: "save",
+        params: {},
+        onSuccess: [{ action: "slow" }, { set: { "/after": true } }],
+      },
+      handler: vi.fn().mockResolvedValue(undefined),
+      setState,
+      executeAction: executeActionFn,
+    });
+
+    expect(order).toEqual([]);
+    resolveSlow();
+    await promise;
+    expect(order).toEqual(["slow", "set"]);
+  });
+
+  it("runs an array of onError steps in order with $error.message", async () => {
+    const calls: Array<[string, unknown]> = [];
+    const setState = vi.fn((path: string, value: unknown) => {
+      calls.push([path, value]);
+    });
+    const executeActionFn = vi.fn(async () => {});
+
+    await executeAction({
+      action: {
+        action: "save",
+        params: {},
+        onError: [
+          { set: { "/page": 1, "/message": "$error.message" } },
+          { action: "toast", params: { message: "Failed" } },
+        ],
+      },
+      handler: vi.fn().mockRejectedValue(new Error("boom")),
+      setState,
+      executeAction: executeActionFn,
+    });
+
+    expect(calls).toEqual([
+      ["/page", 1],
+      ["/message", "boom"],
+    ]);
+    expect(executeActionFn).toHaveBeenCalledWith({
+      action: "toast",
+      params: { message: "Failed" },
+    });
+  });
+
+  it("stops the onSuccess sequence when a step throws and runs onError", async () => {
+    const calls: string[] = [];
+    const setState = vi.fn((path: string, value: unknown) => {
+      calls.push(`set:${path}=${String(value)}`);
+    });
+    const executeActionFn = vi.fn(async (binding: ActionBinding) => {
+      calls.push(`action:${binding.action}`);
+      if (binding.action === "toast") {
+        throw new Error("toast failed");
+      }
+    });
+
+    await executeAction({
+      action: {
+        action: "save",
+        params: {},
+        onSuccess: [
+          { set: { "/isLoading": false } },
+          { action: "toast" },
+          { set: { "/saved": true } },
+        ],
+        onError: [{ set: { "/error": "$error.message" } }],
+      },
+      handler: vi.fn().mockResolvedValue(undefined),
+      setState,
+      executeAction: executeActionFn,
+    });
+
+    expect(calls).toEqual([
+      "set:/isLoading=false",
+      "action:toast",
+      "set:/error=toast failed",
+    ]);
+  });
+
+  it("runs nested step arrays through chained actions", async () => {
+    const calls: string[] = [];
+    const setState = vi.fn((path: string) => calls.push(`set:${path}`));
+    const navigate = vi.fn((path: string) => calls.push(`nav:${path}`));
+    const run = (binding: ActionBinding): Promise<void> =>
+      executeAction({
+        action: binding,
+        handler: vi.fn().mockResolvedValue(undefined),
+        setState,
+        navigate,
+        executeAction: run,
+      });
+
+    const inner: ActionBinding = {
+      action: "inner",
+      params: {},
+      onSuccess: [{ set: { "/b": 2 } }, { navigate: "/done" }],
+    };
+
+    await run({
+      action: "outer",
+      params: {},
+      onSuccess: [{ set: { "/a": 1 } }, inner],
+    });
+
+    expect(calls).toEqual(["set:/a", "set:/b", "nav:/done"]);
+  });
+
+  it("propagates an error thrown by an onError step", async () => {
+    const setState = vi.fn();
+
+    await expect(
+      executeAction({
+        action: {
+          action: "save",
+          params: {},
+          onError: [{ set: { "/isLoading": false } }, { action: "toast" }],
+        },
+        handler: vi.fn().mockRejectedValue(new Error("save failed")),
+        setState,
+        executeAction: vi.fn().mockRejectedValue(new Error("toast failed")),
+      }),
+    ).rejects.toThrow("toast failed");
+
+    expect(setState).toHaveBeenCalledWith("/isLoading", false);
   });
 
   it("re-throws error when no onError handler", async () => {

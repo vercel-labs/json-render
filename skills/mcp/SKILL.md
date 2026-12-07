@@ -24,7 +24,7 @@ const catalog = defineCatalog(schema, {
   actions: {},
 });
 
-const server = createMcpApp({
+const server = await createMcpApp({
   name: "My App",
   version: "1.0.0",
   catalog,
@@ -55,7 +55,7 @@ function McpAppView({ registry }) {
 ## Architecture
 
 1. `createMcpApp()` creates an `McpServer` that registers a `render-ui` tool and a `ui://` HTML resource
-2. The tool description includes the catalog prompt so the LLM knows how to generate valid specs
+2. The tool is registered with a catalog-derived `inputSchema` (components, props, events, actions, visibility) and a concise description of the spec format; invalid specs return `isError: true` with validation messages
 3. The HTML resource is a Vite-bundled single-file React app with json-render renderers
 4. Inside the iframe, `useJsonRenderApp()` connects to the host via `postMessage` and renders specs
 

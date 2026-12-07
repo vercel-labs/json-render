@@ -1,6 +1,6 @@
 {
   "name": "@json-render/mcp",
-  "version": "0.23.1",
+  "version": "0.23.2",
   "license": "Apache-2.0",
   "description": "MCP Apps integration for @json-render/core. Serve json-render UIs as interactive MCP Apps in Claude, ChatGPT, Cursor, and VS Code.",
   "keywords": [
@@ -34,7 +34,6 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
       "import": "./dist/index.mjs",
       "require": "./dist/index.js"
     },
@@ -47,6 +46,31 @@
       "types": "./dist/build-app-html-entry.d.ts",
       "import": "./dist/build-app-html-entry.mjs",
       "require": "./dist/build-app-html-entry.js"
+    },
+    "./tasks": {
+      "types": "./dist/tasks.d.ts",
+      "import": "./dist/tasks.mjs",
+      "require": "./dist/tasks.js"
+    },
+    "./elicitation": {
+      "types": "./dist/elicitation.d.ts",
+      "import": "./dist/elicitation.mjs",
+      "require": "./dist/elicitation.js"
+    },
+    "./events": {
+      "types": "./dist/events.d.ts",
+      "import": "./dist/events.mjs",
+      "require": "./dist/events.js"
+    },
+    "./webmcp": {
+      "import": {
+        "types": "./dist/webmcp.d.mts",
+        "default": "./dist/webmcp.mjs"
+      },
+      "require": {
+        "types": "./dist/webmcp.d.ts",
+        "default": "./dist/webmcp.js"
+      }
     }
   },
   "files": [
@@ -55,6 +79,7 @@
   "scripts": {
     "build": "tsup",
     "dev": "tsup --watch",
+    "check-types": "tsc --noEmit",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -66,11 +91,13 @@
     "@internal/typescript-config": "workspace:*",
     "@types/react": "19.2.3",
     "tsup": "^8.0.2",
-    "typescript": "^5.4.5"
+    "typescript": "^5.4.5",
+    "zod": "^4.3.6"
   },
   "peerDependencies": {
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react": "^18.0.0 || ^19.0.0",
+    "react-dom": "^18.0.0 || ^19.0.0",
+    "zod": "^4.0.0"
   },
   "peerDependenciesMeta": {
     "react": {

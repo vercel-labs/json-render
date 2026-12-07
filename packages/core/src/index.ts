@@ -12,6 +12,8 @@ export type {
   StateCondition,
   ItemCondition,
   IndexCondition,
+  ValueCondition,
+  ComparisonValue,
   SingleCondition,
   AndCondition,
   OrCondition,
@@ -27,6 +29,11 @@ export type {
   // Mixed stream types (chat + GenUI)
   MixedStreamCallbacks,
   MixedStreamParser,
+  // Splitting a complete text into the segments the transform streams
+  SpecTextSegment,
+  SpecPatchSegment,
+  SpecSegment,
+  SplitSpecTextResult,
   // AI SDK stream transform
   StreamChunk,
   SpecDataPart,
@@ -54,6 +61,8 @@ export {
   createSpecStreamCompiler,
   // Mixed stream parser (chat + GenUI)
   createMixedStreamParser,
+  // Whole-text split that matches what the transform streams
+  splitSpecText,
   // AI SDK stream transform
   createJsonRenderTransform,
   pipeJsonRender,
@@ -107,10 +116,13 @@ export type {
   Action,
   ActionConfirm,
   ActionOnSuccess,
+  ActionOnSuccessStep,
   ActionOnError,
+  ActionOnErrorStep,
   ActionHandler,
   ActionDefinition,
   ResolvedAction,
+  ActionStepBudget,
   ActionExecutionContext,
 } from "./actions";
 
@@ -135,12 +147,15 @@ export {
 } from "./devtools-flag";
 
 export {
+  DEFAULT_MAX_ACTION_STEPS,
   ActionBindingSchema,
   /** @deprecated Use ActionBindingSchema instead */
   ActionSchema,
   ActionConfirmSchema,
   ActionOnSuccessSchema,
+  ActionOnSuccessStepSchema,
   ActionOnErrorSchema,
+  ActionOnErrorStepSchema,
   resolveAction,
   executeAction,
   interpolateString,
@@ -198,6 +213,7 @@ export type {
   JsonSchemaOptions,
   PromptOptions,
   PromptContext,
+  ValidateOptions,
   SpecValidationResult,
   InferCatalogInput,
   InferSpec,

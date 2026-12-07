@@ -1,7 +1,15 @@
 import { defineConfig } from "tsup";
 
 export default defineConfig({
-  entry: ["src/index.ts", "src/app.ts", "src/build-app-html-entry.ts"],
+  entry: [
+    "src/index.ts",
+    "src/app.ts",
+    "src/build-app-html-entry.ts",
+    "src/tasks.ts",
+    "src/elicitation.ts",
+    "src/events.ts",
+    "src/webmcp.ts",
+  ],
   format: ["cjs", "esm"],
   dts: true,
   sourcemap: true,
@@ -9,6 +17,7 @@ export default defineConfig({
   external: [
     "react",
     "react-dom",
+    "zod",
     "@json-render/core",
     "@json-render/react",
     "@modelcontextprotocol/sdk",

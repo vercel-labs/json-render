@@ -53,6 +53,33 @@ export interface NextAppProviderProps {
  * }
  * ```
  */
+const SAFE_ROUTE_BASE = "https://json-render.invalid";
+
+/**
+ * Normalize an in-app route href to a safe same-origin path, rejecting
+ * executable schemes, external origins, backslashes, and control characters.
+ */
+export function normalizeSafeRouteHref(href: unknown): string | null {
+  if (typeof href !== "string") return null;
+  const trimmed = href.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f\\]/.test(trimmed)) return null;
+  if (trimmed.startsWith("?") || trimmed.startsWith("#")) return trimmed;
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return null;
+  try {
+    const url = new URL(trimmed, SAFE_ROUTE_BASE);
+    if (
+      url.origin !== SAFE_ROUTE_BASE ||
+      !url.pathname.startsWith("/") ||
+      url.pathname.startsWith("//")
+    ) {
+      return null;
+    }
+    return `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return null;
+  }
+}
+
 export function NextAppProvider({
   registry,
   handlers,
@@ -60,7 +87,10 @@ export function NextAppProvider({
 }: NextAppProviderProps) {
   const router = useRouter();
   const navigate = React.useCallback(
-    (href: string) => router.push(href),
+    (href: string) => {
+      const safeHref = normalizeSafeRouteHref(href);
+      if (safeHref) router.push(safeHref);
+    },
     [router],
   );
 

@@ -1,41 +1,103 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { Catalog, Spec } from "@json-render/core";
+import { formatSpecIssues, validateSpec } from "@json-render/core";
+import {
+  buildMcpSpecSchema,
+  type BuiltCatalogSpecSchema,
+} from "./spec-schema.js";
 import type {
   CreateMcpAppOptions,
   RegisterToolOptions,
   RegisterResourceOptions,
 } from "./types.js";
 
-const RESOURCE_MIME_TYPE = "text/html;profile=mcp-app";
+interface CompiledTool {
+  built: BuiltCatalogSpecSchema;
+  description: string;
+}
 
-/**
- * Dynamically import the ext-apps server helpers to avoid CJS/ESM type
- * mismatches at compile time while still getting the proper runtime
- * `_meta.ui` normalization that hosts require.
- */
+const compiledTools = new WeakMap<Catalog, CompiledTool>();
+
+function compileCatalogTool(catalog: Catalog): CompiledTool {
+  const cached = compiledTools.get(catalog);
+  if (cached) return cached;
+  const built = buildMcpSpecSchema(catalog);
+  const compiled = {
+    built,
+    description: buildToolDescription(catalog, built),
+  };
+  compiledTools.set(catalog, compiled);
+  return compiled;
+}
+
+function buildToolDescription(
+  catalog: Catalog,
+  built: BuiltCatalogSpecSchema,
+): string {
+  if (built.kind === "custom") {
+    return `Render an interactive UI. The spec argument must be a json-render spec conforming to the catalog.\n\n${catalog.prompt()}`;
+  }
+  const parts = [
+    "`spec` is a flat UI tree `{ root, elements, state? }`. `root` is the root key in `elements`; every key in `children` or `slots` must exist in `elements`. Use only components, props, and actions from `inputSchema`.",
+    "State: provide top-level `state` with realistic data whenever props read state or `repeat` iterates arrays.",
+    'Dynamic props: `{"$state":"/path"}` reads state; `{"$bindState":"/path"}` two-way binds inputs; `{"$item":"field"}`, `{"$index":true}`, `{"$bindItem":"field"}` read/bind in `repeat`; `{"$template":"...${/path}"}` interpolates; `{"$cond":<cond>,"$then":<v1>,"$else":<v2>}` branches.' +
+      (built.hasFunctions
+        ? ' `{"$computed":"fn","args":{...}}` calls a function.'
+        : ""),
+    'Repeat: top-level `repeat` (`{"statePath":"/items","key":"id"}`) on a container (never in `props`) repeats `children` per item; nested repeats use `{"statePath":{"$item":"field"}}`.',
+    'Visibility: top-level `visible` (never in `props`) accepts `true`/`false`, `{"$state":"/path","eq":...}`, `$item`, `$index`, `$value`, comparison ops (`eq`/`neq`/`gt`/`gte`/`lt`/`lte`, optional `"not":true`), an array (AND), or `{"$and":[...]}`/`{"$or":[...]}`.',
+  ];
+  if (built.supportsSlots) {
+    parts.push(
+      "Slots: `children` is the default slot; top-level `slots` fills named slots.",
+    );
+  }
+  if (built.supportsActions) {
+    const list = built.actionNames.length
+      ? ` Available actions: ${built.actionNames.join(", ")}.`
+      : "";
+    parts.push(
+      `Events: top-level \`on\` maps component events to action binding(s); top-level \`watch\` maps state paths to bindings on change.${list}`,
+    );
+  }
+  return parts.join("\n\n");
+}
+
+type SpecEvaluation =
+  | { status: "valid"; spec: unknown }
+  | { status: "invalid"; message: string };
+
+function evaluateToolSpec(
+  built: BuiltCatalogSpecSchema,
+  parsedSpec: unknown,
+): SpecEvaluation {
+  if (built.kind === "custom") {
+    return { status: "valid", spec: parsedSpec };
+  }
+  const structural = validateSpec(parsedSpec as Spec);
+  if (!structural.valid) {
+    return { status: "invalid", message: formatSpecIssues(structural.issues) };
+  }
+  return { status: "valid", spec: parsedSpec };
+}
+
 async function getExtApps() {
-  const mod = await import("@modelcontextprotocol/ext-apps/server");
-  return mod;
+  return import("@modelcontextprotocol/ext-apps/server");
 }
 
 /**
  * Register a json-render tool on an existing MCP server.
  *
- * Uses `registerAppTool` from `@modelcontextprotocol/ext-apps/server`
- * so that MCP Apps-capable hosts (Claude, VS Code, Cursor, ChatGPT)
- * see the `_meta.ui.resourceUri` in the tool listing and know to
- * fetch and render the `ui://` resource as an interactive iframe.
- *
- * The tool accepts a json-render spec as input and returns it as text
- * content, which the iframe receives via `ontoolresult`.
+ * Builds the tool input schema from the catalog and returns `isError: true`
+ * when schema or structural spec validation fails.
  */
 export async function registerJsonRenderTool(
   server: McpServer,
   options: RegisterToolOptions,
 ): Promise<void> {
   const { catalog, name, title, description, resourceUri } = options;
+  const compiled = compileCatalogTool(catalog);
   const { registerAppTool } = await getExtApps();
-
-  const specZodSchema = catalog.zodSchema();
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   (registerAppTool as any)(
@@ -43,32 +105,28 @@ export async function registerJsonRenderTool(
     name,
     {
       title,
-      description,
-      inputSchema: { spec: specZodSchema },
+      description: description ?? compiled.description,
+      inputSchema: { spec: compiled.built.schema },
       _meta: { ui: { resourceUri } },
     },
     async (args: { spec?: unknown }) => {
-      const spec = args.spec;
-      const validation = catalog.validate(spec);
-      const validSpec = validation.success ? validation.data : spec;
-
-      return {
-        content: [
-          {
-            type: "text" as const,
-            text: JSON.stringify(validSpec),
-          },
-        ],
-      };
+      const outcome = evaluateToolSpec(compiled.built, args.spec);
+      return outcome.status === "invalid"
+        ? {
+            isError: true,
+            content: [{ type: "text" as const, text: outcome.message }],
+          }
+        : {
+            content: [
+              { type: "text" as const, text: JSON.stringify(outcome.spec) },
+            ],
+          };
     },
   );
 }
 
 /**
  * Register a json-render UI resource on an existing MCP server.
- *
- * The resource serves the self-contained HTML page that renders
- * json-render specs received from tool results.
  */
 export async function registerJsonRenderResource(
   server: McpServer,
@@ -107,51 +165,23 @@ export async function registerJsonRenderResource(
 /**
  * Create a fully-configured MCP server that serves a json-render catalog
  * as an MCP App.
- *
- * This is the main entry point for most users. It creates an `McpServer`,
- * registers the render tool and UI resource, and returns the server
- * ready for transport connection.
- *
- * @example
- * ```ts
- * import { createMcpApp } from "@json-render/mcp";
- *
- * const server = createMcpApp({
- *   name: "My Dashboard",
- *   version: "1.0.0",
- *   catalog: myCatalog,
- *   html: myBundledHtml,
- * });
- *
- * // Connect via stdio
- * import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
- * await server.connect(new StdioServerTransport());
- * ```
  */
 export async function createMcpApp(
   options: CreateMcpAppOptions,
 ): Promise<McpServer> {
   const { name, version, catalog, html, tool } = options;
-
   const toolName = tool?.name ?? "render-ui";
   const toolTitle = tool?.title ?? "Render UI";
   const resourceUri = `ui://${toolName}/view.html`;
-
-  const catalogPrompt = catalog.prompt();
-  const toolDescription =
-    tool?.description ??
-    `Render an interactive UI. The spec argument must be a json-render spec conforming to the catalog.\n\n${catalogPrompt}`;
-
   const server = new McpServer({ name, version });
 
   await registerJsonRenderTool(server, {
     catalog,
     name: toolName,
     title: toolTitle,
-    description: toolDescription,
+    description: tool?.description,
     resourceUri,
   });
-
   await registerJsonRenderResource(server, { resourceUri, html });
 
   return server;
