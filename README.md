@@ -43,6 +43,7 @@ Each renderer turns a spec constrained to a catalog into output for one platform
 | `@json-render/react-email` | React Email renderer for HTML and plain-text emails |
 | `@json-render/chat` | Chat SDK renderer for Slack, Teams, Discord, and Google Chat cards |
 | `@json-render/ink` | Ink terminal renderer with built-in components for interactive TUIs |
+| `@json-render/tui` | Native-compilable TUI renderer built on Vercel Labs `tui` and `tui/agent` |
 | `@json-render/image` | Image renderer for SVG and PNG output via Satori (OG images, social cards) |
 | `@json-render/directives` | Prebuilt directives: `$format`, `$math`, `$concat`, `$count`, `$truncate`, `$pluralize`, `$join`, and `$t` (i18n) |
 | `@json-render/codegen` | Utilities for generating code from json-render UI trees |

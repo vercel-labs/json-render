@@ -98,6 +98,13 @@ All renderers share the same workflow:
       </td>
       <td>Terminal UI (via Ink)</td>
     </tr>
+    <tr>
+      <td>TUI</td>
+      <td>
+        <code>@json-render/tui</code>
+      </td>
+      <td>Native terminal UI (via Vercel Labs tui)</td>
+    </tr>
   </tbody>
 </table>
 
@@ -329,6 +336,21 @@ const { registry } = defineRegistry(catalog, { components: {} });
 ```
 
 See the [@json-render/ink API reference](/docs/api/ink) for details.
+
+## TUI (Native Terminal)
+
+Render specs with [Vercel Labs `tui`](https://tui-sdk.dev) as immediate-mode terminal widgets, then run the same file on Node.js or compile it to a native executable with `scriptc`. Standard components cover layout, input, dialogs, diffs, meters, charts, and canvas drawing, and custom renderers merge in through the `components` option.
+
+```typescript
+import { runTui } from "@json-render/tui";
+
+const app = runTui({ spec });
+const outcome = await app.done();
+```
+
+TUI owns the session lifecycle: spec streaming, state, actions, confirmations, and exit results. It also exposes the running app over MCP through `tui/agent`. Ink renders React components, while TUI draws the terminal directly; use TUI when you need a compiled binary or agent access.
+
+See the [@json-render/tui API reference](/docs/api/tui) for details.
 
 ## Custom Renderers
 

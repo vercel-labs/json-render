@@ -1,0 +1,305 @@
+---
+title: "@json-render/tui"
+---
+
+Native-compilable terminal renderer powered by [Vercel Labs `tui`](https://tui-sdk.dev). It renders a JSON spec with immediate-mode terminal components, owns spec streaming and session state, and exposes the running app to agents through `tui/agent`.
+
+## Installation
+
+<PackageInstall packages="@json-render/core @json-render/tui tui zod" />
+
+Peer dependencies: `tui ^0.2.1` and `zod ^4.0.0`. Node.js 24 or later is required.
+
+## Quick start
+
+Create a catalog with the standard components. Built-in actions are declared on `schema.builtInActions`, so pass `actions: {}` unless you add custom ones:
+
+```typescript
+import { defineCatalog } from "@json-render/core";
+import { schema } from "@json-render/tui/schema";
+import { standardComponentDefinitions } from "@json-render/tui/catalog";
+import { runTui } from "@json-render/tui";
+
+export const catalog = defineCatalog(schema, {
+  components: standardComponentDefinitions,
+  actions: {},
+});
+
+const app = runTui({
+  spec: {
+    root: "root",
+    elements: {
+      root: {
+        type: "Stack",
+        props: { direction: "vertical", gap: 1, padding: 1, border: "rounded", title: "Build status" },
+        children: ["status", "close"],
+      },
+      status: { type: "Text", props: { content: "3 checks passed, 0 failed.", tone: "success" }, children: [] },
+      close: { type: "Button", props: { label: "Close", tone: "primary" }, on: { press: { action: "exit", params: { code: 0 } } }, children: [] },
+    },
+  },
+});
+
+const outcome = await app.done();
+```
+
+`runTui` calls `tui.stop()` when the session closes, so `done()` resolves a `SessionOutcome` with `exitCode`, `result`, and the final `state`. Ctrl+C closes the session too.
+
+## Standard components
+
+The catalog includes 16 components. Each definition declares its props, slots, description, and `events`.
+
+<table>
+<thead>
+<tr><th>Component</th><th>Props</th><th>Events</th><th>Description</th></tr>
+</thead>
+<tbody>
+<tr><td><code>Stack</code></td><td><code>direction</code>, <code>gap</code>, <code>padding</code>, <code>border</code>, <code>title</code>, <code>tone</code>, <code>bg</code>, <code>size</code></td><td>none</td><td>Layout container. <code>direction</code> is <code>vertical</code> or <code>horizontal</code>. <code>padding</code> is a number or a two-number tuple. Slot: <code>default</code>.</td></tr>
+<tr><td><code>Text</code></td><td><code>content</code>, <code>tone</code>, <code>bold</code>, <code>dim</code>, <code>italic</code>, <code>underline</code>, <code>strikethrough</code>, <code>fg</code>, <code>bg</code>, <code>link</code>, <code>wrap</code>, <code>highlightQuery</code>, <code>size</code></td><td>none</td><td>Styled text with optional wrapping and query highlighting.</td></tr>
+<tr><td><code>Markdown</code></td><td><code>content</code>, <code>size</code></td><td>none</td><td>Markdown-rendered content.</td></tr>
+<tr><td><code>Listbox</code></td><td><code>items</code>, <code>value</code>, <code>highlighted</code>, <code>loop</code>, <code>activation</code>, <code>label</code>, <code>agent</code>, <code>size</code></td><td><code>change</code>, <code>select</code>, <code>highlight</code></td><td>Select one item from a list.</td></tr>
+<tr><td><code>Table</code></td><td><code>columns</code>, <code>rows</code>, <code>value</code>, <code>highlighted</code>, <code>loop</code>, <code>label</code>, <code>agent</code>, <code>size</code></td><td><code>change</code>, <code>select</code>, <code>highlight</code></td><td>Selectable tabular data.</td></tr>
+<tr><td><code>Dialog</code></td><td><code>open</code>, <code>title</code>, <code>dismissible</code>, <code>width</code>, <code>height</code>, <code>label</code>, <code>agent</code></td><td><code>open</code>, <code>close</code></td><td>Floating modal that does not take layout space. Slot: <code>default</code>.</td></tr>
+<tr><td><code>Input</code></td><td><code>value</code>, <code>placeholder</code>, <code>label</code>, <code>agent</code>, <code>size</code></td><td><code>change</code>, <code>submit</code></td><td>Single-line text input.</td></tr>
+<tr><td><code>Textarea</code></td><td><code>value</code>, <code>placeholder</code>, <code>submitShortcut</code>, <code>label</code>, <code>agent</code>, <code>size</code></td><td><code>change</code>, <code>submit</code></td><td>Multi-line text input. <code>submitShortcut</code> is <code>enter</code> or <code>mod+enter</code>.</td></tr>
+<tr><td><code>CheckboxGroup</code></td><td><code>items</code>, <code>value</code>, <code>highlighted</code>, <code>loop</code>, <code>label</code>, <code>agent</code>, <code>size</code></td><td><code>change</code>, <code>highlight</code>, <code>submit</code></td><td>Select one or more options.</td></tr>
+<tr><td><code>Tabs</code></td><td><code>items</code>, <code>value</code>, <code>loop</code>, <code>label</code>, <code>agent</code>, <code>size</code></td><td><code>change</code></td><td>Tab bar that shows the active child: the one whose key or <code>props.tab</code> matches <code>value</code>, or the child at the active item's index. Slot: <code>default</code>.</td></tr>
+<tr><td><code>ScrollArea</code></td><td><code>lines</code>, <code>content</code>, <code>mode</code>, <code>offset</code>, <code>stickToEnd</code>, <code>highlightQuery</code>, <code>label</code>, <code>agent</code>, <code>size</code></td><td>none</td><td>Scrollable plain text, markdown, or diff viewer. <code>mode</code> is <code>plain</code>, <code>markdown</code>, or <code>diff</code>.</td></tr>
+<tr><td><code>Button</code></td><td><code>label</code>, <code>tone</code>, <code>disabled</code>, <code>agent</code>, <code>size</code></td><td><code>press</code></td><td>Focusable button that emits <code>press</code>.</td></tr>
+<tr><td><code>Meter</code></td><td><code>value</code>, <code>label</code>, <code>tone</code>, <code>trackTone</code>, <code>size</code></td><td>none</td><td>Progress meter.</td></tr>
+<tr><td><code>Sparkline</code></td><td><code>values</code>, <code>label</code>, <code>min</code>, <code>max</code>, <code>tone</code>, <code>size</code></td><td>none</td><td>Compact trend chart.</td></tr>
+<tr><td><code>Chart</code></td><td><code>series</code>, <code>min</code>, <code>max</code>, <code>size</code></td><td>none</td><td>One or more numeric series. Each series has <code>values</code> and an optional <code>tone</code>.</td></tr>
+<tr><td><code>Canvas</code></td><td><code>mode</code>, <code>shapes</code>, <code>size</code></td><td>none</td><td>JSON drawing primitives. <code>mode</code> is <code>blocks</code> or <code>braille</code>.</td></tr>
+</tbody>
+</table>
+
+### Shared values
+
+<table>
+<thead>
+<tr><th>Type</th><th>Values</th></tr>
+</thead>
+<tbody>
+<tr><td>Tone</td><td><code>default</code>, <code>primary</code>, <code>success</code>, <code>destructive</code>, <code>muted</code>, <code>highlight</code>, <code>selected</code>, <code>code</code>, <code>link</code>, <code>heading</code>, <code>border</code>, <code>match</code></td></tr>
+<tr><td>Color</td><td><code>default</code>, an integer from 0 to 255, or a <code>#rrggbb</code> string</td></tr>
+<tr><td>Border</td><td><code>rounded</code>, <code>single</code>, <code>double</code>, <code>heavy</code></td></tr>
+<tr><td>Agent mode</td><td><code>secret</code> redacts structured state metadata, <code>hidden</code> omits the component from the snapshot's component list; neither hides text on <code>snapshot.screen</code></td></tr>
+<tr><td>Items</td><td>Objects with <code>value</code> and <code>label</code> strings</td></tr>
+<tr><td>Canvas shapes</td><td><code>point</code>, <code>line</code>, <code>rect</code>, and <code>circle</code>, each with coordinates and a color</td></tr>
+</tbody>
+</table>
+
+## Expressions
+
+Props resolve these expressions:
+
+- `{ "$state": "/path" }` reads a state value.
+- `{ "$bindState": "/path" }` binds an interactive value for two-way updates.
+- `{ "$bindItem": "field" }` binds a field on the current repeat item.
+- `{ "$item": "field" }` reads a field on the current repeat item.
+- `{ "$index": true }` reads the current repeat index.
+- `{ "$cond": { "$state": "/mode", "eq": "edit" }, "$then": "Save", "$else": "Edit" }` picks a value.
+- `{ "$template": "Hello, ${/name}" }` interpolates state.
+
+`$computed` is not supported by the built-in TUI resolver. Use the expressions above.
+
+`state` belongs at the spec root, not on an element. The schema validates `on`, `visible`, `repeat`, and `watch` on each element; put those fields on the element object, not inside `props`.
+
+## Built-in actions
+
+<table>
+<thead>
+<tr><th>Action</th><th>Params</th><th>Description</th></tr>
+</thead>
+<tbody>
+<tr><td><code>setState</code></td><td><code>{'{ statePath, value }'}</code></td><td>Set a value in state at the given path.</td></tr>
+<tr><td><code>pushState</code></td><td><code>{'{ statePath, value, clearStatePath }'}</code></td><td>Append a value to a state array, then optionally clear another state path.</td></tr>
+<tr><td><code>removeState</code></td><td><code>{'{ statePath, index }'}</code></td><td>Remove an array item by index.</td></tr>
+<tr><td><code>exit</code></td><td><code>{'{ code, result }'}</code></td><td>Close the session and return an optional result.</td></tr>
+</tbody>
+</table>
+
+These actions are declared on `schema.builtInActions`. Register custom handlers with the `actions` option on `runTui`, `createTestTui`, or `createSession`:
+
+```typescript
+import type { TuiActionHandler } from "@json-render/tui";
+
+const save: TuiActionHandler = async (params, { state, setState, exit }) => {
+  setState("/saved", true);
+  exit({ saved: true });
+};
+
+const app = runTui({ spec, actions: { save } });
+```
+
+`pushState` resolves `{ "$state": "/path" }` references and `"$id"` tokens in the pushed value. `session.trigger` accepts one binding or an array; the optional `TriggerContext` is `{ item?, index?, basePath? }`.
+
+An action with `confirm` waits for approval. The session sets `pendingConfirmation`, the renderer draws confirm and cancel buttons, and the action runs only after `confirm.accept`.
+
+```json
+{
+  "action": "exit",
+  "params": { "code": 0 },
+  "confirm": { "title": "Close the app", "message": "The session will stop.", "confirmLabel": "Close", "cancelLabel": "Stay", "variant": "default" }
+}
+```
+
+`confirmLabel` defaults to `Confirm`, `cancelLabel` defaults to `Cancel`, and `variant` is `default` or `danger`.
+
+## Session state machine
+
+A session is an explicit state machine. `createSession` returns the reactive session object, and `reduceStatus` is the pure transition function.
+
+```typescript
+import { createSession } from "@json-render/tui";
+
+const session = createSession({ state: { approved: false } });
+session.setValue("/approved", true);
+session.dispatch({ type: "exit", exitCode: 0, result: { approved: true } });
+```
+
+<table>
+<thead>
+<tr><th>Phase</th><th>Fields</th><th>Meaning</th></tr>
+</thead>
+<tbody>
+<tr><td><code>idle</code></td><td>none</td><td>No spec has been set or streamed.</td></tr>
+<tr><td><code>streaming</code></td><td><code>patchCount</code></td><td>A stream is open.</td></tr>
+<tr><td><code>ready</code></td><td><code>patchCount</code></td><td>A spec was set or streaming ended. A stream with zero valid patches still ends in <code>ready</code> with <code>spec: null</code>.</td></tr>
+<tr><td><code>error</code></td><td><code>message</code>, <code>patchCount</code></td><td>A thrown stream failure or an explicit <code>stream.error</code>.</td></tr>
+<tr><td><code>closed</code></td><td><code>exitCode</code>, <code>result</code></td><td>The session ended.</td></tr>
+</tbody>
+</table>
+
+<table>
+<thead>
+<tr><th>Event</th><th>Fields</th></tr>
+</thead>
+<tbody>
+<tr><td><code>spec.set</code></td><td><code>spec</code></td></tr>
+<tr><td><code>stream.start</code></td><td>none</td></tr>
+<tr><td><code>stream.chunk</code></td><td><code>chunk</code></td></tr>
+<tr><td><code>stream.patch</code></td><td><code>patch</code></td></tr>
+<tr><td><code>stream.end</code></td><td>none</td></tr>
+<tr><td><code>stream.error</code></td><td><code>error</code></td></tr>
+<tr><td><code>confirm.accept</code></td><td>none</td></tr>
+<tr><td><code>confirm.cancel</code></td><td>none</td></tr>
+<tr><td><code>exit</code></td><td><code>exitCode</code>, <code>result</code></td></tr>
+</tbody>
+</table>
+
+`closed` is terminal, and later events are ignored. During streaming, non-patch lines are ignored and do not change the phase; only a thrown stream failure or an explicit `stream.error` moves the session to `error`. `confirm.accept` runs the deferred action immediately, so accepting an `exit` transitions the session to `closed`.
+
+### createSession
+
+<table>
+<thead>
+<tr><th>Option</th><th>Type</th><th>Description</th></tr>
+</thead>
+<tbody>
+<tr><td><code>spec</code></td><td><code>Spec | null</code></td><td>Initial spec. A provided spec starts the session in <code>ready</code>.</td></tr>
+<tr><td><code>state</code></td><td><code>StateModel</code></td><td>Initial state. Defaults to an empty object.</td></tr>
+<tr><td><code>store</code></td><td><code>StateStore</code></td><td>External store. When provided, <code>state</code> does not create one.</td></tr>
+<tr><td><code>actions</code></td><td><code>Record&lt;string, TuiActionHandler&gt;</code></td><td>Custom action handlers.</td></tr>
+<tr><td><code>onError</code></td><td><code>(error: Error) =&gt; void</code></td><td>Called when a stream or action fails.</td></tr>
+</tbody>
+</table>
+
+<table>
+<thead>
+<tr><th>Member</th><th>Type</th><th>Description</th></tr>
+</thead>
+<tbody>
+<tr><td><code>status</code></td><td><code>SessionStatus</code></td><td>Current phase and patch count.</td></tr>
+<tr><td><code>spec</code></td><td><code>Spec | null</code></td><td>Current spec.</td></tr>
+<tr><td><code>state</code></td><td><code>StateModel</code></td><td>Current state snapshot.</td></tr>
+<tr><td><code>pendingConfirmation</code></td><td><code>PendingConfirmation | null</code></td><td>Active confirmation dialog.</td></tr>
+<tr><td><code>outcome</code></td><td><code>SessionOutcome | null</code></td><td>Final outcome after close.</td></tr>
+<tr><td><code>dispatch</code></td><td><code>(event: SessionEvent) =&gt; SessionStatus</code></td><td>Apply a session event.</td></tr>
+<tr><td><code>getValue</code></td><td><code>(path: string) =&gt; unknown</code></td><td>Read a state path.</td></tr>
+<tr><td><code>setValue</code></td><td><code>(path: string, value: unknown) =&gt; void</code></td><td>Write a state path and run watches.</td></tr>
+<tr><td><code>trigger</code></td><td><code>(binding, context?) =&gt; Promise&lt;void&gt;</code></td><td>Run an action binding.</td></tr>
+<tr><td><code>consumeStream</code></td><td><code>(stream) =&gt; Promise&lt;void&gt;</code></td><td>Apply JSONL patches from an async iterable or readable stream.</td></tr>
+<tr><td><code>subscribe</code></td><td><code>(listener: () =&gt; void) =&gt; () =&gt; void</code></td><td>Listen for session changes. Returns an unsubscribe function.</td></tr>
+</tbody>
+</table>
+
+`SessionOutcome` contains `exitCode`, `result`, and the final `state`. `reduceStatus(current, event, appliedPatches?)` applies an event with no side effects.
+
+## Runtime
+
+<table>
+<thead>
+<tr><th>Export</th><th>Purpose</th></tr>
+</thead>
+<tbody>
+<tr><td><code>runTui</code></td><td>Start an interactive app from a spec. It calls <code>tui.stop()</code> when the session closes, so <code>done()</code> resolves <code>SessionOutcome</code>.</td></tr>
+<tr><td><code>createTestTui</code></td><td>Run the same view headless at 80x24 for tests. Its <code>agent()</code> returns an in-process driver with <code>snapshot</code> and <code>act</code>; pass <code>agentServer</code> to <code>runTui</code> to expose the app over MCP.</td></tr>
+<tr><td><code>renderSession</code></td><td>Draw a session into a <code>tui</code> frame.</td></tr>
+<tr><td><code>Button</code></td><td>Focusable button primitive with keyboard, mouse, and agent activation.</td></tr>
+</tbody>
+</table>
+
+## Streaming
+
+`consumeStream` accepts an `AsyncIterable<string>` or `ReadableStream<string>` of SpecStream JSONL patches. The session moves from `idle` to `streaming`, then to `ready` when the stream ends, even if no patch applied, in which case `spec` stays `null`.
+
+```typescript
+import { runTui } from "@json-render/tui";
+
+const app = runTui({});
+
+async function* patches() {
+  yield '{"op":"add","path":"/root","value":"root"}\n';
+  yield '{"op":"add","path":"/elements/root","value":{"type":"Stack","props":{"direction":"vertical","gap":1},"children":["status","close"]}}\n';
+  yield '{"op":"add","path":"/elements/status","value":{"type":"Text","props":{"content":"Ready"},"children":[]}}\n';
+  yield '{"op":"add","path":"/elements/close","value":{"type":"Button","props":{"label":"Close"},"on":{"press":{"action":"exit","params":{"code":0}}},"children":[]}}\n';
+}
+
+await app.consumeStream(patches());
+const outcome = await app.done();
+```
+
+## Agents
+
+Pass `agentServer` from `tui/agent` to expose the running app over MCP:
+
+```typescript
+import { runTui } from "@json-render/tui";
+import { agentServer } from "tui/agent";
+
+const app = runTui({
+  spec,
+  agent: agentServer({ name: "build-status", allow: () => true }),
+});
+```
+
+`snapshot` returns the components, their state, the focused control, and the rendered screen text. `act` focuses controls, types, and presses buttons. `allow` filters each step before it runs.
+
+For tests, `createTestTui()` runs the same view headless; `agent()` returns the in-process `snapshot`/`act` driver:
+
+```typescript
+import { createTestTui } from "@json-render/tui";
+
+const tui = createTestTui({ spec });
+tui.press("enter");
+const screen = tui.screen();
+```
+
+`agent: "secret"` redacts a component's structured state metadata as `[redacted]`, and `agent: "hidden"` omits the component from the snapshot's component list. Neither hides text already rendered on `snapshot.screen`, so they are not confidentiality controls.
+
+## Subpath exports
+
+<table>
+<thead>
+<tr><th>Entry point</th><th>Exports</th></tr>
+</thead>
+<tbody>
+<tr><td><code>@json-render/tui</code></td><td>Runtime, components, session, and test helpers</td></tr>
+<tr><td><code>@json-render/tui/schema</code></td><td><code>schema</code>, <code>TuiSchema</code>, <code>TuiSpec</code></td></tr>
+<tr><td><code>@json-render/tui/catalog</code></td><td><code>standardComponentDefinitions</code>, shared schemas, and catalog types</td></tr>
+<tr><td><code>@json-render/tui/server</code></td><td>Server-safe schema and catalog definitions without the renderer</td></tr>
+</tbody>
+</table>
+
+For native packaging with `scriptc`, see the [TUI agent example](https://github.com/vercel-labs/json-render/tree/main/examples/tui-agent).
