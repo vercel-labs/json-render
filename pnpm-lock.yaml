@@ -2830,6 +2830,9 @@ importers:
       '@internal/typescript-config':
         specifier: workspace:*
         version: link:../typescript-config
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.19.6
       '@vue/test-utils':
         specifier: ^2.4.6
         version: 2.4.6
