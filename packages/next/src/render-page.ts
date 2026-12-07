@@ -22,9 +22,7 @@ export function renderPage(
   const catalog =
     components && !Object.hasOwn(components, "Slot")
       ? {
-          ...options.catalog,
           data: {
-            ...options.catalog?.data,
             components: { ...components, Slot: { props: slotProps } },
           },
         }

@@ -13,13 +13,16 @@ const permissive = {
 } as unknown as ComponentSchema;
 
 const catalog: StaticEvalCatalog = {
+  get _specType(): never {
+    throw new Error("_specType is only for type inference");
+  },
   data: {
     components: {
       Frame: { props: permissive },
       Text: { props: permissive },
     },
   },
-};
+} as StaticEvalCatalog;
 
 const components: ServerRegistry = {
   Frame: ({ props, children }) => (
