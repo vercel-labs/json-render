@@ -197,3 +197,9 @@ when the user selects **Try again**.
 Import React components from `@json-render/tanstack-start`. Import `schema`,
 `createStartApp`, `matchRoute`, `resolveMetadata`, and static path helpers from
 `@json-render/tanstack-start/server`.
+
+## Server-Only Rendering (`renderPage`)
+
+Import `renderPage` from `@json-render/tanstack-start/server` to render `getPageData()` through `@json-render/react/server` without the client `PageRenderer`:
+
+- `renderPage(data, { components, catalog, state, onError })` resolves `data.spec` and optional `data.layoutSpec` (`Slot`) and enforces a composed `maxNodes` budget.

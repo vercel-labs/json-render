@@ -201,3 +201,10 @@ createNextApp({
 - `NextLoading` -- Loading state component
 - `NextNotFound` -- Not-found component
 - `Link` -- Built-in navigation component (wraps next/link)
+
+## Server-Only Rendering (`renderPage`)
+
+Import `renderPage` from `@json-render/next/server` to render `getPageData()` inside an App Router Server Component without `"use client"` or `PageRenderer`:
+
+- `renderPage(data, { components, catalog, state, onError })` resolves `data.spec` and optional `data.layoutSpec` (`Slot`) through `@json-render/react/server` and enforces a composed `maxNodes` budget.
+- Accepts sync Server Components, `async` Server Components, and `"use client"` islands in `components`.

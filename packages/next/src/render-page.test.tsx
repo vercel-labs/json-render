@@ -3,7 +3,11 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
-import type { ComponentSchema, StaticEvalCatalog } from "@json-render/core";
+import {
+  StaticEvalError,
+  type ComponentSchema,
+  type StaticEvalCatalog,
+} from "@json-render/core";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createNextApp, renderPage, type ServerRegistry } from "./server";
 import type { NextAppSpec } from "./types";
@@ -94,5 +98,44 @@ describe("renderPage", () => {
       expect(source).not.toContain("createContext");
       expect(source).not.toContain("use client");
     }
+  });
+
+  it("rejects repeated layout slots that exceed the composed node budget", () => {
+    const data = {
+      spec: {
+        root: "p",
+        elements: {
+          p: {
+            type: "Frame",
+            props: { title: "P" },
+            children: ["a", "b", "c", "d", "e"],
+          },
+          a: { type: "Text", props: { text: "1" } },
+          b: { type: "Text", props: { text: "2" } },
+          c: { type: "Text", props: { text: "3" } },
+          d: { type: "Text", props: { text: "4" } },
+          e: { type: "Text", props: { text: "5" } },
+        },
+      },
+      layoutSpec: {
+        root: "shell",
+        elements: {
+          shell: {
+            type: "Frame",
+            props: { title: "L" },
+            children: ["s", "s", "s", "s"],
+          },
+          s: { type: "Slot", props: {} },
+        },
+      },
+    };
+    let caught: unknown;
+    try {
+      renderPage(data, { components, maxNodes: 20 });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(StaticEvalError);
+    expect((caught as StaticEvalError).code).toBe("limit");
   });
 });
