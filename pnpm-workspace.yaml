@@ -1,4 +1,6 @@
 minimumReleaseAge: 2880
+minimumReleaseAgeExclude:
+  - tui
 engineStrict: true
 allowBuilds:
   '@google/genai': false
