@@ -14,6 +14,7 @@ import {
   type Spec,
   type StaticEvalIssue,
   type StaticEvalOptions,
+  type StaticEvalResult,
 } from "@json-render/core";
 
 /** Props passed to a server component. */
@@ -81,6 +82,16 @@ function materialize(
     : createElement(Component, props, children);
 }
 
+/** Materialize an already-evaluated static spec result into React nodes. */
+export function materializeSpec(
+  result: StaticEvalResult,
+  options: Pick<ServerRenderOptions, "components" | "onError">,
+): ReactNode {
+  if (result.status === "fatal") throw new StaticEvalError(result.issue);
+  if (result.root === null) return null;
+  return materialize(result.root, options.components, options.onError);
+}
+
 /** Render a spec to React nodes using static evaluation. */
 export function renderSpec(
   spec: Spec,
@@ -91,9 +102,7 @@ export function renderSpec(
     ...evalOptions,
     hasComponent: (type) => Object.hasOwn(components, type),
   });
-  if (result.status === "fatal") throw new StaticEvalError(result.issue);
-  if (result.root === null) return null;
-  return materialize(result.root, components, onError);
+  return materializeSpec(result, { components, onError });
 }
 
 /** Render a spec as a server component. */

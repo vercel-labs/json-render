@@ -581,3 +581,41 @@ Nested lists can set `repeat.statePath` to `{ "$item": "field" }` to iterate an 
 | `SetState`           | State setter type                                           |
 | `StateModel`         | State model type                                            |
 | `StateStore`         | Interface for plugging in external state management         |
+
+## Server and RSC rendering
+
+Import `renderSpec` and `ServerRenderer` from `@json-render/react/server` to render specs inside React Server Components or Node SSR without loading the client renderer, hooks, contexts, or Zod in the browser bundle.
+
+```tsx
+import type { Spec } from "@json-render/core";
+import {
+  renderSpec,
+  type ServerComponents,
+} from "@json-render/react/server";
+import { catalog } from "./catalog";
+import { BillingToggle } from "./billing-toggle";
+
+const components = {
+  Card: ({ props, children }) => (
+    <section>
+      <h2>{props.title}</h2>
+      {children}
+    </section>
+  ),
+  BillingToggle,
+} satisfies ServerComponents<typeof catalog>;
+
+export default async function Page({ spec }: { spec: Spec }) {
+  return renderSpec(spec, {
+    components,
+    catalog,
+    onError: () => null,
+  });
+}
+```
+
+- Components receive `{ props, children, slots }` (serializable values only, no `emit` or `on`). Sync Server Components, `async` Server Components, and `"use client"` islands all work in the same map.
+- Evaluates `$state`, `$cond`, `$item`, `$index`, `$computed`, `$template`, `visible`, `repeat`, named `slots`, and directives through `@json-render/core`'s `evaluateStaticSpec`.
+- Rejects client-only features (`on`, `watch`, `$bindState`, `$bindItem`) by default (`clientFeatures: "error"`). Pass `clientFeatures: "strip"` to render static HTML instead.
+- Throws `StaticEvalError` when `onError` is omitted. Pass `onError` to drop failing elements (`() => null`) or render a fallback element while preserving sibling sections.
+- `materializeSpec(result, { components, onError })` turns an already-evaluated `StaticEvalResult` into React nodes.
