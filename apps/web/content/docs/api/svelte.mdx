@@ -123,3 +123,49 @@ console.log(chat.messages, chat.isStreaming);
 ## Schema Export
 
 Use `schema` from `@json-render/svelte` when defining catalogs for Svelte specs.
+
+## Server Rendering
+
+Import from `@json-render/svelte/server` to render a static spec with `svelte/server`'s `render` without `JsonUIProvider` or the `$effect` state providers.
+
+```svelte
+<script lang="ts">
+  import { ServerRenderer, type ServerComponents } from "@json-render/svelte/server";
+  import { catalog } from "./catalog";
+  import Layout from "./Layout.svelte";
+
+  const components = { Layout } satisfies ServerComponents<typeof catalog>;
+
+  let { spec } = $props();
+</script>
+
+<ServerRenderer {spec} {components} {catalog} />
+```
+
+<table>
+  <thead>
+    <tr>
+      <th>Export</th>
+      <th>Signature</th>
+      <th>Description</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>ServerRenderer</code></td>
+      <td><code>{'Component<{ spec, ...options }>'}</code></td>
+      <td>Component that resolves the spec and renders the resulting tree.</td>
+    </tr>
+    <tr>
+      <td><code>resolveServerTree</code></td>
+      <td><code>{'(spec, options) => ResolvedServerNode | null'}</code></td>
+      <td>Returns the resolved tree, or <code>null</code> when the root is hidden. Error nodes carry the component returned by <code>onError</code> as <code>fallback</code>.</td>
+    </tr>
+  </tbody>
+</table>
+
+Components receive `props`, `children`, and `renderSlot`. Render default children with `{@render children?.()}` and a named slot with `{@render renderSlot?.("header")}`.
+
+Resolution runs eagerly through `evaluateStaticSpec`, so a failing element throws `StaticEvalError` unless `onError` returns a fallback component or `null`. Client-only features fail with the `client_feature` code unless you pass `clientFeatures: "strip"`.
+
+`ServerRenderer` derives the tree from its props with `$derived` and registers no `$effect`, so server rendering and client hydration build the same tree from the same spec.

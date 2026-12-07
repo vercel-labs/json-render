@@ -198,3 +198,43 @@ Use `emit("event")` to dispatch event bindings. Use `on("event")` to access `Eve
 - Avoid props destructuring in component signatures when you need live updates.
 - `StateProvider` and other contexts expose getter-backed values so consumers read live signals.
 - `useStateValue`, `useStateBinding`, and `useFieldValidation` expose reactive accessors; call them as functions.
+
+## Server Rendering
+
+Import from `@json-render/solid/server` to render a static spec with `renderToString` from `solid-js/web`.
+
+```typescript
+import { renderToString, ssr } from "solid-js/web";
+import { renderSpec, type ServerComponents } from "@json-render/solid/server";
+import { catalog } from "./catalog";
+
+const components = {
+  Card: (p) => ssr(["<section>", "</section>"], p.children),
+} satisfies ServerComponents<typeof catalog>;
+
+const html = renderToString(() => renderSpec(spec, { components, catalog }));
+```
+
+<table>
+  <thead>
+    <tr>
+      <th>Export</th>
+      <th>Signature</th>
+      <th>Description</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>renderSpec</code></td>
+      <td><code>{'(spec, options) => JSX.Element'}</code></td>
+      <td>Evaluates the spec with <code>evaluateStaticSpec</code> and returns a Solid element. Options accept the static evaluation options, <code>components</code>, and <code>onError</code>.</td>
+    </tr>
+    <tr>
+      <td><code>ServerRenderer</code></td>
+      <td><code>{'({ spec, ...options }) => JSX.Element'}</code></td>
+      <td>Component wrapper around <code>renderSpec</code>.</td>
+    </tr>
+  </tbody>
+</table>
+
+Components receive `props`, `children`, and `slots` through `createComponent`. Static errors are reported eagerly before any component renders. Children and slots resolve lazily inside the parent component, so nested components keep the Solid context of their parent. When `onError` is omitted, `renderSpec` throws `StaticEvalError`. Client-only features fail with the `client_feature` code unless you pass `clientFeatures: "strip"`.

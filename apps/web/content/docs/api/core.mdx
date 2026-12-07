@@ -732,6 +732,93 @@ type VisibilityCondition =
   | boolean;                                              // always / never
 ```
 
+## evaluateStaticSpec
+
+Evaluates a spec into a render tree without a framework runtime. The server entry points of each renderer call this function, and you can call it directly to inspect the tree, count nodes, or reuse one evaluation across renders.
+
+```typescript
+function evaluateStaticSpec(
+  spec: Spec,
+  options?: StaticEvalOptions
+): StaticEvalResult
+```
+
+<table>
+  <thead>
+    <tr>
+      <th>Option</th>
+      <th>Type</th>
+      <th>Description</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>state</code></td>
+      <td><code>StateModel</code></td>
+      <td>Overrides <code>spec.state</code> key by key for <code>$state</code> resolution.</td>
+    </tr>
+    <tr>
+      <td><code>functions</code></td>
+      <td><code>{'Record<string, ComputedFunction>'}</code></td>
+      <td>Functions available to <code>$computed</code> expressions.</td>
+    </tr>
+    <tr>
+      <td><code>directives</code></td>
+      <td><code>DirectiveDefinition[]</code></td>
+      <td>Directives resolved during prop evaluation.</td>
+    </tr>
+    <tr>
+      <td><code>catalog</code></td>
+      <td><code>StaticEvalCatalog</code></td>
+      <td>Validates resolved props and slot names against <code>data.components</code>.</td>
+    </tr>
+    <tr>
+      <td><code>hasComponent</code></td>
+      <td><code>{'(type: string) => boolean'}</code></td>
+      <td>Reports whether an element type has a registered component. An unregistered type becomes an error node.</td>
+    </tr>
+    <tr>
+      <td><code>clientFeatures</code></td>
+      <td><code>{'"error" | "strip"'}</code></td>
+      <td>Handling for <code>on</code>, <code>watch</code>, <code>$bindState</code>, and <code>$bindItem</code>. Defaults to <code>"error"</code>. <code>"strip"</code> renders static output and records a warning.</td>
+    </tr>
+    <tr>
+      <td><code>maxDepth</code></td>
+      <td><code>number</code></td>
+      <td>Element depth limit. Defaults to 128.</td>
+    </tr>
+    <tr>
+      <td><code>maxNodes</code></td>
+      <td><code>number</code></td>
+      <td>Node visit limit. Defaults to 10,000.</td>
+    </tr>
+    <tr>
+      <td><code>maxValues</code></td>
+      <td><code>number</code></td>
+      <td>Evaluated value limit. Defaults to 100,000.</td>
+    </tr>
+  </tbody>
+</table>
+
+A successful result is `{ status: "ok", root, warnings, nodeCount }`. `root` is `null` when the root element is hidden. `warnings` holds the `client_feature` issues produced by `"strip"`. `nodeCount` counts the visits charged during evaluation, including repeat items and slot entries. An invalid spec, an exceeded limit, or an unexpected evaluation error returns `{ status: "fatal", issue }`.
+
+Problems inside the tree become error nodes. A renderer passes each issue to `onError` when that option is set, otherwise it throws `StaticEvalError`, which exposes `code`, `elementKey`, `elementType`, `path`, and `issue`. The codes are `invalid_spec`, `missing_element`, `unknown_component`, `unsafe_prop_key`, `client_feature`, `resolution_failed`, `invalid_props`, `invalid_slot`, `repeat_outside_scope`, `invalid_repeat`, `cycle`, `max_depth`, and `limit`.
+
+```typescript
+import { evaluateStaticSpec, StaticEvalError } from "@json-render/core";
+
+const result = evaluateStaticSpec(spec, {
+  state: { user: { name: "Ada" } },
+  catalog,
+  maxNodes: 5_000,
+});
+
+if (result.status === "fatal") throw new StaticEvalError(result.issue);
+
+console.log(result.nodeCount);
+for (const warning of result.warnings) console.warn(warning.message);
+```
+
 ## Types
 
 ### UIElement

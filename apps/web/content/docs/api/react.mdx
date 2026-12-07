@@ -379,3 +379,70 @@ import { buildSpecFromParts, getTextFromParts } from '@json-render/react';
 const spec = buildSpecFromParts(message.parts);   // Spec | null
 const text = getTextFromParts(message.parts);      // string
 ```
+
+## Server and RSC Rendering
+
+Import from `@json-render/react/server` to render a spec inside React Server Components or Node SSR without loading the client renderer, hooks, contexts, or Zod into the browser bundle.
+
+```tsx
+import type { Spec } from "@json-render/core";
+import {
+  renderSpec,
+  type ServerComponents,
+} from "@json-render/react/server";
+import { catalog } from "./catalog";
+import { BillingToggle } from "./billing-toggle";
+
+const components = {
+  Card: ({ props, children }) => (
+    <section>
+      <h2>{props.title}</h2>
+      {children}
+    </section>
+  ),
+  BillingToggle,
+} satisfies ServerComponents<typeof catalog>;
+
+export default async function Page({ spec }: { spec: Spec }) {
+  return renderSpec(spec, { components, catalog, onError: () => null });
+}
+```
+
+<table>
+  <thead>
+    <tr>
+      <th>Export</th>
+      <th>Signature</th>
+      <th>Description</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>renderSpec</code></td>
+      <td><code>{'(spec, options) => ReactNode'}</code></td>
+      <td>Evaluates the spec with <code>evaluateStaticSpec</code> and materializes the result. Options accept the static evaluation options, <code>components</code>, and <code>onError</code>.</td>
+    </tr>
+    <tr>
+      <td><code>ServerRenderer</code></td>
+      <td><code>{'({ spec, ...options }) => ReactNode'}</code></td>
+      <td>Component wrapper around <code>renderSpec</code> for JSX use.</td>
+    </tr>
+    <tr>
+      <td><code>materializeSpec</code></td>
+      <td><code>{'(result, { components, onError }) => ReactNode'}</code></td>
+      <td>Turns an existing <code>StaticEvalResult</code> into React nodes.</td>
+    </tr>
+  </tbody>
+</table>
+
+Server components receive `props`, `children`, and `slots`, and the type `ServerComponents<C>` infers each component's props from the catalog. Only serializable values reach a server component, so `emit` and `on` are not part of its props. Sync Server Components, `async` Server Components, and `"use client"` islands can share one component map.
+
+Client-only features (`on`, `watch`, `$bindState`, `$bindItem`) fail with the `client_feature` code by default. Pass `clientFeatures: "strip"` to render static markup instead.
+
+When `onError` is omitted, `renderSpec` throws `StaticEvalError` for an element error or a fatal result. Pass `onError` to drop a failing element with `() => null` or render a fallback while sibling sections stay in place.
+
+```tsx
+import { ServerRenderer } from "@json-render/react/server";
+
+<ServerRenderer spec={spec} components={components} catalog={catalog} />;
+```
