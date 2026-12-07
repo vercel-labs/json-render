@@ -424,6 +424,75 @@ describe("evaluateStaticSpec", () => {
       expect(node(kids(b)[0]).elementKey).toBe("c");
     }
   });
+
+  it("fails when a repeated literal array exceeds maxValues", () => {
+    const wide = Array.from({ length: 500 }, (_, index) => index);
+    const rows = Array.from({ length: 300 }, (_, index) => ({ index }));
+    const issue = fatal(
+      s(
+        {
+          list: x(
+            "List",
+            {},
+            {
+              repeat: { statePath: "/rows" },
+              children: ["row"],
+            },
+          ),
+          row: e("Text", { values: wide }),
+        },
+        { rows },
+        "list",
+      ),
+      { maxValues: 5000 },
+    );
+    expect(issue.code).toBe("limit");
+  });
+
+  it("fails when a repeated $state array exceeds maxValues", () => {
+    const wide = Array.from({ length: 500 }, (_, index) => index);
+    const rows = Array.from({ length: 300 }, (_, index) => ({ index }));
+    const issue = fatal(
+      s(
+        {
+          list: x(
+            "List",
+            {},
+            {
+              repeat: { statePath: "/rows" },
+              children: ["row"],
+            },
+          ),
+          row: e("Text", { values: { $state: "/wide" } }),
+        },
+        { rows, wide },
+        "list",
+      ),
+      { maxValues: 5000 },
+    );
+    expect(issue.code).toBe("limit");
+  });
+
+  it("rejects elements with too many named slots", () => {
+    const slots: Record<string, string[]> = {};
+    for (let index = 0; index < 65; index += 1) slots[`slot${index}`] = [];
+    const result = run(s({ root: x("Card", {}, { slots }) }));
+    expect(err(result.root).code).toBe("invalid_slot");
+  });
+
+  it("charges the node budget for empty named slots", () => {
+    const slots: Record<string, string[]> = {};
+    for (let index = 0; index < 10; index += 1) slots[`slot${index}`] = [];
+    const issue = fatal(s({ root: x("Card", {}, { slots }) }), { maxNodes: 5 });
+    expect(issue.code).toBe("limit");
+  });
+
+  it("accepts catalog entries without props and reports nodeCount", () => {
+    const catalog: StaticEvalCatalog = { data: { components: { Slot: {} } } };
+    const result = run(s({ root: e("Slot", { label: "ok" }) }), { catalog });
+    expect(node(result.root).props).toEqual({ label: "ok" });
+    expect(result.nodeCount).toBe(1);
+  });
 });
 
 describe("StaticEvalError", () => {

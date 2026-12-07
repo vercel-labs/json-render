@@ -74,7 +74,7 @@ export class StaticEvalError extends Error {
 export interface StaticEvalCatalog {
   readonly data: {
     readonly components?: Readonly<
-      Record<string, { props: ComponentSchema; slots?: readonly string[] }>
+      Record<string, { props?: ComponentSchema; slots?: readonly string[] }>
     >;
   };
 }
@@ -89,6 +89,7 @@ export interface StaticEvalOptions {
   clientFeatures?: "error" | "strip";
   maxDepth?: number;
   maxNodes?: number;
+  maxValues?: number;
 }
 
 /** A render node or an error node produced for one spec element. */
@@ -115,6 +116,7 @@ export type StaticEvalResult =
       readonly status: "ok";
       readonly root: ResolvedNode | null;
       readonly warnings: StaticEvalIssue[];
+      readonly nodeCount: number;
     }
   | { readonly status: "fatal"; readonly issue: StaticEvalIssue };
 
@@ -122,6 +124,7 @@ class FatalLimitError extends Error {}
 
 const MAX_EXPR_DEPTH = 64;
 const MAX_EXPR_VISITS = 4096;
+const MAX_SLOTS_PER_ELEMENT = 64;
 
 type CatalogComponents = NonNullable<StaticEvalCatalog["data"]["components"]>;
 
@@ -133,8 +136,10 @@ interface EvalEnv {
   directives: DirectiveRegistry | undefined;
   maxDepth: number;
   maxNodes: number;
+  maxValues: number;
   warnings: StaticEvalIssue[];
   visits: number;
+  valueVisits: number;
   ancestors: Set<string>;
   trail: string[];
 }
@@ -163,6 +168,13 @@ function spend(env: EvalEnv): void {
   }
 }
 
+function spendValues(env: EvalEnv, count = 1): void {
+  env.valueVisits += count;
+  if (env.valueVisits > env.maxValues) {
+    throw new FatalLimitError(`Exceeded ${env.maxValues} evaluated values`);
+  }
+}
+
 function createFunctions(
   functions: Record<string, ComputedFunction> | undefined,
 ): Record<string, ComputedFunction> {
@@ -183,15 +195,19 @@ function scanExpr(
   value: unknown,
   depth: number,
   found: { unsafe: boolean; client: boolean; visits: number },
+  env: EvalEnv,
 ): boolean {
+  spendValues(env);
   if (typeof value !== "object" || value === null) return true;
   if (depth > MAX_EXPR_DEPTH || ++found.visits > MAX_EXPR_VISITS) return false;
   if (Object.hasOwn(value, "__proto__")) found.unsafe = true;
   if (Object.hasOwn(value, "$bindState") || Object.hasOwn(value, "$bindItem")) {
     found.client = true;
   }
-  for (const child of Object.values(value as Record<string, unknown>)) {
-    if (!scanExpr(child, depth + 1, found)) return false;
+  const children = Object.values(value as Record<string, unknown>);
+  spendValues(env, children.length);
+  for (const child of children) {
+    if (!scanExpr(child, depth + 1, found, env)) return false;
   }
   return true;
 }
@@ -200,13 +216,16 @@ function normalizePlain(
   value: unknown,
   depth: number,
   visits: { n: number },
+  env: EvalEnv,
 ): unknown {
+  spendValues(env);
   if (typeof value !== "object" || value === null) return value;
   if (depth > MAX_EXPR_DEPTH || ++visits.n > MAX_EXPR_VISITS) return value;
   if (Array.isArray(value)) {
     let changed = false;
     const mapped = value.map((item) => {
-      const next = normalizePlain(item, depth + 1, visits);
+      spendValues(env);
+      const next = normalizePlain(item, depth + 1, visits, env);
       if (next !== item) changed = true;
       return next;
     });
@@ -217,7 +236,8 @@ function normalizePlain(
   let changed = proto === null;
   const entries = Object.entries(value as Record<string, unknown>).map(
     ([k, v]) => {
-      const next = normalizePlain(v, depth + 1, visits);
+      spendValues(env);
+      const next = normalizePlain(v, depth + 1, visits, env);
       if (next !== v) changed = true;
       return [k, next] as const;
     },
@@ -316,6 +336,16 @@ function evaluateNode(
             ) {
               return fail("invalid_slot", "Invalid slots");
             }
+            const slotKeys = Object.keys(element.slots);
+            if (slotKeys.length > MAX_SLOTS_PER_ELEMENT) {
+              return fail(
+                "invalid_slot",
+                `Too many slots (max ${MAX_SLOTS_PER_ELEMENT})`,
+              );
+            }
+            for (let index = 0; index < slotKeys.length; index += 1) {
+              spend(env);
+            }
             slots = element.slots;
           }
           const repeat = element.repeat;
@@ -341,8 +371,8 @@ function evaluateNode(
           catalogDef = env.components?.[element.type];
           const found = { unsafe: false, client: false, visits: 0 };
           if (
-            !scanExpr(element.props, 0, found) ||
-            !scanExpr(element.visible, 0, found)
+            !scanExpr(element.props, 0, found, env) ||
+            !scanExpr(element.visible, 0, found, env)
           ) {
             return fail("resolution_failed", "Deep expressions");
           }
@@ -393,7 +423,7 @@ function evaluateNode(
           } catch (cause) {
             return fail("resolution_failed", "Props failed", cause);
           }
-          if (catalogDef) {
+          if (catalogDef?.props) {
             try {
               const parsed = catalogDef.props.safeParse(resolved);
               if (!parsed.success || !isPlainRecord(parsed.data)) {
@@ -408,7 +438,7 @@ function evaluateNode(
               return fail("invalid_props", "Invalid props", cause);
             }
           }
-          resolved = normalizePlain(resolved, 0, { n: 0 }) as Record<
+          resolved = normalizePlain(resolved, 0, { n: 0 }, env) as Record<
             string,
             unknown
           >;
@@ -553,8 +583,10 @@ export function evaluateStaticSpec(
       : undefined,
     maxDepth: clampLimit(options.maxDepth, 128),
     maxNodes: clampLimit(options.maxNodes, 10_000),
+    maxValues: clampLimit(options.maxValues, 100_000),
     warnings: [],
     visits: 0,
+    valueVisits: 0,
     ancestors: new Set(),
     trail: [],
   };
@@ -571,6 +603,7 @@ export function evaluateStaticSpec(
       status: "ok",
       root: evaluateNode(env, input.root, ctx, 1, input.root),
       warnings: env.warnings,
+      nodeCount: env.visits,
     };
   } catch (cause) {
     if (cause instanceof FatalLimitError) {
