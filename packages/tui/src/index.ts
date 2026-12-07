@@ -1,32 +1,50 @@
 export { schema, type TuiSchema, type TuiSpec } from "./schema";
 export {
-  CanvasShapeSchema,
-  TuiAgentModeSchema,
-  TuiBorderSchema,
-  TuiColorSchema,
-  TuiItemSchema,
-  TuiToneSchema,
   standardComponentDefinitions,
-  type ActionDefinition,
+  TuiToneSchema,
+  TuiColorSchema,
+  TuiBorderSchema,
+  TuiAgentModeSchema,
+  TuiItemSchema,
+  CanvasShapeSchema,
   type ComponentDefinition,
+  type ActionDefinition,
 } from "./catalog";
 export {
   createSession,
   reduceStatus,
+  type SessionStatus,
   type PendingConfirmation,
   type SessionEvent,
-  type SessionOptions,
   type SessionOutcome,
-  type SessionStatus,
-  type TriggerContext,
   type TuiActionHandler,
+  type SessionOptions,
+  type TriggerContext,
   type TuiSession,
 } from "./machine";
+export { type ResolvedNode } from "./layout";
+export {
+  Button,
+  standardComponents,
+  type ButtonProps,
+  type ComponentRegistry,
+  type ComponentRenderContext,
+  type ComponentRenderer,
+} from "./components";
+export {
+  runTui,
+  createTestTui,
+  renderSession,
+  type RunTuiOptions,
+  type TestTuiOptions,
+  type RunningTui,
+  type TestTui,
+} from "./renderer";
 export {
   createStateStore,
-  type ActionBinding,
-  type JsonPatch,
   type Spec,
-  type StateModel,
   type StateStore,
+  type StateModel,
+  type JsonPatch,
+  type ActionBinding,
 } from "@json-render/core";
