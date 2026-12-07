@@ -249,3 +249,22 @@ Full docs: [json-render.dev/docs/api/solid](https://json-render.dev/docs/api/sol
 ## License
 
 Apache-2.0
+
+## Server rendering
+
+Import `renderSpec` and `ServerRenderer` from `@json-render/solid/server` to render static specs with `renderToString` from `solid-js/web` without pulling DOM-only transforms onto the server.
+
+```typescript
+import { renderToString, ssr } from "solid-js/web";
+import { renderSpec, type ServerComponents } from "@json-render/solid/server";
+import { catalog } from "./catalog";
+
+const components = {
+  Card: (p) => ssr(["<section>", "</section>"], p.children),
+} satisfies ServerComponents<typeof catalog>;
+
+const html = renderToString(() => renderSpec(spec, { components, catalog }));
+```
+
+- Components receive `{ props, children, slots }` via `createComponent`. Children and slots resolve lazily inside the parent Solid `Context.Provider`, while static errors are reported eagerly.
+- Throws `StaticEvalError` unless `onError` returns fallback output or `null`.
