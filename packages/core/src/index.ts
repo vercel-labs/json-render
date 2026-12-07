@@ -100,6 +100,17 @@ export {
   resolveActionParam,
 } from "./props";
 
+export type {
+  StaticEvalErrorCode,
+  StaticEvalIssue,
+  StaticEvalCatalog,
+  StaticEvalOptions,
+  ResolvedNode,
+  StaticEvalResult,
+} from "./static-eval";
+
+export { StaticEvalError, evaluateStaticSpec } from "./static-eval";
+
 // Custom Directives
 export type { DirectiveDefinition, DirectiveRegistry } from "./directives";
 
