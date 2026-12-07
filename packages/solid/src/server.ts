@@ -1,0 +1,120 @@
+import { createComponent, type Component, type JSX } from "solid-js";
+import {
+  evaluateStaticSpec,
+  StaticEvalError,
+  type Catalog,
+  type InferCatalogComponents,
+  type InferComponentProps,
+  type ResolvedNode,
+  type Spec,
+  type StaticEvalIssue,
+  type StaticEvalOptions,
+} from "@json-render/core";
+
+/** Props passed to a server component. */
+export interface ServerComponentProps<P = Record<string, unknown>> {
+  props: P;
+  children?: JSX.Element;
+  slots?: Record<string, JSX.Element>;
+}
+
+/** A component that renders static spec content on the server. */
+export type ServerComponent<P = Record<string, unknown>> = Component<
+  ServerComponentProps<P>
+>;
+
+/** A catalog-shaped map of server components. */
+export type ServerComponents<C extends Catalog> = {
+  [K in keyof InferCatalogComponents<C>]: ServerComponent<
+    InferComponentProps<C, K>
+  >;
+};
+
+/** A registry of server components keyed by type name. */
+export type ServerRegistry = Readonly<Record<string, ServerComponent<any>>>;
+
+/** Options for rendering a spec on the server. */
+export type ServerRenderOptions = Omit<StaticEvalOptions, "hasComponent"> & {
+  components: ServerRegistry;
+  onError?: (issue: StaticEvalIssue) => JSX.Element;
+};
+
+/** Props for the {@link ServerRenderer} component. */
+export type ServerRendererProps = ServerRenderOptions & { spec: Spec };
+
+function resolveErrors(
+  node: ResolvedNode,
+  onError: ServerRenderOptions["onError"],
+  fallbacks: Map<ResolvedNode, JSX.Element>,
+): void {
+  if (node.status === "error") {
+    if (!onError) throw new StaticEvalError(node.issue);
+    fallbacks.set(node, onError(node.issue) ?? null);
+    return;
+  }
+  for (const child of node.children ?? []) {
+    resolveErrors(child, onError, fallbacks);
+  }
+  for (const list of Object.values(node.slots ?? {})) {
+    for (const child of list) resolveErrors(child, onError, fallbacks);
+  }
+}
+
+function materialize(
+  node: ResolvedNode,
+  components: ServerRegistry,
+  fallbacks: Map<ResolvedNode, JSX.Element>,
+): JSX.Element {
+  if (node.status === "error") return fallbacks.get(node) ?? null;
+  const componentProps: ServerComponentProps<Record<string, unknown>> = {
+    props: node.props,
+  };
+  if (node.children !== undefined) {
+    const kids = node.children;
+    Object.defineProperty(componentProps, "children", {
+      enumerable: true,
+      get: () => kids.map((child) => materialize(child, components, fallbacks)),
+    });
+  }
+  if (node.slots !== undefined) {
+    const rawSlots = node.slots;
+    Object.defineProperty(componentProps, "slots", {
+      enumerable: true,
+      get: () => {
+        const slotMap: Record<string, JSX.Element> = {};
+        for (const [name, list] of Object.entries(rawSlots)) {
+          Object.defineProperty(slotMap, name, {
+            enumerable: true,
+            get: () =>
+              list.map((child) => materialize(child, components, fallbacks)),
+          });
+        }
+        return slotMap;
+      },
+    });
+  }
+  return createComponent(components[node.type]!, componentProps);
+}
+
+/** Render a spec to Solid elements using static evaluation. */
+export function renderSpec(
+  spec: Spec,
+  options: ServerRenderOptions,
+): JSX.Element {
+  const { components, onError, ...evalOptions } = options;
+  const result = evaluateStaticSpec(spec, {
+    ...evalOptions,
+    hasComponent: (type) => Object.hasOwn(components, type),
+  });
+  if (result.status === "fatal") throw new StaticEvalError(result.issue);
+  if (result.root === null) return null;
+  const fallbacks = new Map<ResolvedNode, JSX.Element>();
+  resolveErrors(result.root, onError, fallbacks);
+  return materialize(result.root, components, fallbacks);
+}
+
+/** Render a spec as a server component. */
+export function ServerRenderer(props: ServerRendererProps): JSX.Element {
+  const { spec, ...options } = props;
+  return renderSpec(spec, options);
+}
