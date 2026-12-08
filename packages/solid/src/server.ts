@@ -42,27 +42,39 @@ export type ServerRenderOptions = Omit<StaticEvalOptions, "hasComponent"> & {
 /** Props for the {@link ServerRenderer} component. */
 export type ServerRendererProps = ServerRenderOptions & { spec: Spec };
 
-function hasUnsafeSolidProp(
-  value: unknown,
-  rejectRawNode: boolean,
-  seen: WeakSet<object>,
-): boolean {
+const UNSAFE_SOLID_HTML = /[<>&"'`]/;
+
+function isSafeSolidRawField(value: unknown): boolean {
+  if (
+    value === null ||
+    value === undefined ||
+    typeof value === "boolean" ||
+    typeof value === "number"
+  ) {
+    return true;
+  }
+  return typeof value === "string" && !UNSAFE_SOLID_HTML.test(value);
+}
+
+function hasUnsafeSolidProp(value: unknown, seen: WeakSet<object>): boolean {
   if (typeof value === "function") return true;
   if (typeof value !== "object" || value === null) return false;
   if (seen.has(value)) return false;
   seen.add(value);
   if (Array.isArray(value)) {
-    return value.some((item) => hasUnsafeSolidProp(item, rejectRawNode, seen));
+    return value.some((item) => hasUnsafeSolidProp(item, seen));
   }
-  if (rejectRawNode && Object.hasOwn(value, "t")) return true;
-  return Object.values(value).some((child) =>
-    hasUnsafeSolidProp(child, rejectRawNode, seen),
-  );
+  if (
+    Object.hasOwn(value, "t") &&
+    !isSafeSolidRawField((value as { t: unknown }).t)
+  ) {
+    return true;
+  }
+  return Object.values(value).some((child) => hasUnsafeSolidProp(child, seen));
 }
 
 function resolveErrors(
   node: ResolvedNode,
-  catalog: ServerRenderOptions["catalog"],
   onError: ServerRenderOptions["onError"],
   fallbacks: Map<ResolvedNode, JSX.Element>,
 ): void {
@@ -71,15 +83,9 @@ function resolveErrors(
     fallbacks.set(node, onError(node.issue) ?? null);
     return;
   }
-  const catalogComponents = catalog?.data.components;
-  const hasSchema = Boolean(
-    catalogComponents &&
-    Object.hasOwn(catalogComponents, node.type) &&
-    catalogComponents[node.type]?.props,
-  );
   if (
     Object.values(node.props).some((value) =>
-      hasUnsafeSolidProp(value, !hasSchema, new WeakSet()),
+      hasUnsafeSolidProp(value, new WeakSet()),
     )
   ) {
     const issue: StaticEvalIssue = {
@@ -93,10 +99,10 @@ function resolveErrors(
     return;
   }
   for (const child of node.children ?? []) {
-    resolveErrors(child, catalog, onError, fallbacks);
+    resolveErrors(child, onError, fallbacks);
   }
   for (const list of Object.values(node.slots ?? {})) {
-    for (const child of list) resolveErrors(child, catalog, onError, fallbacks);
+    for (const child of list) resolveErrors(child, onError, fallbacks);
   }
 }
 
@@ -151,7 +157,7 @@ export function renderSpec(
   if (result.status === "fatal") throw new StaticEvalError(result.issue);
   if (result.root === null) return null;
   const fallbacks = new Map<ResolvedNode, JSX.Element>();
-  resolveErrors(result.root, evalOptions.catalog, onError, fallbacks);
+  resolveErrors(result.root, onError, fallbacks);
   return materialize(result.root, components, fallbacks);
 }
 

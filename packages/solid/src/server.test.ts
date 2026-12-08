@@ -301,6 +301,11 @@ function check(web, mod) {
   const options = { ...base, components, directives: [{ name: "$upper", schema: null, resolve: (value) => String(value.$upper).toUpperCase() }] };
   assert.equal(renderToString(() => mod.renderSpec(spec, options)), expected);
   assert.equal(renderToString(() => createComponent(mod.ServerRenderer, { spec, ...options })), expected);
+  const permissiveCatalog = { data: { components: { Text: { props: { safeParse: (v) => ({ success: true, data: v }) } } } } };
+  assert.throws(
+    () => renderToString(() => mod.renderSpec({ root: "r", elements: { r: { type: "Text", props: { text: { t: "<script>alert(1)</script>" } } } } }, { components, catalog: permissiveCatalog })),
+    (err) => err && err.code === "invalid_props",
+  );
 }
 (async () => {
   check(await import("solid-js/web"), await import(${JSON.stringify(esm)}));
