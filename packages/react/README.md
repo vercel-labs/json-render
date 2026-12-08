@@ -614,7 +614,7 @@ export default async function Page({ spec }: { spec: Spec }) {
 }
 ```
 
-- Components receive `{ props, children, slots }` (serializable values only, no `emit` or `on`). Sync Server Components, `async` Server Components, and `"use client"` islands all work in the same map.
+- Components receive `{ props, children, slots }` without `emit` or `on`. Sync Server Components, `async` Server Components, and `"use client"` islands all work in the same map; keep values returned from `state`, `functions`, or `directives` Flight-serializable when targeting Client Components.
 - Evaluates `$state`, `$cond`, `$item`, `$index`, `$computed`, `$template`, `visible`, `repeat`, named `slots`, and directives through `@json-render/core`'s `evaluateStaticSpec`.
 - Rejects client-only features (`on`, `watch`, `$bindState`, `$bindItem`) by default (`clientFeatures: "error"`). Pass `clientFeatures: "strip"` to render static HTML instead.
 - Throws `StaticEvalError` when `onError` is omitted. Pass `onError` to drop failing elements (`() => null`) or render a fallback element while preserving sibling sections.

@@ -53,12 +53,21 @@ function materialize(
   components: ServerRegistry,
   onError: ((issue: StaticEvalIssue) => ReactNode) | undefined,
 ): ReactNode {
-  if (node.status === "error") {
-    if (!onError) throw new StaticEvalError(node.issue);
-    const fallback = onError(node.issue);
+  const report = (issue: StaticEvalIssue): ReactNode => {
+    if (!onError) throw new StaticEvalError(issue);
+    const fallback = onError(issue);
     return fallback === null || fallback === undefined
       ? null
       : createElement(Fragment, { key: node.key }, fallback);
+  };
+  if (node.status === "error") return report(node.issue);
+  if (!Object.hasOwn(components, node.type)) {
+    return report({
+      code: "unknown_component",
+      message: `Unknown "${node.type}"`,
+      elementKey: node.elementKey,
+      elementType: node.type,
+    });
   }
   const Component = components[node.type]!;
   const slots =
