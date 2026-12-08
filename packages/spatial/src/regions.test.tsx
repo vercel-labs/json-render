@@ -153,6 +153,45 @@ describe("SpatialRegion", () => {
     expect(phase.style.width).toBe("50px");
   });
 
+  it("keeps text readable on screen, and drops labels of regions far bigger than the view", () => {
+    const { store } = setup();
+    act(() => store.set("/focus", "plan"));
+    act(() => store.set("/focus", "phase"));
+    const world = document.querySelector<HTMLElement>("[data-spatial-world]")!;
+    const zoom = Number(world.style.transform.match(/scale\(([\d.]+)\)/)![1]);
+    const label = (key: string) =>
+      document.querySelector<HTMLElement>(
+        `[data-spatial-region="${key}"] > [aria-hidden="true"]`,
+      )!;
+    expect(label("proposal").style.visibility).toBe("hidden");
+    expect(label("plan").style.visibility).toBe("hidden");
+    act(() => store.set("/focus", null));
+    const titles = [
+      ...document.querySelectorAll<HTMLElement>("[data-spatial-title]"),
+    ];
+    const zoomOut = Number(
+      world.style.transform.match(/scale\(([\d.]+)\)/)![1],
+    );
+    for (const t of titles) {
+      const px = parseFloat(t.style.fontSize) * zoomOut;
+      expect(px).toBeGreaterThanOrEqual(12 - 1e-6);
+      expect(px).toBeLessThanOrEqual(34 + 1e-6);
+    }
+    expect(zoom).toBeGreaterThan(zoomOut);
+    expect(label("proposal").style.visibility).toBe("");
+    // Outlines are an inset shadow 1px wide on screen (a border would be rounded up before the zoom scales it).
+    const people = document.querySelector<HTMLElement>(
+      '[data-spatial-region="people"]',
+    )!;
+    expect(people.style.border).toBe("");
+    const width = parseFloat(
+      people.style.boxShadow.match(
+        /inset 0(?:px)? 0(?:px)? 0(?:px)? ([\d.]+)px/,
+      )![1]!,
+    );
+    expect(width * zoomOut).toBeCloseTo(1);
+  });
+
   it("stops rendering children past the maximum depth", () => {
     const elements: Spec["elements"] = {
       view: {

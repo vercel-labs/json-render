@@ -101,4 +101,22 @@ A region shows its title and summary until it is `detailAt` pixels wide on scree
 
 ## Styling
 
-Items draw a 1px outline unless `appearance` is `"none"`. Set `--jr-spatial-accent`, `--jr-spatial-border`, `--jr-spatial-region-bg` and `--jr-spatial-control-bg` on a parent element to change the focus outline, the outlines, the region background and the control background.
+Items draw a 1px outline unless `appearance` is `"none"`. Set these custom properties on a parent element, or on
+regions themselves:
+
+| Property | Controls |
+| --- | --- |
+| `--jr-spatial-accent` | Outline of the focused element |
+| `--jr-spatial-border` | Other outlines |
+| `--jr-spatial-region-bg` | Region background |
+| `--jr-spatial-title-font` | Region title font |
+| `--jr-spatial-muted`, `--jr-spatial-muted-opacity` | Summary color and opacity |
+| `--jr-spatial-shadow` | Extra shadow after the outline (outlines are drawn as an inset shadow so they stay 1px at every zoom) |
+| `--jr-spatial-control-bg` | Zoom and fit buttons |
+
+Regions carry `data-depth` (0 for a region placed directly in the view), `data-expanded` when their children are
+shown, and `aria-current="true"` when focused, so a stylesheet can shade nesting levels and add hover states, for
+example `[data-spatial-region][data-depth="1"] { --jr-spatial-region-bg: #f6f8f5; }`.
+
+Region text is sized in screen pixels, so it stays readable at every zoom. A region much wider than the view (the
+context around a focused child), or one whose middle is off screen, keeps its outline but hides its label.
