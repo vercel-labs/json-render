@@ -278,6 +278,34 @@ slugToPath(undefined);          // "/"
 slugToPath(['blog', 'hello']);  // "/blog/hello"
 ```
 
+## renderPage
+
+`renderPage(data, options)` renders `getPageData()` output inside an App Router Server Component, including `layoutSpec` and `Slot`, without mounting the client `PageRenderer`.
+
+```tsx
+import { notFound } from "next/navigation";
+import { renderPage } from "@json-render/next/server";
+import { getPageData } from "@/lib/app";
+import { catalog } from "@/lib/catalog";
+import { components } from "@/lib/server-components";
+
+export default async function Page({
+  params,
+}: {
+  params: Promise<{ slug?: string[] }>;
+}) {
+  const data = await getPageData({ params });
+  if (!data) notFound();
+  return renderPage(data, { components, catalog });
+}
+```
+
+`data` is a `PageData` with `spec`, optional `initialState`, and optional `layoutSpec`. `options` is the `ServerRenderOptions` from `@json-render/react/server`: `components`, `onError`, and the static evaluation options except `hasComponent`.
+
+`renderPage` merges `data.initialState` beneath `options.state`, so explicit state wins. The page spec goes into the layout's `Slot`, which the renderer adds to the component map for this render. Components can be sync Server Components, `async` Server Components, or `"use client"` islands.
+
+The `maxNodes` budget covers the composed tree: layout nodes plus the page nodes placed in each `Slot` must stay within the limit, which defaults to 10,000. A fatal result throws `StaticEvalError`, and an exceeded budget throws it with the `limit` code. Element errors go to `onError` and throw `StaticEvalError` when it is omitted.
+
 ## Entry Points
 
 <table>

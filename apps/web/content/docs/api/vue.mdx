@@ -355,3 +355,51 @@ const {
     </tr>
   </tbody>
 </table>
+
+## Server Rendering
+
+Import from `@json-render/vue/server` to render a static spec with `vue/server-renderer` without mounting `JSONUIProvider` or the state providers.
+
+```typescript
+import { createSSRApp, h } from "vue";
+import { renderToString } from "vue/server-renderer";
+import { renderSpec, type ServerComponents } from "@json-render/vue/server";
+import { catalog } from "./catalog";
+
+const components = {
+  Card: (p, { slots }) =>
+    h("section", null, [h("h2", null, String(p.props.title)), slots.default?.()]),
+} satisfies ServerComponents<typeof catalog>;
+
+const html = await renderToString(
+  createSSRApp({
+    render: () => renderSpec(spec, { components, catalog }),
+  }),
+);
+```
+
+<table>
+  <thead>
+    <tr>
+      <th>Export</th>
+      <th>Signature</th>
+      <th>Description</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>renderSpec</code></td>
+      <td><code>{'(spec, options) => VNodeChild'}</code></td>
+      <td>Evaluates the spec with <code>evaluateStaticSpec</code> and returns a Vue node. Options accept the static evaluation options except <code>hasComponent</code>, plus <code>components</code> and <code>onError</code>.</td>
+    </tr>
+    <tr>
+      <td><code>ServerRenderer</code></td>
+      <td><code>{'Component<{ spec, ...options }>'}</code></td>
+      <td>Component whose setup returns a render function calling <code>renderSpec(spec, options)</code>.</td>
+    </tr>
+  </tbody>
+</table>
+
+Components receive `props` and standard Vue slots. `children` becomes the `default` slot, and each entry in `element.slots` becomes a named slot.
+
+Children and slots materialize eagerly, so a nested error reaches `onError` or throws `StaticEvalError` even when a component never renders that slot. Vue internal slot names (`_`, `_ctx`, `$stable`) are rejected with the `invalid_slot` code. When `onError` is omitted, `renderSpec` throws `StaticEvalError`. Client-only features fail with the `client_feature` code unless you pass `clientFeatures: "strip"`.
