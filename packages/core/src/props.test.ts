@@ -663,3 +663,66 @@ describe("$template expressions", () => {
     expect(result).toBe("Alice - ok");
   });
 });
+
+describe("template allocation budgets", () => {
+  it("allows exact boundaries and accounts for literals and every substitution", () => {
+    const templateBudget = { remaining: 7, maxStringLength: 7 };
+    const ctx = { stateModel: { name: "ab" }, templateBudget };
+    expect(resolvePropValue({ $template: "[${/name}${/name}]!" }, ctx)).toBe(
+      "[abab]!",
+    );
+    expect(templateBudget.remaining).toBe(0);
+    expect(() => resolvePropValue({ $template: "x" }, ctx)).toThrow(
+      /string budget/,
+    );
+  });
+
+  it("propagates one budget through arrays, objects, and conditional branches", () => {
+    const ctx = {
+      stateModel: { name: "abc" },
+      templateBudget: { remaining: 5, maxStringLength: 5 },
+    };
+    expect(() =>
+      resolvePropValue(
+        [
+          { nested: { $template: "${/name}" } },
+          { $cond: true, $then: { $template: "${/name}" }, $else: "" },
+        ],
+        ctx,
+      ),
+    ).toThrow(/string budget/);
+  });
+
+  it("checks the per-string cap before joining substitutions", () => {
+    const ctx = {
+      stateModel: { text: "abc" },
+      templateBudget: { remaining: 100, maxStringLength: 5 },
+    };
+    expect(() =>
+      resolvePropValue({ $template: "${/text}${/text}" }, ctx),
+    ).toThrow(/string budget/);
+  });
+
+  it("bounds array coercion before it creates an oversized intermediate string", () => {
+    let value: unknown = "xx";
+    for (let i = 0; i < 20; i++) value = [value, value];
+    const ctx = {
+      stateModel: { value },
+      templateBudget: { remaining: 128, maxStringLength: 128 },
+    };
+    expect(() => resolvePropValue({ $template: "${/value}" }, ctx)).toThrow(
+      /string budget/,
+    );
+  });
+
+  it("preserves normal repeat fallback and array coercion", () => {
+    const ctx = {
+      stateModel: { fallback: "ok", list: [1, null, [2, 3]] },
+      repeatItem: { name: "Ada" },
+      templateBudget: { remaining: 100, maxStringLength: 100 },
+    };
+    expect(
+      resolvePropValue({ $template: "${name}:${fallback}:${/list}" }, ctx),
+    ).toBe("Ada:ok:1,,2,3");
+  });
+});

@@ -510,3 +510,201 @@ describe("confirmations", () => {
     expect(repeatSession.getValue("/draft")).toBe("unsaved text");
   });
 });
+
+describe("action text budgets", () => {
+  const limit = 64 * 1024;
+  const doubling: ActionBinding = {
+    action: "setState",
+    params: { statePath: "/text", value: { $template: "${/text}${/text}" } },
+  };
+
+  it("stops exponential expansion before cloning an oversized result", async () => {
+    const session = createSession({ state: { text: "x" } });
+    const clone = vi.spyOn(globalThis, "structuredClone");
+    try {
+      // 20 doublings would allocate a MiB without reaching the 64-step cap.
+      await expect(
+        session.trigger({
+          action: "setState",
+          params: { statePath: "/started", value: true },
+          onSuccess: Array.from({ length: 20 }, () => doubling),
+        }),
+      ).rejects.toThrow(/string budget/);
+      expect((session.getValue("/text") as string).length).toBe(limit);
+      expect(
+        clone.mock.calls.every(
+          ([value]) =>
+            typeof (value as Record<string, unknown>).value !== "string" ||
+            (value as Record<string, string>).value!.length <= limit,
+        ),
+      ).toBe(true);
+    } finally {
+      clone.mockRestore();
+    }
+  });
+
+  it("shares cumulative output across nested success and error actions", async () => {
+    const handler = vi.fn();
+    const session = createSession({
+      state: { text: "x".repeat(limit) },
+      actions: { record: handler },
+    });
+    const step: ActionBinding = {
+      action: "record",
+      params: { value: { $state: "/text" } },
+    };
+    const nested: ActionBinding = {
+      ...step,
+      onSuccess: Array.from({ length: 20 }, () => step),
+    };
+    await expect(
+      session.trigger({
+        ...step,
+        onSuccess: [nested],
+        onError: [step],
+      }),
+    ).rejects.toThrow(/string budget/);
+    expect(handler.mock.calls.length).toBeLessThan(20);
+    // An independent activation gets a fresh budget.
+    await session.trigger(step);
+  });
+
+  it("shares the budget across top-level action arrays", async () => {
+    const session = createSession({ state: { text: "x".repeat(limit) } });
+    await expect(
+      session.trigger(
+        Array.from({ length: 20 }, () => ({
+          action: "setState",
+          params: { statePath: "/copy", value: { $state: "/text" } },
+        })),
+      ),
+    ).rejects.toThrow(/string budget/);
+  });
+
+  it("bounds nested push templates and confirmation text", async () => {
+    const session = createSession({
+      state: { text: "x".repeat(limit), rows: [] },
+    });
+    await expect(
+      session.trigger({
+        action: "pushState",
+        params: {
+          statePath: "/rows",
+          value: { nested: [{ $template: "${/text}!" }] },
+        },
+      }),
+    ).rejects.toThrow(/string budget/);
+    expect(session.getValue("/rows")).toEqual([]);
+    await expect(
+      session.trigger({
+        action: "exit",
+        confirm: { title: "Exit", message: "${/text}!" },
+      }),
+    ).rejects.toThrow(/string budget/);
+    expect(session.pendingConfirmation).toBeNull();
+  });
+
+  it("validates referenced aggregates before structuredClone", async () => {
+    const handler = vi.fn();
+    const session = createSession({
+      state: { rows: Array(17).fill("x".repeat(limit)) },
+      actions: { record: handler },
+    });
+    await expect(
+      session.trigger({
+        action: "record",
+        params: { rows: { $state: "/rows" } },
+      }),
+    ).rejects.toThrow(/string budget/);
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("retains the chain budget while waiting for confirmation", async () => {
+    const record = vi.fn();
+    const session = createSession({
+      state: { text: "x".repeat(limit) },
+      actions: { record },
+    });
+    const step: ActionBinding = {
+      action: "record",
+      params: { value: { $state: "/text" } },
+    };
+    const run = session.trigger([
+      ...Array.from({ length: 8 }, () => step),
+      {
+        ...step,
+        confirm: { title: "Continue", message: "Continue?" },
+        onSuccess: Array.from({ length: 8 }, () => step),
+      },
+    ]);
+    // Attach the rejection assertion before resuming the deferred action.
+    const rejected = expect(run).rejects.toThrow(/string budget/);
+    await tick();
+    expect(session.pendingConfirmation).not.toBeNull();
+    session.dispatch({ type: "confirm.accept" });
+    await rejected;
+    expect(record.mock.calls.length).toBeLessThan(17);
+  });
+
+  it("charges state writes from success callbacks to the chain", async () => {
+    const session = createSession({ actions: { record: () => {} } });
+    await expect(
+      session.trigger({
+        action: "record",
+        onSuccess: Array.from({ length: 17 }, () => ({
+          set: { "/text": "x".repeat(limit) },
+        })),
+      }),
+    ).rejects.toThrow(/string budget/);
+    expect((session.getValue("/text") as string).length).toBe(limit);
+  });
+
+  it("shares text accounting across a watch queue drain", async () => {
+    let calls = 0;
+    const session = createSession({
+      state: { flag: false, text: "x".repeat(limit) },
+      spec: {
+        root: "root",
+        elements: {
+          root: {
+            type: "Text",
+            props: {},
+            watch: {
+              "/flag": {
+                action: "flip",
+                params: { text: { $state: "/text" } },
+              },
+            },
+          },
+        },
+      },
+      actions: {
+        flip: (_params, { state, setState }) => {
+          calls++;
+          setState("/flag", !state.flag);
+        },
+      },
+    });
+    session.setValue("/flag", true);
+    await tick();
+    expect(calls).toBeGreaterThan(0);
+    expect(calls).toBeLessThan(20);
+    const stopped = calls;
+    await tick();
+    expect(calls).toBe(stopped);
+  });
+
+  it("enforces per-string and aggregate state limits without truncating", () => {
+    const session = createSession();
+    session.setValue("/text", "x".repeat(limit));
+    session.setValue("/text", "x".repeat(limit + 1));
+    expect((session.getValue("/text") as string).length).toBe(limit);
+    session.setValue("/rows", Array(17).fill("x".repeat(limit)));
+    expect(session.getValue("/rows")).toBeUndefined();
+    session.dispatch({
+      type: "spec.set",
+      spec: { root: "", elements: {}, state: { bad: "x".repeat(limit + 1) } },
+    });
+    expect(session.getValue("/bad")).toBeUndefined();
+  });
+});

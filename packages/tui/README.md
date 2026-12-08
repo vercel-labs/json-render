@@ -61,6 +61,23 @@ export const catalog = defineCatalog(schema, {
 const systemPrompt = catalog.prompt();
 ```
 
+## Text limits
+
+Session-managed action output and state writes are limited to 65,536 UTF-16 code
+units per string or object key and 1,048,576 total text code units per state value.
+Oversized state writes are ignored, not truncated.
+
+One action activation shares a 1,048,576-code-unit text budget across its binding
+array, nested success and error actions, and deferred confirmations. A watch queue
+drain also shares one budget. Template output, parameter snapshots, and action
+state writes each consume this budget, so copying the same text counts again.
+Template expansion checks the budget before concatenation, and resolved values
+are checked before cloning. Exceeding an action budget rejects `session.trigger`;
+previous successful writes remain applied.
+
+These limits apply to session-managed operations, not allocations inside custom
+handlers, host-supplied initial state, or direct writes to a host-provided store.
+
 ## Streaming
 
 `consumeStream` accepts an `AsyncIterable<string>` or `ReadableStream<string>` of SpecStream JSONL patches. The session moves from `idle` to `streaming`, then to `ready` when the stream ends; non-patch lines are ignored, and a thrown failure or an explicit `stream.error` moves it to `error`.

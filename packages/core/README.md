@@ -467,6 +467,15 @@ Interpolate state values into strings using `${/path}` syntax:
 
 Missing paths resolve to an empty string.
 
+For untrusted action templates, set `ctx.templateBudget` to a shared mutable
+`{ remaining, maxStringLength }` object. Both limits count UTF-16 code units.
+Resolution checks literal text, substitutions, and array-to-string coercion before
+joining the output, subtracts generated text from `remaining`, and throws when a
+limit is exceeded. Reuse the same object across a chain to bound cumulative
+expansion. Without this option, existing template behavior is unchanged.
+`resolveAction(binding, state, templateBudget)` also accepts this budget for
+confirmation titles and messages.
+
 ### Computed (`$computed`)
 
 Call a registered function with resolved arguments:

@@ -133,6 +133,18 @@ const MAX_STATE_PATH_DEPTH = 64;
 const MAX_VALUE_DEPTH = 32;
 const MAX_ARRAY_INDEX = 10_000;
 const MAX_DIFF_NODES = 10_000;
+const MAX_STRING_LENGTH = 64 * 1024;
+const MAX_TEXT_LENGTH = 1024 * 1024;
+type TextBudget = { remaining: number; maxStringLength: number };
+function textBudget(): TextBudget {
+  return { remaining: MAX_TEXT_LENGTH, maxStringLength: MAX_STRING_LENGTH };
+}
+function takeText(value: string, budget: TextBudget): boolean {
+  if (value.length > budget.maxStringLength || value.length > budget.remaining)
+    return false;
+  budget.remaining -= value.length;
+  return true;
+}
 const UNSAFE_SEGMENTS = new Set(["__proto__", "constructor", "prototype"]);
 
 function unescapePointerToken(token: string): string {
@@ -148,12 +160,14 @@ function isDenseArray(value: readonly unknown[]): boolean {
 
 function boundedClone(
   value: unknown,
-  budget: { remaining: number } = { remaining: MAX_DIFF_NODES },
+  budget = { remaining: MAX_DIFF_NODES, text: textBudget() },
   depth = 0,
   ancestors = new Set<object>(),
 ): { readonly ok: true; readonly value: unknown } | { readonly ok: false } {
   if (budget.remaining <= 0 || depth > MAX_VALUE_DEPTH) return { ok: false };
   budget.remaining -= 1;
+  if (typeof value === "string" && !takeText(value, budget.text))
+    return { ok: false };
   if (value === null || typeof value !== "object") {
     return { ok: true, value };
   }
@@ -173,7 +187,8 @@ function boundedClone(
     if (!isPlainObject(value)) return { ok: true, value };
     const out: Record<string, unknown> = {};
     for (const [key, child] of Object.entries(value)) {
-      if (UNSAFE_SEGMENTS.has(key)) return { ok: false };
+      if (UNSAFE_SEGMENTS.has(key) || !takeText(key, budget.text))
+        return { ok: false };
       const cloned = boundedClone(child, budget, depth + 1, ancestors);
       if (!cloned.ok) return { ok: false };
       out[key] = cloned.value;
@@ -234,12 +249,13 @@ function resolvePushTemplate(
 
 function isSafeStateValue(
   value: unknown,
-  budget: { remaining: number } = { remaining: MAX_DIFF_NODES },
+  budget = { remaining: MAX_DIFF_NODES, text: textBudget() },
   depth = 0,
   ancestors = new Set<object>(),
 ): boolean {
   if (budget.remaining <= 0 || depth > MAX_VALUE_DEPTH) return false;
   budget.remaining -= 1;
+  if (typeof value === "string") return takeText(value, budget.text);
   if (value === null || typeof value !== "object") return true;
   if (ancestors.has(value)) return false;
   ancestors.add(value);
@@ -255,7 +271,7 @@ function isSafeStateValue(
     }
     if (!isPlainObject(value)) return true;
     for (const [key, child] of Object.entries(value)) {
-      if (UNSAFE_SEGMENTS.has(key)) return false;
+      if (UNSAFE_SEGMENTS.has(key) || !takeText(key, budget.text)) return false;
       if (!isSafeStateValue(child, budget, depth + 1, ancestors)) return false;
     }
     return true;
@@ -265,7 +281,7 @@ function isSafeStateValue(
 }
 
 function isSafeStatePath(state: StateModel, path: string): boolean {
-  if (!path || path === "/") return false;
+  if (!path || path === "/" || path.length > MAX_STRING_LENGTH) return false;
   const raw = path.startsWith("/") ? path.slice(1).split("/") : path.split("/");
   if (raw.length === 0 || raw.length > MAX_STATE_PATH_DEPTH) return false;
   const segments = raw.map(unescapePointerToken);
@@ -708,10 +724,20 @@ export function createSession(options: SessionOptions = {}): TuiSession {
   }
   const unsubscribe = store.subscribe(handleStoreChange);
   seedState(currentSpec?.state);
-  function writeValue(path: string, value: unknown): boolean {
+  function writeValue(
+    path: string,
+    value: unknown,
+    output?: TextBudget,
+  ): boolean {
     if (isClosed()) return false;
     if (!isSafeStatePath(store.getSnapshot(), path)) return false;
     if (!isSafeStateValue(value)) return false;
+    if (
+      output &&
+      !isSafeStateValue(value, { remaining: MAX_DIFF_NODES, text: output })
+    ) {
+      throw new Error("State value exceeds maximum string budget.");
+    }
     store.set(path, value);
     return true;
   }
@@ -724,18 +750,20 @@ export function createSession(options: SessionOptions = {}): TuiSession {
   function resolveBinding(
     binding: ActionBinding,
     context: TriggerContext,
+    output: TextBudget,
   ): ResolvedAction {
     if (binding.params && !isSafeStateValue(binding.params)) {
       throw new Error("Action parameters exceed maximum complexity.");
     }
     const snapshot = store.getSnapshot();
-    const resolved = resolveAction(binding, snapshot);
+    const resolved = resolveAction(binding, snapshot, output);
     const props: PropResolutionContext = {
       stateModel: snapshot,
       repeatItem: context.item,
       repeatIndex: context.index,
       repeatBasePath: context.basePath,
       functions: {},
+      templateBudget: output,
     };
     const params: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(binding.params ?? {})) {
@@ -744,6 +772,13 @@ export function createSession(options: SessionOptions = {}): TuiSession {
           ? resolvePushTemplate(value, props)
           : resolveActionParam(value, props);
     }
+    if (
+      !isSafeStateValue(params, { remaining: MAX_DIFF_NODES, text: output })
+    ) {
+      throw new Error(
+        "Action parameters exceed maximum string budget or complexity.",
+      );
+    }
     resolved.params = structuredClone(params);
     return resolved;
   }
@@ -751,15 +786,19 @@ export function createSession(options: SessionOptions = {}): TuiSession {
     resolved: ResolvedAction,
     context: TriggerContext,
     nested: boolean,
+    output: TextBudget,
     expectedRemove?: { readonly exists: boolean; readonly item: unknown },
   ): Promise<void> {
     if (isClosed()) return;
+    const setActionValue = (path: string, value: unknown): void => {
+      writeValue(path, value, output);
+    };
     const custom = options.actions?.[resolved.action];
     const handler = async (params: Record<string, unknown>): Promise<void> => {
       switch (resolved.action) {
         case "setState":
           if (typeof params.statePath === "string")
-            setValue(params.statePath, params.value);
+            setActionValue(params.statePath, params.value);
           return;
         case "pushState": {
           if (typeof params.statePath !== "string") return;
@@ -773,10 +812,10 @@ export function createSession(options: SessionOptions = {}): TuiSession {
           const next = Array.isArray(current) ? [...current] : [];
           next.push(params.value);
           if (
-            writeValue(params.statePath, next) &&
+            writeValue(params.statePath, next, output) &&
             typeof params.clearStatePath === "string"
           ) {
-            writeValue(params.clearStatePath, "");
+            writeValue(params.clearStatePath, "", output);
           }
           return;
         }
@@ -808,7 +847,7 @@ export function createSession(options: SessionOptions = {}): TuiSession {
               );
             }
           }
-          setValue(
+          setActionValue(
             params.statePath,
             current.filter((_, index) => index !== params.index),
           );
@@ -827,7 +866,7 @@ export function createSession(options: SessionOptions = {}): TuiSession {
             );
           await custom(params, {
             state: store.getSnapshot(),
-            setState: setValue,
+            setState: setActionValue,
             exit: (result, exitCode) => exit(result, exitCode),
           });
       }
@@ -836,8 +875,8 @@ export function createSession(options: SessionOptions = {}): TuiSession {
       await executeAction({
         action: resolved,
         handler,
-        setState: setValue,
-        executeAction: (next) => trigger(next, context, true),
+        setState: setActionValue,
+        executeAction: (next) => trigger(next, context, true, output),
       });
     } catch (error) {
       if (!nested) reportError(error);
@@ -848,12 +887,13 @@ export function createSession(options: SessionOptions = {}): TuiSession {
     binding: ActionBinding,
     context: TriggerContext,
     nested: boolean,
+    output: TextBudget,
   ): Promise<"accepted" | "canceled"> {
     if (isClosed()) return "canceled";
-    const resolved = resolveBinding(binding, context);
+    const resolved = resolveBinding(binding, context, output);
     const confirm = resolved.confirm;
     if (!confirm) {
-      await runAction(resolved, context, nested);
+      await runAction(resolved, context, nested, output);
       return "accepted";
     }
     let expectedRemove:
@@ -869,6 +909,17 @@ export function createSession(options: SessionOptions = {}): TuiSession {
         Array.isArray(list) &&
         resolved.params.index >= 0 &&
         resolved.params.index < list.length;
+      if (
+        exists &&
+        !isSafeStateValue(list[resolved.params.index], {
+          remaining: MAX_DIFF_NODES,
+          text: output,
+        })
+      ) {
+        throw new Error(
+          "Confirmation snapshot exceeds maximum string budget or complexity.",
+        );
+      }
       expectedRemove = {
         exists,
         item: exists ? structuredClone(list[resolved.params.index]) : undefined,
@@ -877,7 +928,7 @@ export function createSession(options: SessionOptions = {}): TuiSession {
     clearPending("canceled");
     return new Promise<"accepted" | "canceled">((settle, reject) => {
       pendingDecision = {
-        run: () => runAction(resolved, context, nested, expectedRemove),
+        run: () => runAction(resolved, context, nested, output, expectedRemove),
         settle,
         reject,
       };
@@ -895,25 +946,27 @@ export function createSession(options: SessionOptions = {}): TuiSession {
     binding: ActionBinding | readonly ActionBinding[],
     context: TriggerContext = {},
     nested = false,
+    output: TextBudget = textBudget(),
   ): Promise<void> {
     if (isClosed()) return;
     if (Array.isArray(binding)) {
       for (const item of binding) {
         if (isClosed()) return;
         if (
-          (await triggerOne(item as ActionBinding, context, nested)) ===
+          (await triggerOne(item as ActionBinding, context, nested, output)) ===
           "canceled"
         )
           return;
       }
       return;
     }
-    await triggerOne(binding as ActionBinding, context, nested);
+    await triggerOne(binding as ActionBinding, context, nested, output);
   }
   async function processWatches(): Promise<void> {
     if (processingWatches) return;
     processingWatches = true;
     let remaining = DEFAULT_MAX_ACTION_STEPS;
+    const output = textBudget();
     try {
       while (watchQueue.length > 0 && !isClosed()) {
         const path = watchQueue.shift();
@@ -925,7 +978,7 @@ export function createSession(options: SessionOptions = {}): TuiSession {
           }
           remaining -= 1;
           try {
-            await trigger(binding);
+            await trigger(binding, {}, false, output);
           } catch {}
         }
       }
