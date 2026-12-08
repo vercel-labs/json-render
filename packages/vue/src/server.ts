@@ -123,6 +123,7 @@ export const ServerRenderer = defineComponent({
     clientFeatures: { type: String as PropType<"error" | "strip"> },
     maxDepth: { type: Number },
     maxNodes: { type: Number },
+    maxValues: { type: Number },
     onError: { type: Function as PropType<ServerRenderOptions["onError"]> },
   },
   setup(props) {

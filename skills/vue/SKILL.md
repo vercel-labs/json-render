@@ -214,4 +214,4 @@ Use `@json-render/vue/server` to render static specs with `vue/server-renderer` 
 
 - Exports: `renderSpec(spec, options)`, `ServerRenderer`, and types `ServerComponentProps`, `ServerComponent`, `ServerComponents<C>`, `ServerRegistry`, `ServerRenderOptions`, `ServerRendererProps`.
 - Components receive `{ props }` and standard Vue slots (`default` for `children` and named slots for `element.slots`).
-- Materializes children and slots eagerly, rejects Vue internal slot names (`_`, `_ctx`, `$stable`), and throws `StaticEvalError` unless `onError` is provided.
+- Materializes children and slots eagerly, rejects Vue internal slot names (`_`, `_ctx`, `$stable`), throws `StaticEvalError` on fatal results, and throws on element errors unless `onError` is provided.

@@ -535,7 +535,7 @@ Nested lists can set `repeat.statePath` to `{ "$item": "field" }` to iterate an 
 Import `renderSpec` and `ServerRenderer` from `@json-render/vue/server` to render static specs with `vue/server-renderer` without mounting `JSONUIProvider` or reactive state providers.
 
 ```typescript
-import { createSSRApp } from "vue";
+import { createSSRApp, h } from "vue";
 import { renderToString } from "vue/server-renderer";
 import { renderSpec, type ServerComponents } from "@json-render/vue/server";
 import { catalog } from "./catalog";
