@@ -2,7 +2,7 @@
 title: "@json-render/spatial"
 ---
 
-Spatial views for json-render. `SpatialView` is a pannable, zoomable viewport, and `SpatialItem` places any catalog components at world coordinates inside it.
+Spatial views for json-render. `SpatialView` is a pannable, zoomable viewport. `SpatialItem` places any catalog components at world coordinates inside it, and `SpatialRegion` lays out its children automatically and shows more detail as you zoom in.
 
 ## Installation
 
@@ -30,6 +30,11 @@ npm install @json-render/spatial @json-render/core @json-render/react zod
 <td><code>@json-render/spatial/catalog</code></td>
 <td><code>spatialComponentDefinitions</code></td>
 <td>Catalog definitions, with no React dependency</td>
+</tr>
+<tr>
+<td><code>@json-render/spatial/layout</code></td>
+<td><code>gridLayout</code>, <code>rowLayout</code>, <code>columnLayout</code>, <code>radialLayout</code></td>
+<td>Deterministic layouts for other renderers</td>
 </tr>
 <tr>
 <td><code>@json-render/spatial/camera</code></td>
@@ -76,7 +81,7 @@ Render the spec inside `JSONUIProvider` so `focus` can be bound to state.
 <tr>
 <td><code>focus</code></td>
 <td><code>string | null</code></td>
-<td>Element key of the item to fit in view. <code>null</code> fits every item. Bind with <code>{'{ "$bindState": "/focus" }'}</code>.</td>
+<td>Element key of the item or region to fit in view. <code>null</code> fits everything. Bind with <code>{'{ "$bindState": "/focus" }'}</code>.</td>
 </tr>
 <tr>
 <td><code>height</code></td>
@@ -111,7 +116,7 @@ Render the spec inside `JSONUIProvider` so `focus` can be bound to state.
 </tbody>
 </table>
 
-Emits `focus` when the user changes the focused item. Keyboard: arrow keys pan, `+` and `-` zoom, `0` fits, Escape clears the focus.
+Emits `focus` when the user changes the focused item. Keyboard: arrow keys pan, `+` and `-` zoom, `0` fits, Escape moves the focus to the parent region.
 
 ### SpatialItem
 
@@ -127,7 +132,7 @@ Emits `focus` when the user changes the focused item. Keyboard: arrow keys pan, 
 <tr>
 <td><code>x</code>, <code>y</code></td>
 <td><code>number</code></td>
-<td>Top-left corner in world units, from -100000 to 100000.</td>
+<td>Top-left corner in world units, from -100000 to 100000. Leave null inside a <code>SpatialRegion</code>, which places its children.</td>
 </tr>
 <tr>
 <td><code>width</code>, <code>height</code></td>
@@ -148,3 +153,54 @@ Emits `focus` when the user changes the focused item. Keyboard: arrow keys pan, 
 </table>
 
 Selecting an item focuses the view on it and emits `press`. Items hold any catalog components as children.
+
+### SpatialRegion
+
+<table>
+<thead>
+<tr>
+<th>Prop</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>title</code>, <code>summary</code></td>
+<td><code>string | null</code></td>
+<td>Shown on the region, and used as its accessible name.</td>
+</tr>
+<tr>
+<td><code>layout</code></td>
+<td><code>"grid" | "row" | "column" | "radial" | null</code></td>
+<td>How children are placed. Defaults to <code>grid</code>, or <code>radial</code> for circles. Radial places circles on a ring, clockwise from the top.</td>
+</tr>
+<tr>
+<td><code>shape</code></td>
+<td><code>"rect" | "circle" | null</code></td>
+<td>Defaults to <code>rect</code>.</td>
+</tr>
+<tr>
+<td><code>x</code>, <code>y</code>, <code>width</code>, <code>height</code></td>
+<td><code>number | null</code></td>
+<td>Position and size in a <code>SpatialView</code>. Leave null inside another region.</td>
+</tr>
+<tr>
+<td><code>gap</code></td>
+<td><code>number | null</code></td>
+<td>Space between children in the region's units, up to 10000.</td>
+</tr>
+<tr>
+<td><code>detailAt</code></td>
+<td><code>number | null</code></td>
+<td>On-screen width in pixels at which the children appear, up to 4000. Defaults to 280. Below it the region shows its title and summary only.</td>
+</tr>
+<tr>
+<td><code>placement</code></td>
+<td><code>Record&lt;string, {'{ x, y, width, height }'}&gt; | null</code></td>
+<td>Explicit cells for specific children, by element key, in the region's units. Up to 200 entries.</td>
+</tr>
+</tbody>
+</table>
+
+Children can be regions, items or any catalog component. Nesting stops at 12 levels and a region lays out at most 200 children.

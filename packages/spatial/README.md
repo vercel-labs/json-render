@@ -1,6 +1,6 @@
 # @json-render/spatial
 
-Spatial views for json-render. `SpatialView` is a pannable, zoomable viewport, and `SpatialItem` places any catalog components at world coordinates inside it. The camera fits the focused item or every item, and animates between them.
+Spatial views for json-render. `SpatialView` is a pannable, zoomable viewport. `SpatialItem` places any catalog components at world coordinates inside it, and `SpatialRegion` groups children and lays them out automatically, showing more detail as you zoom in. The camera fits the focused element or everything, and animates between them.
 
 ## Installation
 
@@ -66,11 +66,27 @@ A spec places items in world units and binds the focus to state:
 
 Render it inside `JSONUIProvider` (or `StateProvider`) so the bound focus can be read and written.
 
+## Regions
+
+`SpatialRegion` lays out its children in a `grid` (default), `row`, `column`, or `radial` ring around its title. Children of a region need no coordinates; the region gives each one a cell. `placement` overrides the cell of specific children by element key, in the region's own units, for hybrid layouts.
+
+A region shows its title and summary until it is `detailAt` pixels wide on screen (default 280), then mounts its children. Nested regions therefore read as an overview you zoom into, and content that is too small to read is not rendered.
+
+```json
+{
+  "type": "SpatialRegion",
+  "props": { "title": "Plan", "summary": "Three phases", "layout": "row", "x": 0, "y": 0, "width": 1200, "height": 500 },
+  "children": ["discover", "build", "launch"]
+}
+```
+
+`radial` places children as circles on a ring, clockwise from the top. Use it with `shape: "circle"` regions as children. Nesting stops at 12 levels and a region lays out at most 200 children.
+
 ## Behavior
 
-- `focus` is the element key of the item to fit in view. `null` fits every item. Bind it with `$bindState` to sync it with state, for example to keep it in the URL.
+- `focus` is the element key of the item or region to fit in view. `null` fits everything. Bind it with `$bindState` to sync it with state, for example to keep it in the URL.
 - Selecting an item, by click, Enter or Space, focuses the view on it and emits `press`. Selecting the focused item again fits it again.
-- Drag pans, the wheel or a pinch zooms around the pointer, and the keyboard pans with the arrow keys, zooms with `+` and `-`, fits with `0`, and clears the focus with Escape.
+- Drag pans, the wheel or a pinch zooms around the pointer, and the keyboard pans with the arrow keys, zooms with `+` and `-`, fits with `0`, and moves the focus up to the parent region with Escape.
 - Transitions last `transitionMs` (default 450) and are skipped when the user prefers reduced motion.
 - Coordinates, sizes and zoom limits have upper bounds in the catalog, so a malformed spec fails validation instead of requesting an unbounded layout.
 
@@ -80,8 +96,9 @@ Render it inside `JSONUIProvider` (or `StateProvider`) so the bound focus can be
 | --- | --- |
 | `@json-render/spatial` | `SpatialView`, `SpatialItem`, `spatialComponents`, camera functions |
 | `@json-render/spatial/catalog` | `spatialComponentDefinitions` |
+| `@json-render/spatial/layout` | Deterministic layouts: `gridLayout`, `rowLayout`, `columnLayout`, `radialLayout` |
 | `@json-render/spatial/camera` | Framework-free camera math: `fitRect`, `zoomAt`, `panBy`, `interpolateCamera`, `cameraTransform` |
 
 ## Styling
 
-Items draw a 1px outline unless `appearance` is `"none"`. Set `--jr-spatial-accent`, `--jr-spatial-border` and `--jr-spatial-control-bg` on a parent element to change the focus outline, the item outline and the control background.
+Items draw a 1px outline unless `appearance` is `"none"`. Set `--jr-spatial-accent`, `--jr-spatial-border`, `--jr-spatial-region-bg` and `--jr-spatial-control-bg` on a parent element to change the focus outline, the outlines, the region background and the control background.

@@ -30,17 +30,117 @@ import {
   type ZoomLimits,
 } from "./camera";
 import type { SpatialProps } from "./catalog";
+import { layoutChildren, type LayoutKind } from "./layout";
 
 interface SpatialViewContextValue {
-  register: (key: string, rect: Rect) => void;
+  register: (key: string, rect: Rect, parent: string | null) => void;
   unregister: (key: string) => void;
   focus: string | null;
   select: (key: string) => void;
+  /** Current camera zoom, for detail that depends on on-screen size */
+  zoom: number;
+}
+
+/** Where a child sits: its parent's world origin, the cell a layout gave it (if any), its parent and depth. */
+interface Placement {
+  origin: { x: number; y: number };
+  cell: Rect | null;
+  parent: string | null;
+  depth: number;
 }
 
 const SpatialViewContext = createContext<SpatialViewContextValue | null>(null);
 /** The element key of the SpatialView child being rendered. Children are keyed by their element key. */
 const ItemKeyContext = createContext<string | null>(null);
+const PlacementContext = createContext<Placement>({
+  origin: { x: 0, y: 0 },
+  cell: null,
+  parent: null,
+  depth: 0,
+});
+
+/** Nesting deeper than this stops rendering children, so a malformed spec can't recurse without bound. */
+export const MAX_DEPTH = 12;
+/** A region lays out at most this many children. */
+export const MAX_CHILDREN = 200;
+
+const childKey = (child: ReactNode): string | null =>
+  isValidElement(child) && child.key != null ? String(child.key) : null;
+
+/** Resolve a placed element's local rectangle (its layout cell, else its own props) and its world rectangle. */
+function usePlacedRect(
+  props: {
+    x?: number | null;
+    y?: number | null;
+    width?: number | null;
+    height?: number | null;
+  },
+  fallback: { width: number; height: number },
+) {
+  const placement = useContext(PlacementContext);
+  const local: Rect = placement.cell ?? {
+    x: props.x ?? 0,
+    y: props.y ?? 0,
+    width: props.width ?? fallback.width,
+    height: props.height ?? fallback.height,
+  };
+  const world: Rect = {
+    ...local,
+    x: placement.origin.x + local.x,
+    y: placement.origin.y + local.y,
+  };
+  return { placement, local, world };
+}
+
+/** Register a placed element with the view so the camera can fit it, and handle selecting it. */
+function usePlacedElement(
+  world: Rect,
+  parent: string | null,
+  emit: (event: string) => void,
+) {
+  const view = useContext(SpatialViewContext);
+  const key = useContext(ItemKeyContext);
+  const { x, y, width, height } = world;
+  useLayoutEffect(() => {
+    if (view && key) view.register(key, { x, y, width, height }, parent);
+  }, [view, key, x, y, width, height, parent]);
+  useEffect(() => {
+    if (!view || !key) return;
+    return () => view.unregister(key);
+    // Unregister only when the element goes away, not on every view update.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  const focused = Boolean(view && key && view.focus === key);
+  const activate = () => {
+    if (view && key) view.select(key);
+    emit("press");
+  };
+  const handlers = {
+    onClick: (e: React.MouseEvent<HTMLElement>) => {
+      if (e.defaultPrevented) return;
+      const interactive = (e.target as HTMLElement).closest?.(
+        "a, button, input, select, textarea, summary, [role='button'], [contenteditable='true']",
+      );
+      // A click on a nested item or control belongs to it, not to this element.
+      if (interactive && interactive !== e.currentTarget) return;
+      e.preventDefault();
+      activate();
+    },
+    onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => {
+      if (
+        (e.key === "Enter" || e.key === " ") &&
+        e.target === e.currentTarget
+      ) {
+        e.preventDefault();
+        activate();
+      }
+    },
+  };
+  return { key, view, focused, handlers };
+}
+
+const outlineStyle = (focused: boolean): string =>
+  `1px solid ${focused ? "var(--jr-spatial-accent, #2563eb)" : "var(--jr-spatial-border, rgba(127, 127, 127, 0.35))"}`;
 
 const DEFAULT_HEIGHT = 480;
 const DEFAULT_PADDING = 24;
@@ -145,21 +245,27 @@ export function SpatialView({
   const size = useElementSize(viewportRef, height);
 
   const itemsRef = useRef(new Map<string, Rect>());
+  const parentsRef = useRef(new Map<string, string | null>());
   const [itemsVersion, setItemsVersion] = useState(0);
-  const register = useCallback((key: string, rect: Rect) => {
-    const prev = itemsRef.current.get(key);
-    if (
-      prev &&
-      prev.x === rect.x &&
-      prev.y === rect.y &&
-      prev.width === rect.width &&
-      prev.height === rect.height
-    )
-      return;
-    itemsRef.current.set(key, rect);
-    setItemsVersion((v) => v + 1);
-  }, []);
+  const register = useCallback(
+    (key: string, rect: Rect, parent: string | null) => {
+      parentsRef.current.set(key, parent);
+      const prev = itemsRef.current.get(key);
+      if (
+        prev &&
+        prev.x === rect.x &&
+        prev.y === rect.y &&
+        prev.width === rect.width &&
+        prev.height === rect.height
+      )
+        return;
+      itemsRef.current.set(key, rect);
+      setItemsVersion((v) => v + 1);
+    },
+    [],
+  );
   const unregister = useCallback((key: string) => {
+    parentsRef.current.delete(key);
     if (itemsRef.current.delete(key)) setItemsVersion((v) => v + 1);
   }, []);
 
@@ -323,7 +429,7 @@ export function SpatialView({
         moveCamera((c) => zoomAt(c, 1 / KEY_ZOOM_FACTOR, center, size, limits)),
       "0": fit,
       Escape: () => {
-        if (focus !== null) setFocus(null);
+        if (focus !== null) setFocus(parentsRef.current.get(focus) ?? null);
         else fit();
       },
     };
@@ -343,9 +449,10 @@ export function SpatialView({
     [fit, focus, setFocus],
   );
 
+  const zoom = camera?.zoom ?? 1;
   const contextValue = useMemo(
-    () => ({ register, unregister, focus, select }),
-    [register, unregister, focus, select],
+    () => ({ register, unregister, focus, select, zoom }),
+    [register, unregister, focus, select, zoom],
   );
 
   return (
@@ -382,13 +489,7 @@ export function SpatialView({
           }}
         >
           {Children.map(children, (child) => (
-            <ItemKeyContext.Provider
-              value={
-                isValidElement(child) && child.key != null
-                  ? String(child.key)
-                  : null
-              }
-            >
+            <ItemKeyContext.Provider value={childKey(child)}>
               {child}
             </ItemKeyContext.Provider>
           ))}
@@ -439,40 +540,21 @@ export function SpatialView({
   );
 }
 
-/** A region of a SpatialView in world coordinates. Holds any components; selecting it focuses the view on it. */
+/** A box in a SpatialView or SpatialRegion that holds any components; selecting it focuses the view on it. */
 export function SpatialItem({
   props,
   children,
   emit,
 }: BaseComponentProps<SpatialProps<"SpatialItem">>) {
-  const view = useContext(SpatialViewContext);
-  const key = useContext(ItemKeyContext);
-  const { x, y, width, height } = props;
-
-  useLayoutEffect(() => {
-    if (!view || !key) return;
-    view.register(key, { x, y, width, height });
-  }, [view, key, x, y, width, height]);
-  useEffect(() => {
-    if (!view || !key) return;
-    return () => view.unregister(key);
-    // Unregister only when the item goes away, not on every view update.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
-
-  const focused = Boolean(view && key && view.focus === key);
-  const activate = () => {
-    if (view && key) view.select(key);
-    emit("press");
-  };
-  const fromInteractiveChild = (target: EventTarget, current: EventTarget) => {
-    const el = target as HTMLElement;
-    const interactive = el.closest?.(
-      "a, button, input, select, textarea, summary, [role='button'], [contenteditable='true']",
-    );
-    return Boolean(interactive && interactive !== current);
-  };
-
+  const { placement, local, world } = usePlacedRect(props, {
+    width: 320,
+    height: 200,
+  });
+  const { key, focused, handlers } = usePlacedElement(
+    world,
+    placement.parent,
+    emit,
+  );
   const outline = props.appearance !== "none";
   return (
     <div
@@ -481,37 +563,178 @@ export function SpatialItem({
       tabIndex={0}
       aria-label={props.label ?? undefined}
       aria-current={focused ? "true" : undefined}
-      onClick={(e) => {
-        if (!fromInteractiveChild(e.target, e.currentTarget)) activate();
-      }}
-      onKeyDown={(e) => {
-        if (
-          (e.key === "Enter" || e.key === " ") &&
-          e.target === e.currentTarget
-        ) {
-          e.preventDefault();
-          activate();
-        }
-      }}
+      {...handlers}
       style={{
         position: "absolute",
-        left: x,
-        top: y,
-        width,
-        height,
+        left: local.x,
+        top: local.y,
+        width: local.width,
+        height: local.height,
         boxSizing: "border-box",
         overflow: "hidden",
         cursor: "pointer",
         borderRadius: outline ? 8 : undefined,
-        border: outline
-          ? `1px solid ${focused ? "var(--jr-spatial-accent, #2563eb)" : "var(--jr-spatial-border, rgba(127, 127, 127, 0.35))"}`
-          : undefined,
+        border: outline ? outlineStyle(focused) : undefined,
       }}
     >
-      {children as ReactNode}
+      <PlacementContext.Provider
+        value={{
+          origin: { x: world.x, y: world.y },
+          cell: null,
+          parent: key,
+          depth: placement.depth + 1,
+        }}
+      >
+        {children as ReactNode}
+      </PlacementContext.Provider>
     </div>
   );
 }
 
+/**
+ * A titled group that lays out its children automatically. It shows its title and summary until it is `detailAt`
+ * pixels wide on screen, then mounts and shows its children, so nested regions become an overview you zoom into.
+ */
+export function SpatialRegion({
+  props,
+  children,
+  emit,
+}: BaseComponentProps<SpatialProps<"SpatialRegion">>) {
+  const { placement, local, world } = usePlacedRect(props, {
+    width: 800,
+    height: 500,
+  });
+  const { key, view, focused, handlers } = usePlacedElement(
+    world,
+    placement.parent,
+    emit,
+  );
+  const circle = props.shape === "circle";
+  const layout: LayoutKind = props.layout ?? (circle ? "radial" : "grid");
+  const gap = props.gap ?? Math.min(local.width, local.height) * 0.04;
+
+  const shown = collectChildren(children).slice(0, MAX_CHILDREN);
+  const tooDeep = placement.depth >= MAX_DEPTH;
+  const screenWidth = local.width * (view?.zoom ?? 1);
+  const expanded =
+    shown.length > 0 && !tooDeep && screenWidth >= (props.detailAt ?? 280);
+
+  // Content area: below the title band for rectangles, the whole circle for radial layouts.
+  const header = circle
+    ? 0
+    : Math.min(local.height * 0.18, Math.max(local.width * 0.06, 24) * 1.8);
+  const bx = circle ? 0 : gap;
+  const by = circle ? 0 : header;
+  const bw = circle ? local.width : Math.max(1, local.width - 2 * gap);
+  const bh = circle ? local.height : Math.max(1, local.height - header - gap);
+  const { cells, hole } = useMemo(
+    () =>
+      layoutChildren(
+        layout,
+        shown.length,
+        { x: bx, y: by, width: bw, height: bh },
+        gap,
+      ),
+    [layout, shown.length, bx, by, bw, bh, gap],
+  );
+
+  const titleSize = Math.max(
+    8,
+    Math.min(local.width * (expanded ? 0.04 : 0.07), 96),
+  );
+  const centred = circle || !expanded;
+  return (
+    <div
+      data-spatial-region={key ?? ""}
+      data-expanded={expanded ? "" : undefined}
+      role="button"
+      tabIndex={0}
+      aria-label={
+        [props.title, props.summary].filter(Boolean).join(". ") || undefined
+      }
+      aria-current={focused ? "true" : undefined}
+      aria-expanded={shown.length ? expanded : undefined}
+      {...handlers}
+      style={{
+        position: "absolute",
+        left: local.x,
+        top: local.y,
+        width: local.width,
+        height: local.height,
+        boxSizing: "border-box",
+        cursor: "pointer",
+        borderRadius: circle ? "50%" : 12,
+        border: outlineStyle(focused),
+        background: "var(--jr-spatial-region-bg, transparent)",
+      }}
+    >
+      <div
+        aria-hidden="true"
+        style={{
+          position: "absolute",
+          left: expanded && hole ? hole.x : 0,
+          top: expanded && hole ? hole.y : 0,
+          width: expanded && hole ? hole.width : local.width,
+          height: expanded ? (hole ? hole.height : header) : local.height,
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "center",
+          alignItems: centred ? "center" : "flex-start",
+          textAlign: centred ? "center" : "left",
+          padding: expanded && !hole ? `0 ${gap}px` : titleSize * 0.6,
+          boxSizing: "border-box",
+          pointerEvents: "none",
+        }}
+      >
+        {props.title && (
+          <div
+            style={{ fontSize: titleSize, fontWeight: 600, lineHeight: 1.2 }}
+          >
+            {props.title}
+          </div>
+        )}
+        {props.summary && (!expanded || hole) && (
+          <div
+            style={{
+              fontSize: titleSize * 0.55,
+              lineHeight: 1.35,
+              opacity: 0.75,
+              marginTop: titleSize * 0.25,
+            }}
+          >
+            {props.summary}
+          </div>
+        )}
+      </div>
+      {expanded &&
+        shown.map(({ key: k, node }, i) => (
+          <ItemKeyContext.Provider key={k ?? i} value={k}>
+            <PlacementContext.Provider
+              value={{
+                origin: { x: world.x, y: world.y },
+                cell: (k && props.placement?.[k]) || cells[i] || null,
+                parent: key,
+                depth: placement.depth + 1,
+              }}
+            >
+              {node}
+            </PlacementContext.Provider>
+          </ItemKeyContext.Provider>
+        ))}
+    </div>
+  );
+}
+
+function collectChildren(
+  children: ReactNode,
+): { key: string | null; node: ReactNode }[] {
+  const out: { key: string | null; node: ReactNode }[] = [];
+  Children.forEach(children, (child) => {
+    if (child != null && child !== false)
+      out.push({ key: childKey(child), node: child });
+  });
+  return out;
+}
+
 /** Registry implementations for `spatialComponentDefinitions`. */
-export const spatialComponents = { SpatialView, SpatialItem };
+export const spatialComponents = { SpatialView, SpatialItem, SpatialRegion };

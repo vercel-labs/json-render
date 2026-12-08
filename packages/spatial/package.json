@@ -47,6 +47,11 @@
       "types": "./dist/camera.d.ts",
       "import": "./dist/camera.mjs",
       "require": "./dist/camera.js"
+    },
+    "./layout": {
+      "types": "./dist/layout.d.ts",
+      "import": "./dist/layout.mjs",
+      "require": "./dist/layout.js"
     }
   },
   "files": [
