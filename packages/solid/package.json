@@ -40,13 +40,18 @@
       "types": "./dist/schema.d.ts",
       "import": "./dist/schema.mjs",
       "require": "./dist/schema.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "import": "./dist/server.mjs",
+      "require": "./dist/server.js"
     }
   },
   "files": [
     "dist"
   ],
   "scripts": {
-    "build": "tsup",
+    "build": "rm -rf dist && tsup",
     "dev": "tsup --watch",
     "check-types": "tsc --noEmit",
     "typecheck": "tsc --noEmit"
@@ -56,6 +61,7 @@
   },
   "devDependencies": {
     "@internal/typescript-config": "workspace:*",
+    "@types/node": "^22.0.0",
     "esbuild-plugin-solid": "^0.6.0",
     "solid-js": "^1.9.0",
     "tsup": "^8.0.2",
