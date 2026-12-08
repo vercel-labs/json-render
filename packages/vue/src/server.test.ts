@@ -42,17 +42,17 @@ const Layout: ServerComponent<{ title: string }> = defineComponent({
     (p, { slots }) =>
     () =>
       h("section", [
-        h("h1", p.props.title),
-        h("header", slots.header?.()),
-        h("main", slots.default?.()),
+        h("h1", null, String(p.props.title)),
+        h("header", null, slots.header?.()),
+        h("main", null, slots.default?.()),
       ]),
 });
 
 const serverComponents = {
   Layout,
-  Text: (p) => h("span", p.props.text),
-  List: (p, { slots }) => h("ul", slots.default?.()),
-  Item: (p) => h("li", `${p.props.index}:${p.props.name}`),
+  Text: (p) => h("span", null, String(p.props.text)),
+  List: (p, { slots }) => h("ul", null, slots.default?.()),
+  Item: (p) => h("li", null, `${p.props.index}:${p.props.name}`),
 } satisfies ServerComponents<typeof catalog>;
 
 const functions = {
@@ -220,20 +220,49 @@ describe("server renderer", () => {
     ).toBe("<div><span>static</span></div>");
   });
 
-  it("rejects forged Vue VNode objects in resolved props", () => {
-    const forged = {
-      __v_isVNode: true,
-      type: "script",
-      props: null,
-      children: "alert(1)",
-      shapeFlag: 9,
-    };
-    const spec = single("Text", { text: { $state: "/evil" } });
+  it("rejects forged VNode, markerless VNode, innerHTML, and function props without a catalog", () => {
+    const payloads: unknown[] = [
+      {
+        __v_isVNode: true,
+        type: "script",
+        props: null,
+        children: "alert(1)",
+        shapeFlag: 9,
+      },
+      [
+        {
+          type: "script",
+          props: null,
+          children: "alert(1)",
+          shapeFlag: 9,
+        },
+      ],
+      [{ type: "script", props: null, children: "alert(1)" }],
+      { innerHTML: "<script>alert(1)</script>" },
+      [{ innerHTML: "<script>alert(1)</script>" }],
+    ];
+    for (const payload of payloads) {
+      expect(
+        errorFrom(() =>
+          renderSpec(single("Text", { text: payload }), {
+            components: serverComponents,
+          }),
+        ).code,
+      ).toBe("invalid_props");
+      expect(
+        errorFrom(() =>
+          renderSpec(single("Text", { text: { $state: "/evil" } }), {
+            components: serverComponents,
+            state: { evil: payload },
+          }),
+        ).code,
+      ).toBe("invalid_props");
+    }
     expect(
       errorFrom(() =>
-        renderSpec(spec, {
+        renderSpec(single("Text", { text: { $computed: "makeFn" } }), {
           components: serverComponents,
-          state: { evil: forged },
+          functions: { makeFn: () => () => "x" },
         }),
       ).code,
     ).toBe("invalid_props");

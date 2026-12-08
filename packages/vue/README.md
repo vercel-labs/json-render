@@ -541,7 +541,8 @@ import { renderSpec, type ServerComponents } from "@json-render/vue/server";
 import { catalog } from "./catalog";
 
 const components = {
-  Card: ({ props }, { slots }) => h("section", [h("h2", props.title), slots.default?.()]),
+  Card: ({ props }, { slots }) =>
+    h("section", null, [h("h2", null, String(props.title)), slots.default?.()]),
 } satisfies ServerComponents<typeof catalog>;
 
 const html = await renderToString(

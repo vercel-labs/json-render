@@ -55,15 +55,25 @@ type SlotMap = Record<string, () => VNodeChild[]>;
 
 const VUE_RESERVED_SLOTS = new Set(["_", "_ctx", "$stable"]);
 
-function hasVueVNode(value: unknown, seen: WeakSet<object>): boolean {
+function hasUnsafeVueProp(value: unknown, seen: WeakSet<object>): boolean {
+  if (typeof value === "function") return true;
   if (typeof value !== "object" || value === null) return false;
   if (seen.has(value)) return false;
   seen.add(value);
   if (Array.isArray(value)) {
-    return value.some((item) => hasVueVNode(item, seen));
+    return value.some((item) => hasUnsafeVueProp(item, seen));
   }
-  if (Object.hasOwn(value, "__v_isVNode")) return true;
-  return Object.values(value).some((child) => hasVueVNode(child, seen));
+  if (
+    Object.hasOwn(value, "__v_isVNode") ||
+    Object.hasOwn(value, "innerHTML") ||
+    Object.hasOwn(value, "shapeFlag") ||
+    (Object.hasOwn(value, "type") &&
+      Object.hasOwn(value, "props") &&
+      Object.hasOwn(value, "children"))
+  ) {
+    return true;
+  }
+  return Object.values(value).some((child) => hasUnsafeVueProp(child, seen));
 }
 
 function materialize(
@@ -78,11 +88,14 @@ function materialize(
   };
   if (node.status === "error") return report(node.issue);
   if (
-    Object.values(node.props).some((value) => hasVueVNode(value, new WeakSet()))
+    Object.values(node.props).some((value) =>
+      hasUnsafeVueProp(value, new WeakSet()),
+    )
   ) {
     return report({
       code: "invalid_props",
-      message: "Props cannot contain Vue VNode markers",
+      message:
+        "Props cannot contain Vue VNode objects, innerHTML, or functions",
       elementKey: node.elementKey,
       elementType: node.type,
     });
