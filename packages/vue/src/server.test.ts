@@ -220,6 +220,25 @@ describe("server renderer", () => {
     ).toBe("<div><span>static</span></div>");
   });
 
+  it("rejects forged Vue VNode objects in resolved props", () => {
+    const forged = {
+      __v_isVNode: true,
+      type: "script",
+      props: null,
+      children: "alert(1)",
+      shapeFlag: 9,
+    };
+    const spec = single("Text", { text: { $state: "/evil" } });
+    expect(
+      errorFrom(() =>
+        renderSpec(spec, {
+          components: serverComponents,
+          state: { evil: forged },
+        }),
+      ).code,
+    ).toBe("invalid_props");
+  });
+
   it("loads the built server entries in plain Node", () => {
     const root = process.cwd();
     const esm = pathToFileURL(join(root, "packages/vue/dist/server.mjs")).href;

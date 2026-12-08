@@ -55,6 +55,17 @@ type SlotMap = Record<string, () => VNodeChild[]>;
 
 const VUE_RESERVED_SLOTS = new Set(["_", "_ctx", "$stable"]);
 
+function hasVueVNode(value: unknown, seen: WeakSet<object>): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  if (seen.has(value)) return false;
+  seen.add(value);
+  if (Array.isArray(value)) {
+    return value.some((item) => hasVueVNode(item, seen));
+  }
+  if (Object.hasOwn(value, "__v_isVNode")) return true;
+  return Object.values(value).some((child) => hasVueVNode(child, seen));
+}
+
 function materialize(
   node: ResolvedNode,
   components: ServerRegistry,
@@ -66,6 +77,16 @@ function materialize(
     return fallback == null ? null : h(Fragment, { key: node.key }, [fallback]);
   };
   if (node.status === "error") return report(node.issue);
+  if (
+    Object.values(node.props).some((value) => hasVueVNode(value, new WeakSet()))
+  ) {
+    return report({
+      code: "invalid_props",
+      message: "Props cannot contain Vue VNode markers",
+      elementKey: node.elementKey,
+      elementType: node.type,
+    });
+  }
   const Component = components[node.type]!;
   let slots: SlotMap | undefined;
   if (node.children !== undefined || node.slots !== undefined) {
