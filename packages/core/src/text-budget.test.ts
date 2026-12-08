@@ -260,6 +260,22 @@ describe("chargeResolvedValue", () => {
     expect(budget.remainingEntries).toBe(998);
   });
 
+  it("charges sparse-array holes against single-walk and shared entry budgets", () => {
+    const singleBudget = new TextBudget();
+    const sparseSiblings = Array.from({ length: 6 }, () => new Array(2_000));
+    expect(() => chargeResolvedValue(sparseSiblings, singleBudget)).toThrow(
+      /10000 entries/,
+    );
+
+    const sharedBudget = new TextBudget({ maxResolvedEntries: 500 });
+    const sparse = new Array(300);
+    chargeResolvedValue(sparse, sharedBudget);
+    expect(sharedBudget.remainingEntries).toBe(199);
+    expect(() => chargeResolvedValue(sparse, sharedBudget)).toThrow(
+      /entry budget/,
+    );
+  });
+
   it("rejects a graph past its entry count", () => {
     const budget = new TextBudget();
     const wide = Array.from({ length: 50 }, (_value, index) => `value${index}`);

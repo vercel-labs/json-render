@@ -117,12 +117,22 @@ export class TextBudget {
    * @throws {TextBudgetError} when the scope has visited all its entries.
    */
   chargeEntry(): void {
-    if (this.remainingEntries <= 0) {
+    this.chargeEntries(1);
+  }
+
+  /**
+   * Spend `count` entries of the resolved-value budget.
+   *
+   * @throws {TextBudgetError} when the scope would visit more entries than remain.
+   */
+  chargeEntries(count: number): void {
+    if (count <= 0) return;
+    if (count > this.remainingEntries) {
       throw new TextBudgetError(
         `Resolved values exceed the ${this.maxResolvedEntries} entry budget`,
       );
     }
-    this.remainingEntries -= 1;
+    this.remainingEntries -= count;
   }
 
   /**
@@ -373,7 +383,7 @@ export function chargeResolvedValue(
       if (isList) {
         // The array itself is copied, so its length bounds the copy before any
         // keys are enumerated.
-        if (current.length > maxEntries) {
+        if (entries + current.length > maxEntries) {
           throw new TextBudgetError(
             `Resolved value exceeds ${maxEntries} entries`,
           );
@@ -389,6 +399,7 @@ export function chargeResolvedValue(
         );
       }
       const record = current as Record<string, unknown>;
+      let visitedIndexKeys = 0;
       // `Object.keys` and a structured clone visit the same properties: own
       // enumerable string keys. Each value comes from its data descriptor, so a
       // getter can neither run during the walk nor supply a different value to
@@ -400,13 +411,29 @@ export function chargeResolvedValue(
             "Resolved value contains an accessor property, which is not plain data",
           );
         }
-        if (!isList || !isArrayIndexKey(key)) {
+        if (isList && isArrayIndexKey(key)) {
+          visitedIndexKeys += 1;
+        } else {
           // A named property on an array is copied with it, so its key is
           // charged like a record key instead of being skipped by an
           // index-only walk.
           budget.charge(key.length);
         }
         walk(descriptor.value, depth + 1);
+      }
+      if (isList) {
+        // Sparse-array holes are still allocated by structuredClone, so charge
+        // unvisited slots against both the single-walk and shared entry budgets.
+        const holes = current.length - visitedIndexKeys;
+        if (holes > 0) {
+          if (entries + holes > maxEntries) {
+            throw new TextBudgetError(
+              `Resolved value exceeds ${maxEntries} entries`,
+            );
+          }
+          entries += holes;
+          budget.chargeEntries(holes);
+        }
       }
     } finally {
       ancestors.delete(current);
