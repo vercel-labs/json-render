@@ -529,3 +529,29 @@ Nested lists can set `repeat.statePath` to `{ "$item": "field" }` to iterate an 
 | `children` type | `React.ReactNode` | `VNode \| VNode[]` | Platform-specific |
 | `useBoundProp` | exported | exported | Same API; returns `[value, setValue]` |
 | Streaming hooks | `useUIStream`, `useChatUI` | `useUIStream`, `useChatUI` | Same API; returns Vue `Ref` values |
+
+## Server rendering
+
+Import `renderSpec` and `ServerRenderer` from `@json-render/vue/server` to render static specs with `vue/server-renderer` without mounting `JSONUIProvider` or reactive state providers.
+
+```typescript
+import { createSSRApp, h } from "vue";
+import { renderToString } from "vue/server-renderer";
+import { renderSpec, type ServerComponents } from "@json-render/vue/server";
+import { catalog } from "./catalog";
+
+const components = {
+  Card: ({ props }, { slots }) =>
+    h("section", null, [h("h2", null, String(props.title)), slots.default?.()]),
+} satisfies ServerComponents<typeof catalog>;
+
+const html = await renderToString(
+  createSSRApp({
+    render: () => renderSpec(spec, { components, catalog }),
+  }),
+);
+```
+
+- Components receive `{ props }` plus standard Vue slots (`default` for `children`, named slots for `element.slots`).
+- Materializes children and slots eagerly so nested errors always throw `StaticEvalError` or call `onError` even when a component ignores a slot.
+- Rejects Vue internal slot names (`_`, `_ctx`, `$stable`) with `invalid_slot`.
