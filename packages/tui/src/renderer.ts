@@ -14,6 +14,7 @@ import {
 } from "tui";
 import { createAgent } from "tui/agent";
 import {
+  TextBudget,
   evaluateVisibility,
   getByPath,
   resolveBindings,
@@ -303,6 +304,7 @@ function buildNode(
     repeatItem: context.repeatItem,
     repeatIndex: context.repeatIndex,
     repeatBasePath: context.repeatBasePath,
+    textBudget: new TextBudget(),
   };
   const resolvedProps = safeResolveProps(rawProps, props);
   const bindings = safeResolveBindings(rawProps, props);

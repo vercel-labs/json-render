@@ -539,6 +539,160 @@ describe("evaluateStaticSpec", () => {
   });
 });
 
+describe("static evaluation budgets", () => {
+  it("rejects template amplification across shared elements", () => {
+    const text = "a".repeat(8_192);
+    const elements: Record<string, UIElement> = {
+      root: e(
+        "Card",
+        {},
+        Array.from({ length: 200 }, () => "shared"),
+      ),
+      shared: e("Text", {
+        value: {
+          $template: Array.from({ length: 32 }, () => "${/text}").join(""),
+        },
+      }),
+    };
+    const issue = fatal(s(elements, { text }), { maxTextChars: 1_000_000 });
+    expect(issue.code).toBe("limit");
+    expect(issue.message).toMatch(/expanded text/i);
+  });
+
+  it("counts raw spec strings against the text budget", () => {
+    const elements: Record<string, UIElement> = {
+      root: e("Card", {}, ["shared", "shared", "shared", "shared"]),
+      shared: e("Text", { label: "x".repeat(1_000) }),
+    };
+    expect(fatal(s(elements), { maxTextChars: 3_000 }).code).toBe("limit");
+  });
+
+  it("validates a repeated hidden element's children once", () => {
+    const elements: Record<string, UIElement> = {
+      root: e(
+        "Card",
+        {},
+        Array.from({ length: 5_000 }, () => "hidden"),
+      ),
+      hidden: x(
+        "Card",
+        {},
+        {
+          visible: false,
+          children: Array.from(
+            { length: 50_000 },
+            (_value, index) => `leaf${index % 16}`,
+          ),
+        },
+      ),
+    };
+    for (let index = 0; index < 16; index += 1) {
+      elements[`leaf${index}`] = e("Text");
+    }
+    const started = performance.now();
+    const result = run(s(elements));
+    const elapsed = performance.now() - started;
+    expect(result.nodeCount).toBe(5_001);
+    expect(node(result.root).children).toEqual([]);
+    expect(elapsed).toBeLessThan(2_000);
+  });
+
+  it("charges child array entries before scanning them", () => {
+    const elements: Record<string, UIElement> = {
+      root: x(
+        "Card",
+        {},
+        {
+          children: Array.from({ length: 5_000 }, () => "leaf"),
+        },
+      ),
+      leaf: e("Text"),
+    };
+    expect(fatal(s(elements), { maxValues: 1_000 }).code).toBe("limit");
+  });
+
+  it("charges child references against the text budget", () => {
+    const leaf = `leaf${"x".repeat(300)}`;
+    const elements: Record<string, UIElement> = {
+      root: e("Card", {}, [leaf, leaf]),
+      [leaf]: e("Text"),
+    };
+    expect(fatal(s(elements), { maxTextChars: 400 }).code).toBe("limit");
+  });
+
+  it("charges slot names and slot references against the text budget", () => {
+    const leaf = `leaf${"z".repeat(300)}`;
+    const slotName = `body${"y".repeat(300)}`;
+    const elements: Record<string, UIElement> = {
+      root: x("Card", {}, { slots: { [slotName]: [leaf] } }),
+      [leaf]: e("Text"),
+    };
+    expect(fatal(s(elements), { maxTextChars: 400 }).code).toBe("limit");
+  });
+
+  it("charges generated repeat keys read from state before serializing them", () => {
+    const itemKey = "k".repeat(400);
+    const elements: Record<string, UIElement> = {
+      root: x(
+        "Card",
+        {},
+        {
+          repeat: { statePath: "/rows", key: "id" },
+          children: ["row"],
+        },
+      ),
+      row: e("Text"),
+    };
+    const spec = s(elements, { rows: [{ id: itemKey }] });
+    expect(fatal(spec, { maxTextChars: 1_000 }).code).toBe("limit");
+    expect(run(spec, { maxTextChars: 4_000 }).nodeCount).toBe(3);
+  });
+
+  it("charges a generated child key as one string against the per-string cap", () => {
+    const elements: Record<string, UIElement> = {
+      root: e("Card", {}, ["k"]),
+      k: e("Text"),
+    };
+    const spec = s(elements);
+    // The key reads `[0,"k"]`: 12 characters once its quotes, comma, and
+    // brackets count, so a cap of 11 rejects it even though each part is under
+    // the cap on its own.
+    expect(fatal(spec, { maxStringLength: 11 }).code).toBe("limit");
+    expect(run(spec, { maxStringLength: 12 }).nodeCount).toBe(2);
+  });
+
+  it("charges every part of a generated slot key against one per-string cap", () => {
+    const slotName = "s".repeat(10);
+    const childKey = "k".repeat(10);
+    const elements: Record<string, UIElement> = {
+      root: x("Card", {}, { slots: { [slotName]: [childKey] } }),
+      [childKey]: e("Text"),
+    };
+    const spec = s(elements);
+    // Brackets, both escaped strings, the index, and two commas: 129 characters
+    // for one key, so the cap applies to the whole key rather than to each part.
+    expect(fatal(spec, { maxStringLength: 128 }).code).toBe("limit");
+    const ok = run(spec, { maxStringLength: 129 });
+    expect(node(ok.root).slots?.[slotName]).toHaveLength(1);
+  });
+
+  it("rejects an oversized slot map without enumerating every key", () => {
+    const slots: Record<string, string[]> = {};
+    for (let index = 0; index < 5_000; index += 1) {
+      slots[`slot${index}`] = ["leaf"];
+    }
+    const elements: Record<string, UIElement> = {
+      root: x("Card", {}, { slots }),
+      leaf: e("Text"),
+    };
+    const started = performance.now();
+    const issue = err(run(s(elements)).root);
+    expect(issue.code).toBe("invalid_slot");
+    expect(issue.message).toMatch(/Too many slots/);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+});
+
 describe("StaticEvalError", () => {
   it("copies the issue and forwards the cause", () => {
     const cause = new Error("boom");

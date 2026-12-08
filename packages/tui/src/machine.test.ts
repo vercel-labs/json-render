@@ -347,6 +347,100 @@ describe("actions", () => {
     expect(session.getValue("/saved")).toBe("hello");
     expect(session.outcome?.result).toEqual({ saved: "hello" });
   });
+
+  it("rejects a doubling setState chain before it grows without bound", async () => {
+    const onError = vi.fn();
+    const session = createSession({ state: { text: "seed" }, onError });
+    const doubling: ActionBinding = {
+      action: "setState",
+      params: {
+        statePath: "/text",
+        value: { $template: "${/text}${/text}" },
+      },
+    };
+    doubling.onSuccess = doubling;
+    const started = performance.now();
+    await expect(session.trigger(doubling)).rejects.toThrow(/expanded text/i);
+    const elapsed = performance.now() - started;
+    expect(elapsed).toBeLessThan(2_000);
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(String(session.getValue("/text")).length).toBeLessThanOrEqual(
+      2 * 1_024 * 1_024,
+    );
+  });
+
+  it("runs a short chained template action", async () => {
+    const session = createSession({ state: { text: "a" } });
+    const second: ActionBinding = {
+      action: "setState",
+      params: { statePath: "/text", value: { $template: "${/text}c" } },
+    };
+    await session.trigger({
+      action: "setState",
+      params: { statePath: "/text", value: { $template: "${/text}b" } },
+      onSuccess: second,
+    });
+    expect(session.getValue("/text")).toBe("abc");
+  });
+
+  it("rejects a state write whose single string exceeds the size budget", () => {
+    const session = createSession({ state: { text: "" } });
+    session.setValue("/text", "x".repeat(1_048_577));
+    expect(session.getValue("/text")).toBe("");
+    session.setValue("/text", "x".repeat(1_024));
+    expect(String(session.getValue("/text")).length).toBe(1_024);
+  });
+
+  it("charges values read directly from state before cloning params", async () => {
+    const big = "x".repeat(1_000_000);
+    const session = createSession({ state: { big } });
+    const params: Record<string, unknown> = { statePath: "/copy" };
+    for (let index = 0; index < 9; index += 1) {
+      params[`k${index}`] = { $state: "/big" };
+    }
+    await expect(
+      session.trigger({ action: "setState", params }),
+    ).rejects.toThrow(/character budget/);
+    expect(session.getValue("/copy")).toBeUndefined();
+  });
+
+  it("copies a direct state read into params within the text budget", async () => {
+    const text = "x".repeat(1_000);
+    const session = createSession({ state: { text } });
+    await session.trigger({
+      action: "setState",
+      params: { statePath: "/copy", value: { $state: "/text" } },
+    });
+    expect(session.getValue("/copy")).toBe(text);
+  });
+
+  it("rejects an accessor read from state before cloning params", async () => {
+    const read = vi.fn(() => "hidden");
+    const value: Record<string, unknown> = {};
+    Object.defineProperty(value, "lazy", { enumerable: true, get: read });
+    const session = createSession({ state: { value } });
+    await expect(
+      session.trigger({
+        action: "setState",
+        params: { statePath: "/copy", value: { $state: "/value" } },
+      }),
+    ).rejects.toThrow(/accessor/);
+    expect(read).not.toHaveBeenCalled();
+    expect(session.getValue("/copy")).toBeUndefined();
+  });
+
+  it("rejects a built-in read from state before cloning params", async () => {
+    const value = new Map([["a", "b"]]);
+    Object.setPrototypeOf(value, null);
+    const session = createSession({ state: { value } });
+    await expect(
+      session.trigger({
+        action: "setState",
+        params: { statePath: "/copy", value: { $state: "/value" } },
+      }),
+    ).rejects.toThrow(/plain data/);
+    expect(session.getValue("/copy")).toBeUndefined();
+  });
 });
 
 describe("confirmations", () => {
@@ -370,6 +464,37 @@ describe("confirmations", () => {
     expect(session.getValue("/decision")).toBe("yes");
     expect(session.pendingConfirmation).toBeNull();
   });
+  it("charges a removeState snapshot before cloning it", async () => {
+    const row: Record<string, string> = {};
+    for (let index = 0; index < 9; index += 1) {
+      row[`chunk${index}`] = "x".repeat(1_000_000);
+    }
+    const session = createSession({ state: { rows: [row] } });
+    const pending = session.trigger({
+      action: "removeState",
+      params: { statePath: "/rows", index: 0 },
+      confirm: { title: "Remove", message: "Remove this row?" },
+    });
+    await expect(pending).rejects.toThrow(/character budget/);
+    expect(session.pendingConfirmation).toBeNull();
+    expect((session.getValue("/rows") as unknown[]).length).toBe(1);
+  });
+
+  it("snapshots a small removeState target for the confirmation", async () => {
+    const session = createSession({
+      state: { rows: [{ id: "a" }, { id: "b" }] },
+    });
+    const pending = session.trigger({
+      action: "removeState",
+      params: { statePath: "/rows", index: 0 },
+      confirm: { title: "Remove", message: "Remove the first row?" },
+    });
+    expect(session.pendingConfirmation).not.toBeNull();
+    session.dispatch({ type: "confirm.accept" });
+    await pending;
+    expect(session.getValue("/rows")).toEqual([{ id: "b" }]);
+  });
+
   it("stops the rest of an action array on cancel", async () => {
     const session = createSession();
     const pending = session.trigger([

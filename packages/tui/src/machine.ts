@@ -1,6 +1,8 @@
 import {
   DEFAULT_MAX_ACTION_STEPS,
+  TextBudget,
   applySpecPatch,
+  chargeResolvedValue,
   createStateStore,
   executeAction,
   getByPath,
@@ -133,7 +135,32 @@ const MAX_STATE_PATH_DEPTH = 64;
 const MAX_VALUE_DEPTH = 32;
 const MAX_ARRAY_INDEX = 10_000;
 const MAX_DIFF_NODES = 10_000;
+/** Largest string one state value may hold. */
+const MAX_STATE_STRING_CHARS = 1_048_576;
+/** Most string content one value check may walk. */
+const MAX_STATE_TEXT_CHARS = 8_388_608;
 const UNSAFE_SEGMENTS = new Set(["__proto__", "constructor", "prototype"]);
+
+interface ValueBudget {
+  remaining: number;
+  characters: number;
+}
+
+function createValueBudget(): ValueBudget {
+  return { remaining: MAX_DIFF_NODES, characters: MAX_STATE_TEXT_CHARS };
+}
+
+/**
+ * Charge one string against a value budget.
+ *
+ * Node counting alone would accept a single string of any size, so a value is
+ * only safe when its strings fit both the per-string and cumulative caps.
+ */
+function chargeStateString(value: string, budget: ValueBudget): boolean {
+  if (value.length > MAX_STATE_STRING_CHARS) return false;
+  budget.characters -= value.length;
+  return budget.characters >= 0;
+}
 
 function unescapePointerToken(token: string): string {
   return token.replace(/~1/g, "/").replace(/~0/g, "~");
@@ -234,12 +261,13 @@ function resolvePushTemplate(
 
 function isSafeStateValue(
   value: unknown,
-  budget: { remaining: number } = { remaining: MAX_DIFF_NODES },
+  budget: ValueBudget = createValueBudget(),
   depth = 0,
   ancestors = new Set<object>(),
 ): boolean {
   if (budget.remaining <= 0 || depth > MAX_VALUE_DEPTH) return false;
   budget.remaining -= 1;
+  if (typeof value === "string") return chargeStateString(value, budget);
   if (value === null || typeof value !== "object") return true;
   if (ancestors.has(value)) return false;
   ancestors.add(value);
@@ -724,18 +752,20 @@ export function createSession(options: SessionOptions = {}): TuiSession {
   function resolveBinding(
     binding: ActionBinding,
     context: TriggerContext,
+    textBudget: TextBudget,
   ): ResolvedAction {
     if (binding.params && !isSafeStateValue(binding.params)) {
       throw new Error("Action parameters exceed maximum complexity.");
     }
     const snapshot = store.getSnapshot();
-    const resolved = resolveAction(binding, snapshot);
+    const resolved = resolveAction(binding, snapshot, { textBudget });
     const props: PropResolutionContext = {
       stateModel: snapshot,
       repeatItem: context.item,
       repeatIndex: context.index,
       repeatBasePath: context.basePath,
       functions: {},
+      textBudget,
     };
     const params: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(binding.params ?? {})) {
@@ -744,6 +774,12 @@ export function createSession(options: SessionOptions = {}): TuiSession {
           ? resolvePushTemplate(value, props)
           : resolveActionParam(value, props);
     }
+    // Templating only charges the text it expands, so a direct $state or $item
+    // read can still bring a string or a whole subtree into the resolved params
+    // without spending any of that budget. The resolved graph, including the
+    // values those reads returned, is charged to the same budget and bounded by
+    // its entry and depth counts before it is cloned.
+    chargeResolvedValue(params, textBudget);
     resolved.params = structuredClone(params);
     return resolved;
   }
@@ -751,6 +787,7 @@ export function createSession(options: SessionOptions = {}): TuiSession {
     resolved: ResolvedAction,
     context: TriggerContext,
     nested: boolean,
+    textBudget: TextBudget,
     expectedRemove?: { readonly exists: boolean; readonly item: unknown },
   ): Promise<void> {
     if (isClosed()) return;
@@ -837,7 +874,7 @@ export function createSession(options: SessionOptions = {}): TuiSession {
         action: resolved,
         handler,
         setState: setValue,
-        executeAction: (next) => trigger(next, context, true),
+        executeAction: (next) => trigger(next, context, true, textBudget),
       });
     } catch (error) {
       if (!nested) reportError(error);
@@ -848,12 +885,13 @@ export function createSession(options: SessionOptions = {}): TuiSession {
     binding: ActionBinding,
     context: TriggerContext,
     nested: boolean,
+    textBudget: TextBudget,
   ): Promise<"accepted" | "canceled"> {
     if (isClosed()) return "canceled";
-    const resolved = resolveBinding(binding, context);
+    const resolved = resolveBinding(binding, context, textBudget);
     const confirm = resolved.confirm;
     if (!confirm) {
-      await runAction(resolved, context, nested);
+      await runAction(resolved, context, nested, textBudget);
       return "accepted";
     }
     let expectedRemove:
@@ -869,15 +907,22 @@ export function createSession(options: SessionOptions = {}): TuiSession {
         Array.isArray(list) &&
         resolved.params.index >= 0 &&
         resolved.params.index < list.length;
-      expectedRemove = {
-        exists,
-        item: exists ? structuredClone(list[resolved.params.index]) : undefined,
-      };
+      // The snapshot is cloned so the accepted confirmation can compare against
+      // the value that was shown. Charge it to the execution's budget first, so
+      // a large subtree cannot be copied just because it lives in state.
+      let item: unknown;
+      if (exists && Array.isArray(list)) {
+        const current = list[resolved.params.index];
+        chargeResolvedValue(current, textBudget);
+        item = structuredClone(current);
+      }
+      expectedRemove = { exists, item };
     }
     clearPending("canceled");
     return new Promise<"accepted" | "canceled">((settle, reject) => {
       pendingDecision = {
-        run: () => runAction(resolved, context, nested, expectedRemove),
+        run: () =>
+          runAction(resolved, context, nested, textBudget, expectedRemove),
         settle,
         reject,
       };
@@ -895,20 +940,25 @@ export function createSession(options: SessionOptions = {}): TuiSession {
     binding: ActionBinding | readonly ActionBinding[],
     context: TriggerContext = {},
     nested = false,
+    textBudget: TextBudget = new TextBudget(),
   ): Promise<void> {
     if (isClosed()) return;
     if (Array.isArray(binding)) {
       for (const item of binding) {
         if (isClosed()) return;
         if (
-          (await triggerOne(item as ActionBinding, context, nested)) ===
-          "canceled"
+          (await triggerOne(
+            item as ActionBinding,
+            context,
+            nested,
+            textBudget,
+          )) === "canceled"
         )
           return;
       }
       return;
     }
-    await triggerOne(binding as ActionBinding, context, nested);
+    await triggerOne(binding as ActionBinding, context, nested, textBudget);
   }
   async function processWatches(): Promise<void> {
     if (processingWatches) return;

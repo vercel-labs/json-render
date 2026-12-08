@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { DynamicValue, StateModel } from "./types";
 import { DynamicValueSchema, resolveDynamicValue } from "./types";
+import { TextBudget, expandTemplate } from "./text-budget";
 
 /**
  * Confirmation dialog configuration
@@ -186,12 +187,22 @@ export interface ResolvedAction {
   stepBudget?: ActionStepBudget;
 }
 
+/** Options accepted when resolving an action binding. */
+export interface ResolveActionOptions {
+  /**
+   * Shared budget for the text expanded by this action, so chained actions in
+   * one execution cannot accumulate unbounded confirm/param strings.
+   */
+  textBudget?: TextBudget;
+}
+
 /**
  * Resolve all dynamic values in an action binding
  */
 export function resolveAction(
   binding: ActionBinding,
   stateModel: StateModel,
+  options: ResolveActionOptions = {},
 ): ResolvedAction {
   const resolvedParams: Record<string, unknown> = {};
 
@@ -204,11 +215,16 @@ export function resolveAction(
   // Interpolate confirmation message if present
   let confirm = binding.confirm;
   if (confirm) {
+    const budget = options.textBudget ?? new TextBudget();
     confirm = {
       ...confirm,
-      message: interpolateString(confirm.message, stateModel),
-      title: interpolateString(confirm.title, stateModel),
+      message: interpolateString(confirm.message, stateModel, budget),
+      title: interpolateString(confirm.title, stateModel, budget),
     };
+    // The button labels are shown verbatim, so they are charged to the same
+    // budget as the interpolated text they appear with instead of skipping it.
+    budget.charge((confirm.confirmLabel ?? "").length);
+    budget.charge((confirm.cancelLabel ?? "").length);
   }
 
   // A chained step keeps the budget of the execution that dispatched it, so a
@@ -226,16 +242,21 @@ export function resolveAction(
 }
 
 /**
- * Interpolate ${path} expressions in a string
+ * Interpolate ${path} expressions in a string.
+ *
+ * Segments are charged to `textBudget` (or to a fresh budget for this call) as
+ * they are appended, so an oversized result throws instead of being built.
  */
 export function interpolateString(
   template: string,
   stateModel: StateModel,
+  textBudget?: TextBudget,
 ): string {
-  return template.replace(/\$\{([^}]+)\}/g, (_, path) => {
-    const value = resolveDynamicValue({ $state: path }, stateModel);
-    return String(value ?? "");
-  });
+  return expandTemplate(
+    template,
+    (path) => resolveDynamicValue({ $state: path }, stateModel),
+    textBudget ?? new TextBudget(),
+  );
 }
 
 /**

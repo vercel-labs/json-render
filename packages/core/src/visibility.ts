@@ -20,6 +20,7 @@ import {
   resolvePropValue,
   type ComputedFunction,
 } from "./props";
+import type { TextBudget } from "./text-budget";
 
 // =============================================================================
 // Schemas
@@ -350,6 +351,12 @@ export interface VisibilityContext {
   functions?: Record<string, ComputedFunction>;
   /** Custom directive registry for user-defined `$`-prefixed dynamic values. */
   directives?: DirectiveRegistry;
+  /**
+   * Shared budget for text expanded while resolving this context, so repeated
+   * or chained interpolation stays bounded across visibility and prop
+   * resolution.
+   */
+  textBudget?: TextBudget;
 }
 
 // =============================================================================

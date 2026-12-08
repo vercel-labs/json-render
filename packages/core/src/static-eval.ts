@@ -21,6 +21,7 @@ import {
   resolveRepeatStatePath,
 } from "./types";
 import { evaluateVisibility, splitRepeatVisibility } from "./visibility";
+import { TextBudget, TextBudgetError } from "./text-budget";
 
 /** Error codes reported by the static evaluator. */
 export type StaticEvalErrorCode =
@@ -90,6 +91,16 @@ export interface StaticEvalOptions {
   maxDepth?: number;
   maxNodes?: number;
   maxValues?: number;
+  /**
+   * Largest single string accepted in the spec or produced by resolving it,
+   * including child references and slot names.
+   */
+  maxStringLength?: number;
+  /**
+   * Most characters of string content one evaluation may read and produce,
+   * including child references, slot names, and resolved output.
+   */
+  maxTextChars?: number;
 }
 
 /** A render node or an error node produced for one spec element. */
@@ -125,6 +136,12 @@ class FatalLimitError extends Error {}
 const MAX_EXPR_DEPTH = 64;
 const MAX_EXPR_VISITS = 4096;
 const MAX_SLOTS_PER_ELEMENT = 64;
+/**
+ * Worst-case growth of one UTF-16 code unit through `JSON.stringify`: a quote or
+ * backslash becomes two characters, and a control or lone-surrogate code unit
+ * becomes a six-character `\uXXXX` escape.
+ */
+const JSON_ESCAPE_FACTOR = 6;
 
 type CatalogComponents = NonNullable<StaticEvalCatalog["data"]["components"]>;
 
@@ -142,7 +159,19 @@ interface EvalEnv {
   valueVisits: number;
   ancestors: Set<string>;
   trail: string[];
+  text: TextBudget;
+  /** Structural validation per spec element, so shared nodes are checked once. */
+  structures: Map<string, ElementStructure>;
 }
+
+/** Outcome of validating one element's structure, cached per element key. */
+interface ElementStructure {
+  readonly ok: boolean;
+  readonly code?: StaticEvalErrorCode;
+  readonly message?: string;
+}
+
+const VALID_STRUCTURE: ElementStructure = { ok: true };
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -175,6 +204,126 @@ function spendValues(env: EvalEnv, count = 1): void {
   }
 }
 
+/**
+ * Charge string content against the evaluation's shared text budget.
+ *
+ * A rejection is fatal for the whole evaluation: one string that exceeds the
+ * budget means the spec is trying to build more text than the host allows, not
+ * that a single node is invalid.
+ */
+function chargeText(env: EvalEnv, length: number): void {
+  if (length <= 0) return;
+  try {
+    env.text.charge(length);
+  } catch (cause) {
+    if (cause instanceof TextBudgetError) {
+      throw new FatalLimitError(cause.message);
+    }
+    throw cause;
+  }
+}
+
+/**
+ * Charge the entries of a child or slot array against the work budget before
+ * the array is scanned, so a wide array is rejected up front instead of being
+ * walked entry by entry.
+ */
+function chargeEntries(env: EvalEnv, count: number): void {
+  if (count <= 0) return;
+  spendValues(env, count);
+}
+
+/**
+ * Charge element references against the text budget.
+ *
+ * A children or slot array holds element keys, which are string content the
+ * evaluator reads, so they are charged like any other spec string instead of
+ * only spending entry counts.
+ */
+function chargeReferences(env: EvalEnv, keys: readonly string[]): void {
+  for (const key of keys) chargeText(env, key.length);
+}
+
+/**
+ * Validate one element's children, slots, and repeat shape.
+ *
+ * Results are cached per element key by the caller, so a shared element only
+ * pays for its arrays once no matter how many nodes reference it.
+ */
+function validateStructure(env: EvalEnv, element: UIElement): ElementStructure {
+  if (element.props !== undefined && !isPlainRecord(element.props)) {
+    return { ok: false, code: "invalid_props", message: "Invalid props" };
+  }
+  if (element.children !== undefined) {
+    const children = element.children as unknown;
+    if (!Array.isArray(children)) {
+      return { ok: false, code: "invalid_spec", message: "Invalid children" };
+    }
+    chargeEntries(env, children.length);
+    if (!isStringArray(children)) {
+      return { ok: false, code: "invalid_spec", message: "Invalid children" };
+    }
+    chargeReferences(env, children);
+  }
+  if (element.slots !== undefined) {
+    const slots = element.slots;
+    if (!isPlainRecord(slots)) {
+      return { ok: false, code: "invalid_slot", message: "Invalid slots" };
+    }
+    // Slot names and their references are charged as the map is walked, and the
+    // count is checked on the way, so the walk stops as soon as the map passes
+    // the cap instead of collecting the map's keys into an array of our own.
+    let slotCount = 0;
+    for (const slotKey in slots) {
+      if (!Object.hasOwn(slots, slotKey)) continue;
+      slotCount += 1;
+      if (slotCount > MAX_SLOTS_PER_ELEMENT) {
+        return {
+          ok: false,
+          code: "invalid_slot",
+          message: `Too many slots (max ${MAX_SLOTS_PER_ELEMENT})`,
+        };
+      }
+      spend(env);
+      chargeText(env, slotKey.length);
+      const keys = slots[slotKey] as unknown;
+      if (!Array.isArray(keys)) {
+        return { ok: false, code: "invalid_slot", message: "Invalid slots" };
+      }
+      chargeEntries(env, keys.length);
+      if (!isStringArray(keys)) {
+        return { ok: false, code: "invalid_slot", message: "Invalid slots" };
+      }
+      chargeReferences(env, keys);
+    }
+  }
+  const repeat = element.repeat;
+  if (
+    repeat !== undefined &&
+    (!isPlainRecord(repeat) ||
+      (typeof repeat.statePath !== "string" &&
+        !(
+          isPlainRecord(repeat.statePath) &&
+          typeof repeat.statePath.$item === "string"
+        )) ||
+      (repeat.key !== undefined && typeof repeat.key !== "string"))
+  ) {
+    return { ok: false, code: "invalid_repeat", message: "Invalid repeat" };
+  }
+  if (repeat !== undefined) {
+    // The repeat path and key are spec strings that are read for every item, so
+    // they are charged once alongside the element's other references.
+    chargeText(
+      env,
+      typeof repeat.statePath === "string"
+        ? repeat.statePath.length
+        : repeat.statePath.$item.length,
+    );
+    if (typeof repeat.key === "string") chargeText(env, repeat.key.length);
+  }
+  return VALID_STRUCTURE;
+}
+
 function createFunctions(
   functions: Record<string, ComputedFunction> | undefined,
 ): Record<string, ComputedFunction> {
@@ -198,6 +347,7 @@ function scanExpr(
   env: EvalEnv,
 ): boolean {
   spendValues(env);
+  if (typeof value === "string") chargeText(env, value.length);
   if (typeof value !== "object" || value === null) return true;
   if (depth > MAX_EXPR_DEPTH || ++found.visits > MAX_EXPR_VISITS) return false;
   if (Object.hasOwn(value, "__proto__")) found.unsafe = true;
@@ -219,6 +369,10 @@ function normalizePlain(
   env: EvalEnv,
 ): unknown {
   spendValues(env);
+  if (typeof value === "string") {
+    chargeText(env, value.length);
+    return value;
+  }
   if (typeof value !== "object" || value === null) return value;
   if (depth > MAX_EXPR_DEPTH || ++visits.n > MAX_EXPR_VISITS) {
     throw new FatalLimitError("Resolved value exceeds traversal limit");
@@ -245,6 +399,48 @@ function normalizePlain(
     },
   );
   return changed ? Object.fromEntries(entries) : value;
+}
+
+/**
+ * Upper bound of the characters `JSON.stringify(parts)` writes.
+ *
+ * Every string part is charged at its worst-case escaped size and numbers at the
+ * size of their serialized form, so the result bounds the whole key: the parts,
+ * their quotes, the separating commas, and the enclosing brackets.
+ */
+function serializedNodeKeyLength(parts: readonly (string | number)[]): number {
+  // The two enclosing brackets cost a character each even for an empty key.
+  let length = 2;
+  for (let index = 0; index < parts.length; index += 1) {
+    if (index > 0) length += 1; // the comma before this part
+    const part = parts[index]!;
+    if (typeof part === "number") {
+      // A serialized number matches `String(number)`, except that a non-finite
+      // number becomes `null`.
+      length += Number.isFinite(part) ? String(part).length : 4;
+    } else {
+      length += part.length * JSON_ESCAPE_FACTOR + 2;
+    }
+  }
+  return length;
+}
+
+/**
+ * Serialize one generated node key, charging its complete length first.
+ *
+ * A key is a JSON array so two references cannot collide, and a repeat key read
+ * from state is one of those array parts. JSON escaping can expand a single
+ * UTF-16 code unit to six characters, so every string part is charged at its
+ * worst-case escaped size. The parts, commas, and brackets are charged as one
+ * string, so the per-string cap applies to the key a host actually stores and
+ * the shared budget covers every character of it.
+ */
+function makeNodeKey(
+  env: EvalEnv,
+  parts: readonly (string | number)[],
+): string {
+  chargeText(env, serializedNodeKeyLength(parts));
+  return JSON.stringify(parts);
 }
 
 function evalChildList(
@@ -321,48 +517,19 @@ function evaluateNode(
             return fail("invalid_spec", "Invalid element");
           }
           element = raw as unknown as UIElement;
-          if (element.props !== undefined && !isPlainRecord(element.props)) {
-            return fail("invalid_props", "Invalid props");
+          let structure = env.structures.get(elementKey);
+          if (structure === undefined) {
+            structure = validateStructure(env, element);
+            env.structures.set(elementKey, structure);
+          }
+          if (!structure.ok) {
+            return fail(
+              structure.code ?? "invalid_spec",
+              structure.message ?? "Invalid element",
+            );
           }
           props = element.props ?? {};
-          if (
-            element.children !== undefined &&
-            !isStringArray(element.children)
-          ) {
-            return fail("invalid_spec", "Invalid children");
-          }
-          if (element.slots !== undefined) {
-            if (!isPlainRecord(element.slots)) {
-              return fail("invalid_slot", "Invalid slots");
-            }
-            const slotKeys = Object.keys(element.slots);
-            if (slotKeys.length > MAX_SLOTS_PER_ELEMENT) {
-              return fail(
-                "invalid_slot",
-                `Too many slots (max ${MAX_SLOTS_PER_ELEMENT})`,
-              );
-            }
-            for (const slotKey of slotKeys) {
-              spend(env);
-              if (!isStringArray(element.slots[slotKey])) {
-                return fail("invalid_slot", "Invalid slots");
-              }
-            }
-            slots = element.slots;
-          }
-          const repeat = element.repeat;
-          if (
-            repeat !== undefined &&
-            (!isPlainRecord(repeat) ||
-              (typeof repeat.statePath !== "string" &&
-                !(
-                  isPlainRecord(repeat.statePath) &&
-                  typeof repeat.statePath.$item === "string"
-                )) ||
-              (repeat.key !== undefined && typeof repeat.key !== "string"))
-          ) {
-            return fail("invalid_repeat", "Invalid repeat");
-          }
+          if (element.slots !== undefined) slots = element.slots;
           if (
             (env.options.hasComponent &&
               !env.options.hasComponent(element.type)) ||
@@ -413,6 +580,10 @@ function evaluateNode(
             }
             if (!evaluateVisibility(gate, ctx)) return null;
           } catch (cause) {
+            if (cause instanceof FatalLimitError) throw cause;
+            if (cause instanceof TextBudgetError) {
+              throw new FatalLimitError(cause.message);
+            }
             return fail("resolution_failed", "Visibility failed", cause);
           }
           phase = "props";
@@ -423,6 +594,10 @@ function evaluateNode(
           try {
             resolved = resolveElementProps(props, ctx);
           } catch (cause) {
+            if (cause instanceof FatalLimitError) throw cause;
+            if (cause instanceof TextBudgetError) {
+              throw new FatalLimitError(cause.message);
+            }
             return fail("resolution_failed", "Props failed", cause);
           }
           resolved = normalizePlain(resolved, 0, { n: 0 }, env) as Record<
@@ -470,7 +645,7 @@ function evaluateNode(
                 [
                   name,
                   evalChildList(env, ctx, keys, depth, (i, k) =>
-                    JSON.stringify([name, i, k]),
+                    makeNodeKey(env, [name, i, k]),
                   ),
                 ] as const,
             );
@@ -480,7 +655,7 @@ function evaluateNode(
           if (!element.repeat) {
             if (element.children !== undefined) {
               kids = evalChildList(env, ctx, element.children, depth, (i, k) =>
-                JSON.stringify([i, k]),
+                makeNodeKey(env, [i, k]),
               );
             }
           } else {
@@ -525,6 +700,9 @@ function evaluateNode(
                   if (!evaluateVisibility(itemFilter, itemCtx)) continue;
                 } catch (cause) {
                   if (cause instanceof FatalLimitError) throw cause;
+                  if (cause instanceof TextBudgetError) {
+                    throw new FatalLimitError(cause.message);
+                  }
                   return fail(
                     "resolution_failed",
                     "Repeat filter failed",
@@ -550,7 +728,8 @@ function evaluateNode(
                   keys,
                   depth,
                   (ci, k) =>
-                    JSON.stringify(
+                    makeNodeKey(
+                      env,
                       dup ? [itemKey, i, ci, k] : [itemKey, ci, k],
                     ),
                   i,
@@ -614,6 +793,11 @@ export function evaluateStaticSpec(
     valueVisits: 0,
     ancestors: new Set(),
     trail: [],
+    text: new TextBudget({
+      maxStringLength: options.maxStringLength,
+      maxTotalChars: options.maxTextChars,
+    }),
+    structures: new Map(),
   };
   const ctx: PropResolutionContext = {
     stateModel: {
@@ -622,6 +806,7 @@ export function evaluateStaticSpec(
     },
     functions: env.functions,
     directives: env.directives,
+    textBudget: env.text,
   };
   try {
     return {
@@ -632,6 +817,12 @@ export function evaluateStaticSpec(
     };
   } catch (cause) {
     if (cause instanceof FatalLimitError) {
+      return {
+        status: "fatal",
+        issue: { code: "limit", message: cause.message },
+      };
+    }
+    if (cause instanceof TextBudgetError) {
       return {
         status: "fatal",
         issue: { code: "limit", message: cause.message },
