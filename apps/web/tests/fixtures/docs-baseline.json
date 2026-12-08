@@ -1983,9 +1983,9 @@
       "title": "@json-render/vue",
       "metadataTitle": "@json-render/vue API | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/api/vue\")\n\n# @json-render/vue\n",
-      "sourceSha256": "f51e75a39e703c8042cd22a084a9cfe3ec393de2ae730b50889a11fc8f307147",
-      "bodySha256": "81193dcf36d5ea44573b54ab64504a4f6c4b7dc152873b8ef5ba5291c3c93d3b",
-      "markdownSha256": "f2bbe8286289c9d4c849be7a9383df8fab952469393b0c5f46779f8a09ce1c9d",
+      "sourceSha256": "d74780f18850e8072e78365d7ab103b9815f5eb1dd8c79c1d6a84f6c83bcc6e9",
+      "bodySha256": "bd6e869846f56b5606d204fd16e75977284ec5fca3fe70934aea51109d306eb7",
+      "markdownSha256": "0fb95255db9caec9d4ade636ea60b7c70254734e620f8db8e1983b629595f302",
       "headings": [
         {
           "title": "Providers",

@@ -368,7 +368,7 @@ import { catalog } from "./catalog";
 
 const components = {
   Card: (p, { slots }) =>
-    h("section", [h("h2", p.props.title), slots.default?.()]),
+    h("section", null, [h("h2", null, String(p.props.title)), slots.default?.()]),
 } satisfies ServerComponents<typeof catalog>;
 
 const html = await renderToString(
