@@ -493,6 +493,34 @@ describe("evaluateStaticSpec", () => {
     expect(node(result.root).props).toEqual({ label: "ok" });
     expect(result.nodeCount).toBe(1);
   });
+
+  it("charges maxValues for wide arrays inside repeat visibility filters", () => {
+    const wide = Array.from({ length: 500 }, (_, i) => i);
+    const items = Array.from({ length: 300 }, (_, i) => ({ id: i, ok: true }));
+    const spec = s(
+      {
+        root: x(
+          "List",
+          {},
+          {
+            repeat: { statePath: "/items", key: "id" },
+            visible: [
+              {
+                $item: "ok",
+                eq: { $cond: { $item: "ok" }, $then: wide, $else: false },
+              },
+            ],
+            children: ["row"],
+          },
+        ),
+        row: e("Text", { label: "x" }),
+      },
+      { items },
+    );
+    const result = evaluateStaticSpec(spec, { maxValues: 5_000 });
+    expect(result.status).toBe("fatal");
+    if (result.status === "fatal") expect(result.issue.code).toBe("limit");
+  });
 });
 
 describe("StaticEvalError", () => {
