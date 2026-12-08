@@ -63,7 +63,7 @@
   },
   "dependencies": {
     "@json-render/core": "workspace:*",
-    "satori": "^0.19.2"
+    "satori": "^0.33.5"
   },
   "devDependencies": {
     "@internal/typescript-config": "workspace:*",
