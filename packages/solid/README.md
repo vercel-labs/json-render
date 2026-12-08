@@ -254,17 +254,17 @@ Apache-2.0
 
 Import `renderSpec` and `ServerRenderer` from `@json-render/solid/server` to render static specs with `renderToString` from `solid-js/web` without pulling DOM-only transforms onto the server.
 
-```typescript
-import { renderToString, ssr } from "solid-js/web";
+```tsx
+import { renderToString } from "solid-js/web";
 import { renderSpec, type ServerComponents } from "@json-render/solid/server";
 import { catalog } from "./catalog";
 
 const components = {
-  Card: (p) => ssr(["<section>", "</section>"], p.children),
+  Card: (p) => <section>{p.children}</section>,
 } satisfies ServerComponents<typeof catalog>;
 
 const html = renderToString(() => renderSpec(spec, { components, catalog }));
 ```
 
 - Components receive `{ props, children, slots }` via `createComponent`. Children and slots resolve lazily inside the parent Solid `Context.Provider`, while static errors are reported eagerly.
-- Throws `StaticEvalError` unless `onError` returns fallback output or `null`.
+- Fatal evaluation errors always throw `StaticEvalError`; element errors throw unless `onError` returns fallback output or `null`.

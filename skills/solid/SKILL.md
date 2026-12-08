@@ -208,4 +208,4 @@ Use `@json-render/solid/server` for SSR with `renderToString` from `solid-js/web
 
 - Exports: `renderSpec(spec, options)`, `ServerRenderer`, and types `ServerComponentProps`, `ServerComponent`, `ServerComponents<C>`, `ServerRegistry`, `ServerRenderOptions`, `ServerRendererProps`.
 - Evaluates static errors eagerly and resolves `children` and `slots` lazily inside parent Solid context providers.
-- Throws `StaticEvalError` unless `onError` is provided.
+- Fatal evaluation errors always throw `StaticEvalError`; element errors throw unless `onError` is provided.
