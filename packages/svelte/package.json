@@ -43,6 +43,11 @@
       "types": "./dist/schema.d.ts",
       "svelte": "./dist/schema.js",
       "default": "./dist/schema.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "svelte": "./dist/server.js",
+      "default": "./dist/server.js"
     }
   },
   "files": [
