@@ -489,9 +489,15 @@ function evaluateNode(
               ctx.repeatBasePath,
             );
             if (!path) return fail("repeat_outside_scope", "No repeat scope");
-            const items = getByPath(ctx.stateModel, path);
-            if (!Array.isArray(items))
+            const rawItems = getByPath(ctx.stateModel, path);
+            if (
+              rawItems !== undefined &&
+              rawItems !== null &&
+              !Array.isArray(rawItems)
+            ) {
               return fail("invalid_repeat", "Repeat path is not an array");
+            }
+            const items = rawItems ?? [];
             const keys = element.children ?? [];
             const seen = new Set<string>();
             kids = [];

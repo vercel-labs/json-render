@@ -327,6 +327,22 @@ describe("evaluateStaticSpec", () => {
       ),
     );
     expect(err(notArray.root).code).toBe("invalid_repeat");
+    for (const state of [{}, { items: null }]) {
+      const absent = run(
+        s(
+          {
+            root: x(
+              "List",
+              {},
+              { repeat: { statePath: "/items" }, children: ["item"] },
+            ),
+            item: e("Text", { text: { $item: "name" } }),
+          },
+          state,
+        ),
+      );
+      expect(node(absent.root).children).toEqual([]);
+    }
   });
 
   it("keeps malformed nodes local without crashing valid siblings", () => {
