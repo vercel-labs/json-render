@@ -1658,6 +1658,42 @@
       ]
     },
     {
+      "path": "/docs/api/spatial",
+      "file": "content/docs/api/spatial.mdx",
+      "title": "@json-render/spatial",
+      "metadataTitle": "@json-render/spatial API | json-render",
+      "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/api/spatial\")\n\n# @json-render/spatial\n",
+      "sourceSha256": "eea7a95ef47d283045425f6b9aa739a1a9f322751e2fb6e9d15360b561e70dd4",
+      "bodySha256": "9412839ec0f5c6df11afef901e5dfab3b125645de96b25504215981ae3534c85",
+      "markdownSha256": "efc8c91f820691ed56375cbb8b75c9c91b94e559f7b643e6932a81764b2d5ad6",
+      "headings": [
+        {
+          "title": "Installation",
+          "id": "installation"
+        },
+        {
+          "title": "Entry Points",
+          "id": "entry-points"
+        },
+        {
+          "title": "Usage",
+          "id": "usage"
+        },
+        {
+          "title": "Components",
+          "id": "components"
+        },
+        {
+          "title": "SpatialView",
+          "id": "spatialview"
+        },
+        {
+          "title": "SpatialItem",
+          "id": "spatialitem"
+        }
+      ]
+    },
+    {
       "path": "/docs/api/redux",
       "file": "content/docs/api/redux.mdx",
       "title": "@json-render/redux",
