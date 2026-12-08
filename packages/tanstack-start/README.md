@@ -244,7 +244,10 @@ See the [full API reference](https://json-render.dev/docs/api/tanstack-start).
 Use `renderPage` from `@json-render/tanstack-start/server` to render `getPageData()` output (including `layoutSpec` and `Slot`) through `@json-render/react/server` without mounting the client `PageRenderer`.
 
 ```tsx
-import { renderPage } from "@json-render/tanstack-start/server";
+import {
+  renderPage,
+  type PageData,
+} from "@json-render/tanstack-start/server";
 import { catalog } from "~/lib/catalog";
 import { components } from "~/lib/server-components";
 

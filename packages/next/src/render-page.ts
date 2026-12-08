@@ -12,7 +12,8 @@ import type { PageData } from "./types";
 
 function countType(node: ResolvedNode | null, type: string): number {
   if (!node || node.status !== "render") return 0;
-  let total = node.type === type ? 1 : 0;
+  if (node.type === type) return 1;
+  let total = 0;
   for (const child of node.children ?? []) total += countType(child, type);
   for (const list of Object.values(node.slots ?? {})) {
     for (const child of list) total += countType(child, type);
@@ -49,11 +50,13 @@ export function renderPage(
     catalogComponents && !Object.hasOwn(catalogComponents, "Slot")
       ? { data: { components: { ...catalogComponents, Slot: {} } } }
       : evalOptions.catalog;
+  let page: ReactNode;
+  const layoutComponents = { ...components, Slot: () => page };
   const layoutResult = evaluateStaticSpec(data.layoutSpec, {
     ...evalOptions,
     state,
     catalog: layoutCatalog,
-    hasComponent: (type) => type === "Slot" || Object.hasOwn(components, type),
+    hasComponent: (type) => Object.hasOwn(layoutComponents, type),
   });
   if (layoutResult.status === "fatal") {
     throw new StaticEvalError(layoutResult.issue);
@@ -65,9 +68,9 @@ export function renderPage(
       message: `Composed layout and page exceed ${maxNodes} nodes`,
     });
   }
-  const page = materializeSpec(pageResult, { components, onError });
+  page = materializeSpec(pageResult, { components, onError });
   return materializeSpec(layoutResult, {
-    components: { ...components, Slot: () => page },
+    components: layoutComponents,
     onError,
   });
 }
