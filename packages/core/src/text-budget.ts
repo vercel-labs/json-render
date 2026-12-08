@@ -16,10 +16,12 @@ export const DEFAULT_MAX_EXPANDED_STRING = 1_048_576;
 export const DEFAULT_MAX_EXPANDED_TEXT = 8_388_608;
 
 /**
- * Most entries one resolved value graph may contain.
+ * Most entries the resolved values of one scope may contain.
  *
  * Resolving a prop or an action parameter can copy a subtree out of the state
- * model, so the entry count bounds the graph a host clones.
+ * model, so the entry count bounds the graph a host clones. One budget covers a
+ * whole resolution scope, such as a chain of actions, so the count is the total
+ * across every value validated through that budget rather than a per-value cap.
  */
 export const DEFAULT_MAX_RESOLVED_ENTRIES = 10_000;
 
@@ -35,11 +37,20 @@ export interface TextBudgetOptions {
   maxStringLength?: number;
   /** Most characters expanded in one scope. Default: {@link DEFAULT_MAX_EXPANDED_TEXT}. */
   maxTotalChars?: number;
+  /**
+   * Most resolved-value entries one scope may validate. Default:
+   * {@link DEFAULT_MAX_RESOLVED_ENTRIES}.
+   */
+  maxResolvedEntries?: number;
 }
 
 /** Options for {@link chargeResolvedValue}. */
 export interface ResolvedValueOptions {
-  /** Most entries the walk may visit. Default: {@link DEFAULT_MAX_RESOLVED_ENTRIES}. */
+  /**
+   * Most entries one walk may visit. Default:
+   * {@link DEFAULT_MAX_RESOLVED_ENTRIES}. The entries the budget has left cap
+   * the walk as well, so a shared budget also bounds a single value.
+   */
   maxEntries?: number;
   /** Deepest nesting the walk may follow. Default: 32. */
   maxDepth?: number;
@@ -74,6 +85,10 @@ export class TextBudget {
   readonly maxTotalChars: number;
   /** Characters this budget may still spend. */
   remainingChars: number;
+  /** Most resolved-value entries this budget accepts in total. */
+  readonly maxResolvedEntries: number;
+  /** Resolved-value entries this budget may still visit. */
+  remainingEntries: number;
 
   constructor(options: TextBudgetOptions = {}) {
     this.maxStringLength = clampBudget(
@@ -84,7 +99,30 @@ export class TextBudget {
       options.maxTotalChars,
       DEFAULT_MAX_EXPANDED_TEXT,
     );
+    this.maxResolvedEntries = clampBudget(
+      options.maxResolvedEntries,
+      DEFAULT_MAX_RESOLVED_ENTRIES,
+    );
     this.remainingChars = this.maxTotalChars;
+    this.remainingEntries = this.maxResolvedEntries;
+  }
+
+  /**
+   * Spend one entry of the resolved-value budget.
+   *
+   * Every value {@link chargeResolvedValue} visits draws one entry, so a scope
+   * that validates the same records over and over stops at the scope limit
+   * instead of walking them again.
+   *
+   * @throws {TextBudgetError} when the scope has visited all its entries.
+   */
+  chargeEntry(): void {
+    if (this.remainingEntries <= 0) {
+      throw new TextBudgetError(
+        `Resolved values exceed the ${this.maxResolvedEntries} entry budget`,
+      );
+    }
+    this.remainingEntries -= 1;
   }
 
   /**
@@ -267,7 +305,13 @@ export function expandTemplate(
  *
  * The walk itself is bounded by its entry and depth counts, visits every own
  * enumerable key of an array (named properties are charged like record keys
- * rather than skipped), and rejects cycles.
+ * rather than skipped), and rejects cycles. Every visited value also draws one
+ * entry from `budget`, so callers that share one budget across an action chain
+ * bound the total graph the chain validates rather than each value separately.
+ *
+ * Plain records are recognized without an exception on Node.js: the built-in
+ * checks come from `node:util`'s `types` when the runtime provides it. The
+ * portable throwing probes remain only as the fallback for other runtimes.
  *
  * Every property is read from its own data descriptor, so an accessor is
  * rejected instead of being invoked and the walk charges exactly the values a
@@ -294,6 +338,9 @@ export function chargeResolvedValue(
     if (entries > maxEntries) {
       throw new TextBudgetError(`Resolved value exceeds ${maxEntries} entries`);
     }
+    // The same entry is drawn from the scope budget, so a caller that shares one
+    // budget across an action chain bounds the total graph it validates.
+    budget.chargeEntry();
     if (typeof current === "string") {
       budget.charge(current.length);
       return;
@@ -329,6 +376,11 @@ export function chargeResolvedValue(
         if (current.length > maxEntries) {
           throw new TextBudgetError(
             `Resolved value exceeds ${maxEntries} entries`,
+          );
+        }
+        if (current.length > budget.remainingEntries) {
+          throw new TextBudgetError(
+            `Resolved values exceed the ${budget.maxResolvedEntries} entry budget`,
           );
         }
       } else if (!isPlainDataRecord(current)) {
@@ -375,12 +427,68 @@ function isArrayIndexKey(key: string): boolean {
 }
 
 /**
+ * The subset of `node:util`'s `types` used to recognize built-ins.
+ *
+ * Each function reads an internal slot and returns a boolean. None of them
+ * invokes a method lookup, a getter, or a proxy trap on the value, so checking a
+ * plain record costs no exceptions.
+ */
+interface NodeUtilTypes {
+  isMap(value: unknown): boolean;
+  isSet(value: unknown): boolean;
+  isWeakMap(value: unknown): boolean;
+  isWeakSet(value: unknown): boolean;
+  isArrayBuffer(value: unknown): boolean;
+  isSharedArrayBuffer(value: unknown): boolean;
+  isDate(value: unknown): boolean;
+  isRegExp(value: unknown): boolean;
+  isPromise(value: unknown): boolean;
+  isNumberObject(value: unknown): boolean;
+  isStringObject(value: unknown): boolean;
+  isBooleanObject(value: unknown): boolean;
+  isBigIntObject(value: unknown): boolean;
+  isSymbolObject(value: unknown): boolean;
+}
+
+/**
+ * `node:util`'s internal-slot checks, when the runtime provides them.
+ *
+ * The portable probes below can only report a missing internal slot by
+ * throwing, so validating a graph of ordinary records would run every probe for
+ * every record. `util.types` exposes the same checks as boolean predicates,
+ * which makes the plain-record path exception free on Node.js 22.3 and later.
+ *
+ * The module is read through `process.getBuiltinModule` instead of an import, so
+ * a browser or edge bundle never resolves `node:util` and keeps the probes.
+ */
+function loadNodeUtilTypes(): NodeUtilTypes | null {
+  const runtime = (
+    globalThis as {
+      process?: { getBuiltinModule?: (id: string) => unknown };
+    }
+  ).process;
+  if (typeof runtime?.getBuiltinModule !== "function") return null;
+  try {
+    const util = runtime.getBuiltinModule("node:util") as
+      | { types?: NodeUtilTypes }
+      | undefined;
+    return util?.types ?? null;
+  } catch {
+    // A runtime that exposes the accessor but refuses the module keeps the
+    // portable probes instead of failing to load this module.
+    return null;
+  }
+}
+
+const nodeUtilTypes = loadNodeUtilTypes();
+
+/**
  * Brand probes for built-ins that carry hidden state.
  *
- * Each probe calls a method or accessor that requires one specific internal
- * slot, or reads an own descriptor, and throws when the value is not that
- * built-in. None of the probes reads a property or runs a getter on the value.
- * This matters because `Object.prototype.toString` derives its tag from
+ * A probe calls a method or accessor that requires one specific internal slot,
+ * or reads an own descriptor, and reports a missing slot by throwing. None of
+ * the probes reads a property or runs a getter on the value. This matters
+ * because `Object.prototype.toString` derives its tag from
  * `Symbol.toStringTag`, which an own data property or an inherited accessor can
  * override.
  *
@@ -525,65 +633,110 @@ function isNativeError(value: object): boolean {
 /** A built-in that must be rejected, with a label used in error messages. */
 interface BuiltinBrand {
   readonly label: string;
-  /** Throws unless `value` owns the built-in's internal slot. */
-  readonly probe: (value: object) => unknown;
+  /** Whether `value` owns the built-in's internal slot. */
+  readonly matches: (value: object) => boolean;
 }
 
-function errorBrand(value: object): unknown {
-  if (!isNativeError(value)) throw new TypeError("Not a native error");
-  return value;
+/** Turn a throwing brand probe into a boolean predicate. */
+function throwingProbe(
+  probe: (value: object) => unknown,
+): (value: object) => boolean {
+  // A probe reports a missing internal slot only by throwing, so this wrapper is
+  // the portable fallback when `util.types` is unavailable.
+  return (value) => {
+    try {
+      probe(value);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+}
+
+/**
+ * Pair an internal-slot predicate from `util.types` with the portable probe.
+ *
+ * On Node.js the predicate decides without throwing, so an ordinary record never
+ * pays for an exception. Elsewhere the portable probe runs, and a brand that has
+ * no exception-free probe is left undetected with `probe` omitted.
+ */
+function brandMatches(
+  typesCheck: (types: NodeUtilTypes, value: object) => boolean,
+  probe?: (value: object) => unknown,
+): (value: object) => boolean {
+  const types = nodeUtilTypes;
+  if (types !== null) return (value) => typesCheck(types, value);
+  if (probe === undefined) return () => false;
+  return throwingProbe(probe);
 }
 
 /**
  * Built-ins with hidden state that own enumerable properties do not reveal.
- * Every probe throws unless the value is the matching built-in, so a built-in
- * whose prototype was replaced is still caught even when an own
- * `Symbol.toStringTag` data property overrides `Object.prototype.toString`.
+ *
+ * A value matched here is rejected, so a built-in whose prototype was replaced
+ * is still caught even when an own `Symbol.toStringTag` data property overrides
+ * `Object.prototype.toString`. On Node.js every check below is an internal-slot
+ * predicate that returns a boolean, so validating a plain record runs no
+ * exception-throwing probe.
  */
 const BUILTIN_BRANDS: readonly BuiltinBrand[] = [
   {
     label: "a Map",
-    probe: (value) =>
-      Reflect.apply(
-        Map.prototype.has as (this: unknown, key: unknown) => boolean,
-        value,
-        [value],
-      ),
+    matches: brandMatches(
+      (types, value) => types.isMap(value),
+      (value) =>
+        Reflect.apply(
+          Map.prototype.has as (this: unknown, key: unknown) => boolean,
+          value,
+          [value],
+        ),
+    ),
   },
   {
     label: "a Set",
-    probe: (value) =>
-      Reflect.apply(
-        Set.prototype.has as (this: unknown, key: unknown) => boolean,
-        value,
-        [value],
-      ),
+    matches: brandMatches(
+      (types, value) => types.isSet(value),
+      (value) =>
+        Reflect.apply(
+          Set.prototype.has as (this: unknown, key: unknown) => boolean,
+          value,
+          [value],
+        ),
+    ),
   },
   {
     label: "a WeakMap",
-    probe: (value) =>
-      Reflect.apply(
-        WeakMap.prototype.has as (this: unknown, key: unknown) => boolean,
-        value,
-        [value],
-      ),
+    matches: brandMatches(
+      (types, value) => types.isWeakMap(value),
+      (value) =>
+        Reflect.apply(
+          WeakMap.prototype.has as (this: unknown, key: unknown) => boolean,
+          value,
+          [value],
+        ),
+    ),
   },
   {
     label: "a WeakSet",
-    probe: (value) =>
-      Reflect.apply(
-        WeakSet.prototype.has as (this: unknown, key: unknown) => boolean,
-        value,
-        [value],
-      ),
+    matches: brandMatches(
+      (types, value) => types.isWeakSet(value),
+      (value) =>
+        Reflect.apply(
+          WeakSet.prototype.has as (this: unknown, key: unknown) => boolean,
+          value,
+          [value],
+        ),
+    ),
   },
   ...(arrayBufferByteLength === undefined
     ? []
     : [
         {
           label: "an ArrayBuffer",
-          probe: (value: object) =>
-            Reflect.apply(arrayBufferByteLength, value, []),
+          matches: brandMatches(
+            (types, value) => types.isArrayBuffer(value),
+            (value: object) => Reflect.apply(arrayBufferByteLength, value, []),
+          ),
         },
       ]),
   ...(sharedArrayBufferByteLength === undefined
@@ -591,8 +744,11 @@ const BUILTIN_BRANDS: readonly BuiltinBrand[] = [
     : [
         {
           label: "a SharedArrayBuffer",
-          probe: (value: object) =>
-            Reflect.apply(sharedArrayBufferByteLength, value, []),
+          matches: brandMatches(
+            (types, value) => types.isSharedArrayBuffer(value),
+            (value: object) =>
+              Reflect.apply(sharedArrayBufferByteLength, value, []),
+          ),
         },
       ]),
   ...(blobPrototype === undefined
@@ -600,54 +756,72 @@ const BUILTIN_BRANDS: readonly BuiltinBrand[] = [
     : [
         {
           label: "a Blob",
-          probe: (value: object) => {
-            if (!isBlobValue(value)) throw new TypeError("Not a Blob");
-          },
+          // `isBlobValue` reads a prototype or an own descriptor and never
+          // throws, so it needs no runtime-specific predicate.
+          matches: (value: object) => isBlobValue(value),
         },
       ]),
-  { label: "a Date", probe: (value) => Reflect.apply(dateGetTime, value, []) },
+  {
+    label: "a Date",
+    matches: brandMatches(
+      (types, value) => types.isDate(value),
+      (value) => Reflect.apply(dateGetTime, value, []),
+    ),
+  },
   {
     label: "a RegExp",
-    probe: (value) => Reflect.apply(regExpSource, value, []),
+    matches: brandMatches(
+      (types, value) => types.isRegExp(value),
+      (value) => Reflect.apply(regExpSource, value, []),
+    ),
   },
-  { label: "an Error", probe: errorBrand },
+  {
+    label: "an Error",
+    matches: (value) => isNativeError(value),
+  },
   {
     label: "a boxed Number",
-    probe: (value) => Reflect.apply(numberValueOf, value, []),
+    matches: brandMatches(
+      (types, value) => types.isNumberObject(value),
+      (value) => Reflect.apply(numberValueOf, value, []),
+    ),
   },
   {
     label: "a boxed String",
-    probe: (value) => Reflect.apply(stringValueOf, value, []),
+    matches: brandMatches(
+      (types, value) => types.isStringObject(value),
+      (value) => Reflect.apply(stringValueOf, value, []),
+    ),
   },
   {
     label: "a boxed Boolean",
-    probe: (value) => Reflect.apply(booleanValueOf, value, []),
+    matches: brandMatches(
+      (types, value) => types.isBooleanObject(value),
+      (value) => Reflect.apply(booleanValueOf, value, []),
+    ),
   },
   {
     label: "a boxed BigInt",
-    probe: (value) => Reflect.apply(bigIntValueOf, value, []),
+    matches: brandMatches(
+      (types, value) => types.isBigIntObject(value),
+      (value) => Reflect.apply(bigIntValueOf, value, []),
+    ),
   },
   {
     label: "a boxed Symbol",
-    probe: (value) => Reflect.apply(symbolValueOf, value, []),
+    matches: brandMatches(
+      (types, value) => types.isSymbolObject(value),
+      (value) => Reflect.apply(symbolValueOf, value, []),
+    ),
+  },
+  {
+    // A Promise keeps its state in an internal slot that no portable probe can
+    // read without running value code, so only `util.types` recognizes one whose
+    // prototype was replaced.
+    label: "a Promise",
+    matches: brandMatches((types, value) => types.isPromise(value)),
   },
 ];
-
-/**
- * Run one brand probe. It reports only whether the value owns the internal slot;
- * a probe that returns or throws never reads a property of the value.
- */
-function hasBuiltinBrand(
-  probe: (value: object) => unknown,
-  value: object,
-): boolean {
-  try {
-    probe(value);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 /**
  * A record is plain data when its prototype is `Object.prototype` or nothing and
@@ -664,8 +838,12 @@ function isPlainDataRecord(value: object): boolean {
   const ownTag = Object.getOwnPropertyDescriptor(value, Symbol.toStringTag);
   if (ownTag !== undefined && !("value" in ownTag)) return false;
   if (ArrayBuffer.isView(value)) return false;
-  for (const { probe } of BUILTIN_BRANDS) {
-    if (hasBuiltinBrand(probe, value)) return false;
+  // A built-in that lost its prototype still owns its internal slot, so neither
+  // the prototype nor the tag can rule one out. On Node.js each check below
+  // returns a boolean instead of throwing, so the ordinary record path is
+  // exception free.
+  for (const { matches } of BUILTIN_BRANDS) {
+    if (matches(value)) return false;
   }
   return true;
 }
@@ -678,11 +856,11 @@ function describeValueType(value: object): string {
   if (ownTag !== undefined && !("value" in ownTag)) {
     return "an accessor property";
   }
-  // Brand probes read internal slots and descriptors, never accessors.
+  // Brand checks read internal slots and descriptors, never accessors.
   // `Object.prototype.toString` is not used here because it reads
   // `Symbol.toStringTag` and could run a getter.
-  for (const { label, probe } of BUILTIN_BRANDS) {
-    if (hasBuiltinBrand(probe, value)) return label;
+  for (const { label, matches } of BUILTIN_BRANDS) {
+    if (matches(value)) return label;
   }
   if (ArrayBuffer.isView(value)) return "a typed array or DataView";
   const prototype = Object.getPrototypeOf(value);

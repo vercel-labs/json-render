@@ -224,6 +224,42 @@ describe("chargeResolvedValue", () => {
     expect(budget.remainingChars).toBe(7);
   });
 
+  it("charges resolved entries to the shared budget across calls", () => {
+    const budget = new TextBudget({
+      maxStringLength: 100,
+      maxTotalChars: 1_000,
+      maxResolvedEntries: 12,
+    });
+    // Each call visits the array and its two empty records: three entries.
+    const step = [{}, {}];
+    chargeResolvedValue(step, budget);
+    chargeResolvedValue(step, budget);
+    chargeResolvedValue(step, budget);
+    chargeResolvedValue(step, budget);
+    expect(budget.remainingEntries).toBe(0);
+    expect(() => chargeResolvedValue(step, budget)).toThrow(/entry budget/);
+  });
+
+  it("stops a repeated 9,000-record step chain on the shared entry budget", () => {
+    const budget = new TextBudget({ maxStringLength: 100, maxTotalChars: 100 });
+    const records = Array.from({ length: 9_000 }, () => ({}));
+    let steps = 0;
+    let remainingAfterFirstStep = -1;
+    expect(() => {
+      for (let step = 0; step < 64; step += 1) {
+        steps += 1;
+        chargeResolvedValue(records, budget);
+        if (step === 0) remainingAfterFirstStep = budget.remainingEntries;
+      }
+    }).toThrow(/entry budget/);
+    // The first step spends 9,001 of the 10,000 entries (999 left). The second
+    // charges only its array root (998 left) and is rejected from its length
+    // before any record is scanned, so no later step runs.
+    expect(steps).toBe(2);
+    expect(remainingAfterFirstStep).toBe(999);
+    expect(budget.remainingEntries).toBe(998);
+  });
+
   it("rejects a graph past its entry count", () => {
     const budget = new TextBudget();
     const wide = Array.from({ length: 50 }, (_value, index) => `value${index}`);
