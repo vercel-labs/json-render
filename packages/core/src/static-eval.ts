@@ -220,7 +220,9 @@ function normalizePlain(
 ): unknown {
   spendValues(env);
   if (typeof value !== "object" || value === null) return value;
-  if (depth > MAX_EXPR_DEPTH || ++visits.n > MAX_EXPR_VISITS) return value;
+  if (depth > MAX_EXPR_DEPTH || ++visits.n > MAX_EXPR_VISITS) {
+    throw new FatalLimitError("Resolved value exceeds traversal limit");
+  }
   if (Array.isArray(value)) {
     let changed = false;
     const mapped = value.map((item) => {
@@ -330,10 +332,7 @@ function evaluateNode(
             return fail("invalid_spec", "Invalid children");
           }
           if (element.slots !== undefined) {
-            if (
-              !isPlainRecord(element.slots) ||
-              !Object.values(element.slots).every(isStringArray)
-            ) {
+            if (!isPlainRecord(element.slots)) {
               return fail("invalid_slot", "Invalid slots");
             }
             const slotKeys = Object.keys(element.slots);
@@ -343,8 +342,11 @@ function evaluateNode(
                 `Too many slots (max ${MAX_SLOTS_PER_ELEMENT})`,
               );
             }
-            for (let index = 0; index < slotKeys.length; index += 1) {
+            for (const slotKey of slotKeys) {
               spend(env);
+              if (!isStringArray(element.slots[slotKey])) {
+                return fail("invalid_slot", "Invalid slots");
+              }
             }
             slots = element.slots;
           }
@@ -423,6 +425,10 @@ function evaluateNode(
           } catch (cause) {
             return fail("resolution_failed", "Props failed", cause);
           }
+          resolved = normalizePlain(resolved, 0, { n: 0 }, env) as Record<
+            string,
+            unknown
+          >;
           if (catalogDef?.props) {
             try {
               const parsed = catalogDef.props.safeParse(resolved);
@@ -433,15 +439,17 @@ function evaluateNode(
                   parsed.success ? undefined : parsed.error,
                 );
               }
-              resolved = parsed.data;
+              resolved = normalizePlain(
+                parsed.data,
+                0,
+                { n: 0 },
+                env,
+              ) as Record<string, unknown>;
             } catch (cause) {
+              if (cause instanceof FatalLimitError) throw cause;
               return fail("invalid_props", "Invalid props", cause);
             }
           }
-          resolved = normalizePlain(resolved, 0, { n: 0 }, env) as Record<
-            string,
-            unknown
-          >;
           for (const slotName of Object.keys(slots ?? {})) {
             if (slotName === "default" || slotName === "__proto__") {
               return fail("invalid_slot", `Reserved slot "${slotName}"`);
@@ -497,9 +505,20 @@ function evaluateNode(
                 repeatBasePath: resolveRepeatItemStatePath(path, i),
               };
               if (itemFilter) {
+                if (
+                  !scanExpr(
+                    itemFilter,
+                    0,
+                    { unsafe: false, client: false, visits: 0 },
+                    env,
+                  )
+                ) {
+                  return fail("resolution_failed", "Deep expressions");
+                }
                 try {
                   if (!evaluateVisibility(itemFilter, itemCtx)) continue;
                 } catch (cause) {
+                  if (cause instanceof FatalLimitError) throw cause;
                   return fail(
                     "resolution_failed",
                     "Repeat filter failed",
