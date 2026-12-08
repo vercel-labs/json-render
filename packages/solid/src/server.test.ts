@@ -259,6 +259,25 @@ describe("server renderer", () => {
       onError: () => null,
     });
     expect(dropped).toBeNull();
+    const labelCatalog = defineCatalog(schema, {
+      components: {
+        Labels: {
+          props: z.object({ labels: z.array(z.object({ t: z.string() })) }),
+          slots: [],
+        },
+      },
+      actions: {},
+    });
+    const labelComponents = {
+      Labels: ({ props }) =>
+        `<ul>${props.labels.map((item) => item.t).join(",")}</ul>`,
+    } satisfies ServerComponents<typeof labelCatalog>;
+    expect(
+      render(single("Labels", { labels: [{ t: "Name" }] }), {
+        catalog: labelCatalog,
+        components: labelComponents,
+      }),
+    ).toBe("<ul>Name</ul>");
   });
 
   it("renders real Solid SSR HTML from the built ESM and CJS entries", () => {
