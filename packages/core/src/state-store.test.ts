@@ -186,6 +186,19 @@ describe("flattenToPointers", () => {
     });
   });
 
+  it("escapes JSON Pointer tokens in keys", () => {
+    const state = { "a/b": 1, "c~d": 2 };
+    const flat = flattenToPointers(state);
+
+    expect(flat).toEqual({ "/a~1b": 1, "/c~0d": 2 });
+
+    // Every emitted pointer must read back the leaf it was built from.
+    const store = createStateStore(state);
+    for (const [pointer, value] of Object.entries(flat)) {
+      expect(store.get(pointer)).toBe(value);
+    }
+  });
+
   it("stops recursion on circular references via seen set", () => {
     const obj: Record<string, unknown> = { name: "root" };
     obj.self = obj;
