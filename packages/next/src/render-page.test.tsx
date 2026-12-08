@@ -138,4 +138,41 @@ describe("renderPage", () => {
     expect(caught).toBeInstanceOf(StaticEvalError);
     expect((caught as StaticEvalError).code).toBe("limit");
   });
+
+  it("ignores layoutSpec.state to match getPageData and client PageRenderer", async () => {
+    const themedSpec: NextAppSpec = {
+      layouts: {
+        main: {
+          root: "shell",
+          state: { theme: "dark" },
+          elements: {
+            shell: {
+              type: "Frame",
+              props: { title: { $state: "/theme" } },
+              children: ["slot"],
+            },
+            slot: { type: "Slot", props: {}, children: [] },
+          },
+        },
+      },
+      routes: {
+        "/": {
+          layout: "main",
+          page: {
+            root: "heading",
+            elements: {
+              heading: { type: "Text", props: { text: "Home" }, children: [] },
+            },
+          },
+        },
+      },
+    };
+    const data = await createNextApp({ spec: themedSpec }).getPageData({
+      params: Promise.resolve({ slug: [] }),
+    });
+    expect(data?.initialState).toBeUndefined();
+    const html = renderToStaticMarkup(renderPage(data!, { components }));
+    expect(html).not.toContain("dark");
+    expect(html).toContain("Home");
+  });
 });

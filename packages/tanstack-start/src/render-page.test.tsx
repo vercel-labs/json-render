@@ -138,4 +138,40 @@ describe("renderPage", () => {
     expect(caught).toBeInstanceOf(StaticEvalError);
     expect((caught as StaticEvalError).code).toBe("limit");
   });
+
+  it("matches PageRenderer state precedence when initialState is set or omitted", () => {
+    const layoutSpec = {
+      root: "shell",
+      state: { theme: "dark" },
+      elements: {
+        shell: {
+          type: "Frame",
+          props: { title: { $state: "/theme" } },
+          children: ["slot"],
+        },
+        slot: { type: "Slot", props: {}, children: [] },
+      },
+    };
+    const pageSpec = {
+      root: "heading",
+      elements: {
+        heading: {
+          type: "Text",
+          props: { text: { $state: "/theme" } },
+          children: [],
+        },
+      },
+    };
+    const fromFallback = renderToStaticMarkup(
+      renderPage({ spec: pageSpec, layoutSpec }, { components }),
+    );
+    expect(fromFallback).toContain("dark<span>dark</span>");
+    const fromExplicit = renderToStaticMarkup(
+      renderPage(
+        { spec: pageSpec, layoutSpec, initialState: {} },
+        { components },
+      ),
+    );
+    expect(fromExplicit).not.toContain("dark");
+  });
 });

@@ -34,7 +34,11 @@ export function renderPage(
       ? Math.floor(evalOptions.maxNodes)
       : 10_000;
   const state = { ...(data.initialState ?? {}), ...(evalOptions.state ?? {}) };
-  const pageResult = evaluateStaticSpec(data.spec, {
+  const pageSpec =
+    data.initialState !== undefined && data.spec.state !== undefined
+      ? { ...data.spec, state: undefined }
+      : data.spec;
+  const pageResult = evaluateStaticSpec(pageSpec, {
     ...evalOptions,
     state,
     hasComponent: (type) => Object.hasOwn(components, type),
@@ -52,7 +56,11 @@ export function renderPage(
       : evalOptions.catalog;
   let page: ReactNode;
   const layoutComponents = { ...components, Slot: () => page };
-  const layoutResult = evaluateStaticSpec(data.layoutSpec, {
+  const layoutSpec =
+    data.layoutSpec.state !== undefined
+      ? { ...data.layoutSpec, state: undefined }
+      : data.layoutSpec;
+  const layoutResult = evaluateStaticSpec(layoutSpec, {
     ...evalOptions,
     state,
     catalog: layoutCatalog,
