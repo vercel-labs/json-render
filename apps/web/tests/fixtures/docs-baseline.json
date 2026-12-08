@@ -1663,9 +1663,9 @@
       "title": "@json-render/spatial",
       "metadataTitle": "@json-render/spatial API | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/api/spatial\")\n\n# @json-render/spatial\n",
-      "sourceSha256": "eea7a95ef47d283045425f6b9aa739a1a9f322751e2fb6e9d15360b561e70dd4",
-      "bodySha256": "9412839ec0f5c6df11afef901e5dfab3b125645de96b25504215981ae3534c85",
-      "markdownSha256": "efc8c91f820691ed56375cbb8b75c9c91b94e559f7b643e6932a81764b2d5ad6",
+      "sourceSha256": "d9c0fb112654b44b704f1f8eefbae4bf099b36f919fe3a572d7a92a26458e69f",
+      "bodySha256": "8d37e0608fb92595061f7641758bbdf74a93762842580aa76037cc2b2ae517e8",
+      "markdownSha256": "9693a3d07729e918896a9398d34c500f7d0d40f8aab4c26929402a4f797dad17",
       "headings": [
         {
           "title": "Installation",
@@ -1690,6 +1690,10 @@
         {
           "title": "SpatialItem",
           "id": "spatialitem"
+        },
+        {
+          "title": "SpatialRegion",
+          "id": "spatialregion"
         }
       ]
     },
