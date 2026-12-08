@@ -6,6 +6,7 @@ const sharedExternal = [
   "@tanstack/react-router",
   "@json-render/core",
   "@json-render/react",
+  "@json-render/react/server",
   "zod",
 ];
 

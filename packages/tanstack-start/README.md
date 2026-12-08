@@ -238,3 +238,22 @@ const pages = (await getStaticPaths()).map((path) => ({ path }));
 | `@json-render/tanstack-start/catalog` | Server-safe definitions for built-in Slot and Link components |
 
 See the [full API reference](https://json-render.dev/docs/api/tanstack-start).
+
+## Server-only rendering (`renderPage`)
+
+Use `renderPage` from `@json-render/tanstack-start/server` to render `getPageData()` output (including `layoutSpec` and `Slot`) through `@json-render/react/server` without mounting the client `PageRenderer`.
+
+```tsx
+import {
+  renderPage,
+  type PageData,
+} from "@json-render/tanstack-start/server";
+import { catalog } from "~/lib/catalog";
+import { components } from "~/lib/server-components";
+
+export function StaticPage({ data }: { data: PageData }) {
+  return renderPage(data, { components, catalog });
+}
+```
+
+- Merges `data.initialState` beneath `options.state`, injects the page into `layoutSpec`'s `Slot`, and enforces a composed node budget across layout and page.

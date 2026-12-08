@@ -17,6 +17,16 @@
 // createNextApp (main API)
 export { createNextApp } from "./create-app";
 
+export { renderPage } from "./render-page";
+
+export type {
+  ServerComponentProps,
+  ServerComponent,
+  ServerComponents,
+  ServerRegistry,
+  ServerRenderOptions,
+} from "@json-render/react/server";
+
 // Schema (Next.js app spec format)
 export { schema, type NextSchema, type NextSpec } from "./schema";
 
