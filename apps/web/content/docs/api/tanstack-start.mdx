@@ -376,7 +376,7 @@ export function StaticPage({ data }: { data: PageData }) {
 }
 ```
 
-`data` is a `PageData` with `spec`, optional `initialState`, and optional `layoutSpec`. `options` accepts the static evaluation options plus `components` and `onError`.
+`data` is a `PageData` with `spec`, optional `initialState`, and optional `layoutSpec`. `options` accepts the static evaluation options except `hasComponent`, plus `components` and `onError`.
 
 `renderPage` merges `data.initialState` beneath `options.state`, so explicit state wins. The page spec goes into the layout's `Slot`, which the renderer adds to the component map for this render. Components can be sync, `async`, or `"use client"` React components.
 

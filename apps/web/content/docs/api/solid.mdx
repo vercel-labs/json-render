@@ -203,13 +203,13 @@ Use `emit("event")` to dispatch event bindings. Use `on("event")` to access `Eve
 
 Import from `@json-render/solid/server` to render a static spec with `renderToString` from `solid-js/web`.
 
-```typescript
-import { renderToString, ssr } from "solid-js/web";
+```tsx
+import { renderToString } from "solid-js/web";
 import { renderSpec, type ServerComponents } from "@json-render/solid/server";
 import { catalog } from "./catalog";
 
 const components = {
-  Card: (p) => ssr(["<section>", "</section>"], p.children),
+  Card: (p) => <section>{p.children}</section>,
 } satisfies ServerComponents<typeof catalog>;
 
 const html = renderToString(() => renderSpec(spec, { components, catalog }));
@@ -227,7 +227,7 @@ const html = renderToString(() => renderSpec(spec, { components, catalog }));
     <tr>
       <td><code>renderSpec</code></td>
       <td><code>{'(spec, options) => JSX.Element'}</code></td>
-      <td>Evaluates the spec with <code>evaluateStaticSpec</code> and returns a Solid element. Options accept the static evaluation options, <code>components</code>, and <code>onError</code>.</td>
+      <td>Evaluates the spec with <code>evaluateStaticSpec</code> and returns a Solid element. Options accept the static evaluation options except <code>hasComponent</code>, plus <code>components</code> and <code>onError</code>.</td>
     </tr>
     <tr>
       <td><code>ServerRenderer</code></td>

@@ -800,9 +800,9 @@ function evaluateStaticSpec(
   </tbody>
 </table>
 
-A successful result is `{ status: "ok", root, warnings, nodeCount }`. `root` is `null` when the root element is hidden. `warnings` holds the `client_feature` issues produced by `"strip"`. `nodeCount` counts the visits charged during evaluation, including repeat items and slot entries. An invalid spec, an exceeded limit, or an unexpected evaluation error returns `{ status: "fatal", issue }`.
+A successful result is `{ status: "ok", root, warnings, nodeCount }`. `root` is `null` when the root element is hidden. `warnings` holds the `client_feature` issues produced by `"strip"`. `nodeCount` counts the visits charged during evaluation, including repeat items and slot entries. A missing or invalid spec envelope, an exceeded `maxNodes` or `maxValues` budget, or an unexpected evaluation error returns `{ status: "fatal", issue }`.
 
-Problems inside the tree become error nodes. A renderer passes each issue to `onError` when that option is set, otherwise it throws `StaticEvalError`, which exposes `code`, `elementKey`, `elementType`, `path`, and `issue`. The codes are `invalid_spec`, `missing_element`, `unknown_component`, `unsafe_prop_key`, `client_feature`, `resolution_failed`, `invalid_props`, `invalid_slot`, `repeat_outside_scope`, `invalid_repeat`, `cycle`, `max_depth`, and `limit`.
+Element-level problems (including malformed elements and exceeded `maxDepth`) become error nodes. A renderer passes each element issue to `onError` when that option is set; fatal results always throw `StaticEvalError`, which exposes `code`, `elementKey`, `elementType`, `path`, and `issue`. The codes are `invalid_spec`, `missing_element`, `unknown_component`, `unsafe_prop_key`, `client_feature`, `resolution_failed`, `invalid_props`, `invalid_slot`, `repeat_outside_scope`, `invalid_repeat`, `cycle`, `max_depth`, and `limit`.
 
 ```typescript
 import { evaluateStaticSpec, StaticEvalError } from "@json-render/core";

@@ -166,6 +166,6 @@ Import from `@json-render/svelte/server` to render a static spec with `svelte/se
 
 Components receive `props`, `children`, and `renderSlot`. Render default children with `{@render children?.()}` and a named slot with `{@render renderSlot?.("header")}`.
 
-Resolution runs eagerly through `evaluateStaticSpec`, so a failing element throws `StaticEvalError` unless `onError` returns a fallback component or `null`. Client-only features fail with the `client_feature` code unless you pass `clientFeatures: "strip"`.
+Resolution runs eagerly through `evaluateStaticSpec`. Fatal results always throw `StaticEvalError`, and a failing element throws unless `onError` returns a fallback component, `null`, or `undefined`. Client-only features fail with the `client_feature` code unless you pass `clientFeatures: "strip"`.
 
 `ServerRenderer` derives the tree from its props with `$derived` and registers no `$effect`, so server rendering and client hydration build the same tree from the same spec.

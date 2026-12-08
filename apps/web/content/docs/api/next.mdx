@@ -300,7 +300,7 @@ export default async function Page({
 }
 ```
 
-`data` is a `PageData` with `spec`, optional `initialState`, and optional `layoutSpec`. `options` is the `ServerRenderOptions` from `@json-render/react/server`: `components`, `onError`, and the static evaluation options.
+`data` is a `PageData` with `spec`, optional `initialState`, and optional `layoutSpec`. `options` is the `ServerRenderOptions` from `@json-render/react/server`: `components`, `onError`, and the static evaluation options except `hasComponent`.
 
 `renderPage` merges `data.initialState` beneath `options.state`, so explicit state wins. The page spec goes into the layout's `Slot`, which the renderer adds to the component map for this render. Components can be sync Server Components, `async` Server Components, or `"use client"` islands.
 

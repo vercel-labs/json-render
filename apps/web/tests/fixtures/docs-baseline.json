@@ -291,9 +291,9 @@
       "title": "@json-render/core",
       "metadataTitle": "@json-render/core API | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/api/core\")\n\n# @json-render/core\n",
-      "sourceSha256": "eabe5d15a323bfbbacfadf31122e7eb60a6af446ebca150fa0e90a705dbb38eb",
-      "bodySha256": "d25b8cb018cb9ecf4626ceccde6bd6e5dfb76af94315861a3934d8030541c4f1",
-      "markdownSha256": "f2b2f255cbd969eac4cfb8ed935d5c42fd947e16928c9c5edac5cd1bc6f24536",
+      "sourceSha256": "ced0ce7cec65a7b58a66f6d518071a1a038cbbeddf7d5a1e5295768cd485c82a",
+      "bodySha256": "a3c08cb3bad9a941fb2dd196e410f25c0ade3fce27004d5efdfd0f7f86477b09",
+      "markdownSha256": "05857d57d53cd902515245184931c575598fffb46e113c1d971988926b6a7248",
       "headings": [
         {
           "title": "experimental_composeSpec",
@@ -1059,9 +1059,9 @@
       "title": "@json-render/next",
       "metadataTitle": "@json-render/next API | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/api/next\")\n\n# @json-render/next\n",
-      "sourceSha256": "6fc7f2cac6d89e30acfcee0deaa6b208a6dfa4f8685931efaabcc5dec4e6f651",
-      "bodySha256": "09706be3071089f2660a339d2691edaa6349a4989b0b35ee92cb66b54d88c541",
-      "markdownSha256": "0a94853dc1155923383e03dd9d70926aac3a92601dbd0f1e6dfcef604e73741e",
+      "sourceSha256": "49b4f15c2e25d1b43f0d27d2264d87002e0abab7f75acd9db8251fe94dbeb5f9",
+      "bodySha256": "f777c6c8adc47ed00a0c83f3db71d02f39c8371931b0bcc34ab9c179e03936ed",
+      "markdownSha256": "252a333fb3b5d78de2967781a95301b24fc5321ba2286faaa65e3030f20a8eac",
       "headings": [
         {
           "title": "Installation",
@@ -1139,9 +1139,9 @@
       "title": "@json-render/react",
       "metadataTitle": "@json-render/react API | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/api/react\")\n\n# @json-render/react\n",
-      "sourceSha256": "397134e7924ced2562296f489391240ba42457fb638e056578c2127e3ee5db36",
-      "bodySha256": "938e4fb6d66bd3e0f16269a979ac594f18b83c8a49308426a8bf68d6518622b1",
-      "markdownSha256": "321cf9bf11c84a898ef95dffc965c3db0ec6f774377f5dad7102b8fb42222c7d",
+      "sourceSha256": "cf6e37575591c09657a92b4a45de28a272650a7571a2f051bfd7951d19ed387f",
+      "bodySha256": "089603dbc7bb1008f68733be7b8da69c5113cac5e2efcd1ff317e248ea03a789",
+      "markdownSha256": "4029d2125104c904e756f5fd147c6af2af486c6f01e8aafa3240e21fc889cac2",
       "headings": [
         {
           "title": "Providers",
@@ -1795,9 +1795,9 @@
       "title": "@json-render/solid",
       "metadataTitle": "@json-render/solid API | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\";\nexport const metadata = pageMetadata(\"docs/api/solid\");\n\n# @json-render/solid\n",
-      "sourceSha256": "d41c5de9946950cd188313f82dd18c8d078e2ee154567f8e0b63783b6bfa3508",
-      "bodySha256": "67d2a7219dee9c2ca9cb992f58e31295bc2aac420ab1dd9082bc001b26069c72",
-      "markdownSha256": "b8cde3bb54d86acc2f495c358e5379918220d4e9818f535f8d490d73cf3c9658",
+      "sourceSha256": "be2e1cacb48b82ab4acf88c75e4e8b0f35e15124b1ed1bc76d5f91bed2c31855",
+      "bodySha256": "8bd9e3be95b8cdbb74651b4b2dd243ad0af0cbe5ea732a2b8adfec7b229329fe",
+      "markdownSha256": "cb5321b0e07502f406610b36ce71e679bea9f3e872d6478ed43896a3a41523f5",
       "headings": [
         {
           "title": "Installation",
@@ -1867,9 +1867,9 @@
       "title": "@json-render/svelte",
       "metadataTitle": "@json-render/svelte API | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/api/svelte\")\n\n# @json-render/svelte\n",
-      "sourceSha256": "2a254fc9ae123bba9ac52e5cf7ca28fb55091c3aacfe08a5338949e93299526b",
-      "bodySha256": "23d0141073aa14822e57e053683d547eb307c51357a2db10d3b39b946d639165",
-      "markdownSha256": "f4af6f5fee7ebeff09e2b96e01201f4e24a8b4600db034c6fe24241d39554daf",
+      "sourceSha256": "cc2cf36ca41dec92319dec061327701ccb8dfc52fb7b3465ffefac4eaad4f50a",
+      "bodySha256": "1c973d4d45a04245029989608376702a6303d924e55a6747d2e8f80563ad2be2",
+      "markdownSha256": "3a9f83a734071c0975a2dbb778220a75c687ae8a0f2b56cbba12c54dfe8d3fcd",
       "headings": [
         {
           "title": "Installation",
@@ -1923,9 +1923,9 @@
       "title": "@json-render/tanstack-start",
       "metadataTitle": "@json-render/tanstack-start API | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\";\n\nexport const metadata = pageMetadata(\"docs/api/tanstack-start\");\n\n# @json-render/tanstack-start\n",
-      "sourceSha256": "b400dd626029a3c6edbfc0028fad7ab9fb9b3ea3e3e53c85fdbbd616d16e34e5",
-      "bodySha256": "165b529844fe7cd91da3a52c93477458c821fdd34d29d4ef1cd4c71c049c1e5a",
-      "markdownSha256": "0cfadae62af91f03132982a55e1499dd6fa9f2717c3236c76bfe2a562fda733a",
+      "sourceSha256": "70d1223250dffe693f1284c3796e18174ba6df024cad53e99d4b919151b5dbae",
+      "bodySha256": "23d74d2e82cd1735f40d589360560a977cc7b1c8bc5068cffccdb1d1004bd463",
+      "markdownSha256": "f2e798d3637b368b21eb994865bdc3582ca2a9a3b43faab599f10c2c065e55f4",
       "headings": [
         {
           "title": "Installation",
@@ -1983,9 +1983,9 @@
       "title": "@json-render/vue",
       "metadataTitle": "@json-render/vue API | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/api/vue\")\n\n# @json-render/vue\n",
-      "sourceSha256": "df7717be6f9a04a5e0e5ff8f76a36e9ba5d5ace7f17a1e402e7abaf9cd2f3b26",
-      "bodySha256": "50196bcde3be692ab6a1343c84f2d6bc03afc4dec855f768324e563a72aa5cba",
-      "markdownSha256": "fd2d1d8bd027819af5e064a16c35da25e419bfc956c6174b538f285337c9ed7b",
+      "sourceSha256": "f51e75a39e703c8042cd22a084a9cfe3ec393de2ae730b50889a11fc8f307147",
+      "bodySha256": "81193dcf36d5ea44573b54ab64504a4f6c4b7dc152873b8ef5ba5291c3c93d3b",
+      "markdownSha256": "f2bbe8286289c9d4c849be7a9383df8fab952469393b0c5f46779f8a09ce1c9d",
       "headings": [
         {
           "title": "Providers",
