@@ -28,6 +28,7 @@ import {
   type Rect,
   type Size,
   type ZoomLimits,
+  worldToScreen,
 } from "./camera";
 import type { SpatialProps } from "./catalog";
 import { layoutChildren, type LayoutKind } from "./layout";
@@ -39,6 +40,10 @@ interface SpatialViewContextValue {
   select: (key: string) => void;
   /** Current camera zoom, for detail that depends on on-screen size */
   zoom: number;
+  /** Viewport width in pixels */
+  viewportWidth: number;
+  /** Whether a world point is inside the viewport right now */
+  onScreen: (x: number, y: number) => boolean;
 }
 
 /** Where a child sits: its parent's world origin, the cell a layout gave it (if any), its parent and depth. */
@@ -139,8 +144,13 @@ function usePlacedElement(
   return { key, view, focused, handlers };
 }
 
-const outlineStyle = (focused: boolean): string =>
-  `1px solid ${focused ? "var(--jr-spatial-accent, #2563eb)" : "var(--jr-spatial-border, rgba(127, 127, 127, 0.35))"}`;
+/**
+ * Outlines stay 1px on screen (2px when focused) at every zoom. They are drawn as an inset shadow, because browsers
+ * round borders thinner than 1px up to 1px before the camera scales them, which made outlines thicken as you zoomed in.
+ * `--jr-spatial-shadow` lets a theme add its own shadow after the outline.
+ */
+const outlineShadow = (focused: boolean, zoom = 1): string =>
+  `inset 0 0 0 ${(focused ? 2 : 1) / zoom}px ${focused ? "var(--jr-spatial-accent, #2563eb)" : "var(--jr-spatial-border, rgba(127, 127, 127, 0.35))"}, var(--jr-spatial-shadow, 0 0 #0000)`;
 
 const DEFAULT_HEIGHT = 480;
 const DEFAULT_PADDING = 24;
@@ -451,8 +461,20 @@ export function SpatialView({
 
   const zoom = camera?.zoom ?? 1;
   const contextValue = useMemo(
-    () => ({ register, unregister, focus, select, zoom }),
-    [register, unregister, focus, select, zoom],
+    () => ({
+      register,
+      unregister,
+      focus,
+      select,
+      zoom,
+      viewportWidth: size.width,
+      onScreen: (x: number, y: number) => {
+        if (!camera || !size.width) return true;
+        const p = worldToScreen({ x, y }, camera, size);
+        return p.x >= 0 && p.x <= size.width && p.y >= 0 && p.y <= size.height;
+      },
+    }),
+    [register, unregister, focus, select, zoom, size, camera],
   );
 
   return (
@@ -550,7 +572,7 @@ export function SpatialItem({
     width: 320,
     height: 200,
   });
-  const { key, focused, handlers } = usePlacedElement(
+  const { key, view, focused, handlers } = usePlacedElement(
     world,
     placement.parent,
     emit,
@@ -574,7 +596,7 @@ export function SpatialItem({
         overflow: "hidden",
         cursor: "pointer",
         borderRadius: outline ? 8 : undefined,
-        border: outline ? outlineStyle(focused) : undefined,
+        boxShadow: outline ? outlineShadow(focused, view?.zoom) : undefined,
       }}
     >
       <PlacementContext.Provider
@@ -638,14 +660,34 @@ export function SpatialRegion({
     [layout, shown.length, bx, by, bw, bh, gap],
   );
 
-  const titleSize = Math.max(
-    8,
-    Math.min(local.width * (expanded ? 0.04 : 0.07), 96),
+  // Text is sized on screen, not in the world, so it stays readable at any zoom and never grows into a wall of
+  // letters behind the focused region. Sizes below are screen pixels, divided by zoom to get world units.
+  const zoom = view?.zoom ?? 1;
+  const clamp = (v: number, lo: number, hi: number) =>
+    Math.min(hi, Math.max(lo, v));
+  // A region without children may fill the view, so its title can grow larger than one in a ring.
+  const titlePx = clamp(
+    screenWidth * (expanded ? 0.045 : 0.085),
+    12,
+    expanded ? 34 : shown.length ? 26 : 40,
   );
+  const summaryPx = clamp(titlePx * 0.62, 11.5, shown.length ? 18 : 22);
+  const titleSize = titlePx / zoom;
+  // A region much wider than the viewport is context around the focus: keep its outline, drop its label.
+  // Labels whose region's middle is off screen would only show as cut-off words at the edge.
+  const labelled =
+    (!view?.viewportWidth || screenWidth <= view.viewportWidth * 2.2) &&
+    (!view ||
+      view.onScreen(world.x + world.width / 2, world.y + world.height / 2));
+  const showSummary =
+    Boolean(props.summary) &&
+    (!expanded || Boolean(hole)) &&
+    screenWidth >= 150;
   const centred = circle || !expanded;
   return (
     <div
       data-spatial-region={key ?? ""}
+      data-depth={placement.depth}
       data-expanded={expanded ? "" : undefined}
       role="button"
       tabIndex={0}
@@ -664,7 +706,7 @@ export function SpatialRegion({
         boxSizing: "border-box",
         cursor: "pointer",
         borderRadius: circle ? "50%" : 12,
-        border: outlineStyle(focused),
+        boxShadow: outlineShadow(focused, view?.zoom),
         background: "var(--jr-spatial-region-bg, transparent)",
       }}
     >
@@ -672,9 +714,15 @@ export function SpatialRegion({
         aria-hidden="true"
         style={{
           position: "absolute",
-          left: expanded && hole ? hole.x : 0,
+          // In a circle, text stays inside its inner square-ish area (72% of the width) instead of the full width.
+          left: expanded && hole ? hole.x : circle ? local.width * 0.14 : 0,
           top: expanded && hole ? hole.y : 0,
-          width: expanded && hole ? hole.width : local.width,
+          width:
+            expanded && hole
+              ? hole.width
+              : circle
+                ? local.width * 0.72
+                : local.width,
           height: expanded ? (hole ? hole.height : header) : local.height,
           display: "flex",
           flexDirection: "column",
@@ -684,22 +732,37 @@ export function SpatialRegion({
           padding: expanded && !hole ? `0 ${gap}px` : titleSize * 0.6,
           boxSizing: "border-box",
           pointerEvents: "none",
+          visibility: labelled ? undefined : "hidden",
         }}
       >
         {props.title && (
           <div
-            style={{ fontSize: titleSize, fontWeight: 600, lineHeight: 1.2 }}
+            data-spatial-title=""
+            style={{
+              fontSize: titleSize,
+              fontWeight: 600,
+              lineHeight: 1.2,
+              fontFamily: "var(--jr-spatial-title-font, inherit)",
+            }}
           >
             {props.title}
           </div>
         )}
-        {props.summary && (!expanded || hole) && (
+        {showSummary && (
           <div
+            data-spatial-summary=""
             style={{
-              fontSize: titleSize * 0.55,
+              fontSize: summaryPx / zoom,
               lineHeight: 1.35,
-              opacity: 0.75,
-              marginTop: titleSize * 0.25,
+              color: "var(--jr-spatial-muted, inherit)",
+              opacity:
+                "var(--jr-spatial-muted-opacity, 0.75)" as unknown as number,
+              marginTop: titleSize * 0.3,
+              display: "-webkit-box",
+              WebkitBoxOrient: "vertical",
+              // The middle of a radial region has room for more of the summary.
+              WebkitLineClamp: expanded && hole ? 7 : 4,
+              overflow: "hidden",
             }}
           >
             {props.summary}
