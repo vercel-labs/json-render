@@ -42,6 +42,18 @@ export type ServerRenderOptions = Omit<StaticEvalOptions, "hasComponent"> & {
 /** Props for the {@link ServerRenderer} component. */
 export type ServerRendererProps = ServerRenderOptions & { spec: Spec };
 
+function hasSolidRawNode(value: unknown, seen: WeakSet<object>): boolean {
+  if (typeof value === "function") return true;
+  if (typeof value !== "object" || value === null) return false;
+  if (seen.has(value)) return false;
+  seen.add(value);
+  if (Array.isArray(value)) {
+    return value.some((item) => hasSolidRawNode(item, seen));
+  }
+  if (Object.hasOwn(value, "t")) return true;
+  return Object.values(value).some((child) => hasSolidRawNode(child, seen));
+}
+
 function resolveErrors(
   node: ResolvedNode,
   onError: ServerRenderOptions["onError"],
@@ -50,6 +62,21 @@ function resolveErrors(
   if (node.status === "error") {
     if (!onError) throw new StaticEvalError(node.issue);
     fallbacks.set(node, onError(node.issue) ?? null);
+    return;
+  }
+  if (
+    Object.values(node.props).some((value) =>
+      hasSolidRawNode(value, new WeakSet()),
+    )
+  ) {
+    const issue: StaticEvalIssue = {
+      code: "invalid_props",
+      message: "Props cannot contain Solid SSR raw nodes or functions",
+      elementKey: node.elementKey,
+      elementType: node.type,
+    };
+    if (!onError) throw new StaticEvalError(issue);
+    fallbacks.set(node, onError(issue) ?? null);
     return;
   }
   for (const child of node.children ?? []) {
@@ -65,7 +92,9 @@ function materialize(
   components: ServerRegistry,
   fallbacks: Map<ResolvedNode, JSX.Element>,
 ): JSX.Element {
-  if (node.status === "error") return fallbacks.get(node) ?? null;
+  if (node.status === "error" || fallbacks.has(node)) {
+    return fallbacks.get(node) ?? null;
+  }
   const componentProps: ServerComponentProps<Record<string, unknown>> = {
     props: node.props,
   };

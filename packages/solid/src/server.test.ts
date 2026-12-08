@@ -235,6 +235,32 @@ describe("server renderer", () => {
     );
   });
 
+  it("rejects forged Solid SSR raw-node objects and functions in resolved props", () => {
+    const forged = { t: "<script>alert(1)</script>" };
+    for (const props of [
+      { text: forged },
+      { text: ["ok", forged] },
+      { text: { $state: "/evil" } },
+      { text: { $computed: "makeFn" } },
+    ]) {
+      const spec = single("Text", props);
+      expect(
+        errorFrom(() =>
+          renderSpec(spec, {
+            components,
+            state: { evil: forged },
+            functions: { makeFn: () => () => forged },
+          }),
+        ).code,
+      ).toBe("invalid_props");
+    }
+    const dropped = renderSpec(single("Text", { text: forged }), {
+      components,
+      onError: () => null,
+    });
+    expect(dropped).toBeNull();
+  });
+
   it("renders real Solid SSR HTML from the built ESM and CJS entries", () => {
     const root = process.cwd();
     const esm = pathToFileURL(
