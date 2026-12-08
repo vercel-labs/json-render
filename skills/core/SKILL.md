@@ -209,6 +209,21 @@ const { spec: fixed, fixDetails } = autoFixSpec(spec);
 const attempt = autoFixSpec(spec, { lossy: retriesExhausted });
 ```
 
+## Static Evaluation
+
+Use `evaluateStaticSpec` to resolve a spec to a render tree without a renderer. Import it from `@json-render/core`. It validates elements against the catalog, resolves `$state`/`$item`/`$computed`/directive props, evaluates visibility, and expands repeats. Use it for server-side rendering, preflight checks, or validating model output before it reaches a client.
+
+```typescript
+import { evaluateStaticSpec, StaticEvalError } from "@json-render/core";
+
+const result = evaluateStaticSpec(spec, { state, catalog, maxValues: 50000 });
+
+if (result.status === "fatal") throw new StaticEvalError(result.issue);
+console.log(result.root, result.nodeCount, result.warnings);
+```
+
+The result is `{ status: "ok", root, warnings, nodeCount }` or `{ status: "fatal", issue }`. Defaults: `clientFeatures: "error"` (client-only props and handlers fail; `"strip"` resolves them with a warning), `maxDepth: 128`, `maxNodes: 10000`, `maxValues: 100000`. Pass `catalog` to check prop schemas and slot names, and `hasComponent` to reject unknown element types.
+
 ## Visibility Conditions
 
 Control element visibility with state-based conditions. `VisibilityContext` is `{ stateModel: StateModel }`.
