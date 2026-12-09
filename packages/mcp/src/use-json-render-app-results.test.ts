@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult } from "@modelcontextprotocol/client";
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useJsonRenderApp } from "./use-json-render-app";
