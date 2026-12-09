@@ -1,6 +1,6 @@
 {
   "name": "@json-render/tui",
-  "version": "0.23.2",
+  "version": "0.24.0",
   "license": "Apache-2.0",
   "description": "Native-compilable TUI renderer for @json-render/core powered by Vercel Labs tui and tui/agent.",
   "keywords": [

@@ -2235,9 +2235,9 @@
       "title": "Changelog",
       "metadataTitle": "Changelog | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/changelog\")\n\n# Changelog\n",
-      "sourceSha256": "b1a0a377cc3d4f3a5610dc0fbbf7983e83f77d4ecb66381d7b6012b7b78d15ce",
-      "bodySha256": "551e3ccab1d5b434be6caf9082ca42fe953ca062a9fed20b584eccc17966bf62",
-      "markdownSha256": "729f5256172cda23c68178a787380c79123226f7347038f0f391a26db60b3ad5",
+      "sourceSha256": "505cdf5f1d23ec521ec650303f62634e991c7a0c8909cd6a00f34d10422ee444",
+      "bodySha256": "250d1200a146a1b818a9405fd65ffa19ff14a0134ca23d24a4f8d193a3625227",
+      "markdownSha256": "55cbab03f304531d9d11ea85a04bebe540132d2f96fad754dd23a0b16d73f0f7",
       "headings": [
         {
           "title": "v0.21.0",

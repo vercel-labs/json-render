@@ -1,8 +1,50 @@
 # Changelog
 
-## 0.23.2
+## 0.24.0
 
 <!-- release:start -->
+
+### New Features
+
+- **TUI renderer:** Added `@json-render/tui`, a native-compilable terminal renderer built on Vercel Labs `tui`. It includes a 16-component catalog, immediate-mode layout and focus handling, `runTui` and `createTestTui`, and a session state machine for JSONL patch streaming, dirty-path preservation, and confirmations. The `examples/tui-agent` CLI demonstrates approval forms, a diff picker, a service inspector, and MCP control through `tui/agent` (#526, #527, #533)
+- **Server rendering:** Added `evaluateStaticSpec` to core, which resolves visibility, dynamic props, repeats, slots, and catalog checks into a static tree in one pass. Added `/server` entry points to React with RSC support, Vue, Svelte, and Solid, and added `renderPage` to the Next.js and TanStack Start server entry points (#537, #538, #539, #540, #541, #542)
+- **MCP tasks and elicitation:** Added `@json-render/mcp/tasks` for long-running task tools with cooperative cancellation, TTL expiry, and `input_required` pauses, and `@json-render/mcp/elicitation` for form and URL elicitation, client capability checks, and signed MRTR request state tokens (#530, #531)
+- **MCP events and WebMCP:** Added `@json-render/mcp/events` with an event hub for SEP-3415 `events/list`, `events/poll`, and `events/stream`, plus a bridge for `2026-07-28` `server/discover` and `subscriptions/listen`. Added `@json-render/mcp/webmcp` to register client tools on `document.modelContext` with Zod validation and `AbortSignal` teardown (#532, #536)
+- **Action follow-ups:** `onSuccess` and `onError` accept an ordered array of steps, so one handler can update state and then invoke an action or navigate (#516)
+- **Visibility conditions:** Conditions accept `$value` as the left-hand source, and comparison operands can use custom directives (#523)
+- **React Email inputs:** `renderToHtml` and `renderToPlainText` accept `functions` and `directives`, warn on unknown components, and `Image` supports `className` and `href` (#515)
+
+### Improvements
+
+- **React 18 support:** Widened the React peer range to `^18.0.0 || ^19.0.0` for React, Devtools React, MCP, and Remotion, and annotated exported component return types so `@types/react` 18.0 through 18.2 accepts the declarations (#520)
+- **MCP tool schema:** `createMcpApp` builds a catalog-driven spec schema that keeps `watch` and `state`, allows only catalog-defined props, returns `isError` when validation fails, and uses a shorter default tool description (#525)
+
+### Bug Fixes
+
+- **Multi-component validation:** `catalog.validate()` validates concrete props against each component's schema when a catalog registers more than one component, with full issue paths (#514)
+- **Catalog event bindings:** `catalog.jsonSchema()` now includes element-level `on` bindings, and `catalog.validate()` keeps them instead of stripping them (#522)
+- **Stream path helpers:** Patch paths that walk through `null` no longer throw, stream prose is batched per delta with line breaks preserved, and `splitSpecText` splits whole text with the same rules as the transform (#521)
+- **React streams and bound inputs:** Aborting a superseded stream no longer clears `isStreaming` on its replacement, editing one bound input no longer rerenders unrelated inputs, and catalog validation keeps top-level `state` (#519)
+- **Chat action IDs:** Duplicate button IDs within an `Actions` group are reported as validation errors, and partial cards keep only the first button of each ID while streaming (#513)
+- **Directives:** `$t` substitutes parameters literally, and `$truncate` slices by Unicode code points so surrogate pairs stay intact (#512)
+- **MCP apps:** `useJsonRenderApp` reads specs from `structuredContent`, callbacks from closed app instances no longer overwrite an active connection, ESM resolves the correct types, and `createMcpApp()` setup is awaited (#517)
+
+### Documentation
+
+- Documented `evaluateStaticSpec`, the `/server` entry points, and `renderPage` in the core, React, Vue, Svelte, Solid, Next.js, and TanStack Start API references (#544)
+- Added the `@json-render/tui` API reference, package README, and skill (#528)
+- Preserved fenced code in Markdown responses and refreshed the API docs (#518)
+- Rewrote the README and added a CONTRIBUTING guide (#511)
+
+### Contributors
+
+- @lahfir
+- @Railly
+- @ctate
+
+<!-- release:end -->
+
+## 0.23.2
 
 ### Bug Fixes
 
@@ -12,8 +54,6 @@
 
 - @Railly
 - @sachinmour
-
-<!-- release:end -->
 
 ## 0.23.1
 
