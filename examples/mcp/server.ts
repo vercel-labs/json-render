@@ -1,7 +1,11 @@
 import { createMcpApp } from "@json-render/mcp";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
-import { toNodeHandler } from "@modelcontextprotocol/node";
+import {
+  localhostHostValidation,
+  localhostOriginValidation,
+  toNodeHandler,
+} from "@modelcontextprotocol/node";
 import { createServer } from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -45,14 +49,14 @@ async function startHttp() {
     }),
   );
   const handleRequest = toNodeHandler(handler);
+  const validateHost = localhostHostValidation();
+  const validateOrigin = localhostOriginValidation();
 
   const server = createServer((req, res) => {
+    if (!validateHost(req, res) || !validateOrigin(req, res)) return;
     let pathname: string;
     try {
       pathname = new URL(req.url ?? "/", "http://localhost").pathname;
-      if (req.headers.host !== undefined) {
-        new URL(`http://${req.headers.host}`);
-      }
     } catch {
       res.statusCode = 400;
       res.end("Bad Request");
