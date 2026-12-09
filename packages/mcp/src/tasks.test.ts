@@ -751,6 +751,71 @@ describe("@json-render/mcp/tasks", () => {
     });
   });
 
+  it("enforces maxActiveTasks on synchronous fallback calls for optional tools", async () => {
+    const store = createTaskStore({ maxActiveTasks: 1 });
+    let releaseFirst: (() => void) | undefined;
+    const firstEntered = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let unblockFirst: (() => void) | undefined;
+    const firstGate = new Promise<void>((resolve) => {
+      unblockFirst = resolve;
+    });
+    const handler = createMcpHandler(() => {
+      const server = new McpServer({ name: "limit-server", version: "1.0.0" });
+      registerTaskTool(
+        server,
+        "slow_optional",
+        {
+          description: "Optional slow tool",
+          taskSupport: "optional",
+          taskStore: store,
+        },
+        async () => {
+          releaseFirst?.();
+          await firstGate;
+          return { content: [{ type: "text", text: "done" }] };
+        },
+      );
+      return server;
+    });
+    const client = createSdkClient(false);
+    const transport = new StreamableHTTPClientTransport(
+      new URL("http://localhost/mcp"),
+      {
+        fetch: (input, init) => handler.fetch(new Request(input, init)),
+      },
+    );
+    cleanup.push(async () => {
+      unblockFirst?.();
+      await client.close().catch(() => {});
+      store.cleanup();
+    });
+
+    await client.connect(transport);
+
+    const firstCall = client.callTool({
+      name: "slow_optional",
+      arguments: {},
+    });
+    await firstEntered;
+
+    await expect(
+      client.callTool({ name: "slow_optional", arguments: {} }),
+    ).rejects.toMatchObject({ code: -32603 });
+    await expect(store.createTask({})).rejects.toThrow(/limit/);
+
+    unblockFirst?.();
+    await expect(firstCall).resolves.toMatchObject({
+      content: [{ type: "text", text: "done" }],
+    });
+    await expect(
+      client.callTool({ name: "slow_optional", arguments: {} }),
+    ).resolves.toMatchObject({
+      content: [{ type: "text", text: "done" }],
+    });
+  });
+
   it("registers handlers idempotently for a single store", () => {
     const store = createTaskStore();
     const server = new McpServer({ name: "idempotent", version: "1.0.0" });

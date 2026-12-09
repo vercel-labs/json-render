@@ -202,6 +202,8 @@ export interface ManagedTaskStore {
     reason?: string,
     sessionId?: string,
   ): Promise<DetailedTask>;
+  /** Reserve an execution slot against `maxActiveTasks` for synchronous tool runs and return its release callback. */
+  acquireSlot(): () => void;
   /** Dispose timers and abort active tasks without leaving unhandled rejections. */
   cleanup(): void;
 }
@@ -304,8 +306,10 @@ export function createTaskStore(
     return entry;
   };
 
+  let synchronousSlots = 0;
+
   const activeCount = (): number => {
-    let count = 0;
+    let count = synchronousSlots;
     for (const entry of entries.values()) {
       if (!isTerminalTaskStatus(entry.state.status)) count += 1;
     }
@@ -599,6 +603,22 @@ export function createTaskStore(
       const entry = requireEntry(taskId, sessionId);
       transition(entry, { status: "cancelled" }, reason ?? "Task cancelled");
       return toDetailedTask(entry);
+    },
+
+    acquireSlot(): () => void {
+      if (activeCount() >= maxActiveTasks) {
+        throw new ProtocolError(
+          ProtocolErrorCode.InternalError,
+          `Active task limit reached (${maxActiveTasks})`,
+        );
+      }
+      synchronousSlots += 1;
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        synchronousSlots = Math.max(0, synchronousSlots - 1);
+      };
     },
 
     cleanup(): void {
@@ -906,7 +926,12 @@ function createTasksMiddleware(
     if (tool === undefined) return next(request, ctx);
     if (!supportsTasks(server, ctx)) {
       if (tool.taskSupport === "required") throw missingTasksCapability();
-      return next(request, ctx);
+      const release = binding.store.acquireSlot();
+      try {
+        return await next(request, ctx);
+      } finally {
+        release();
+      }
     }
     const parsed = await parseTaskArguments(
       tool.inputSchema,
