@@ -325,8 +325,8 @@ const ARRAY_INDEX_PATTERN = /^(?:0|[1-9]\d*)$/;
  * be a safe integer. Everything else (`"01"`, `"1foo"`, `"1.5"`, `"-1"`,
  * `" 1"`, `"+1"`, values beyond `Number.MAX_SAFE_INTEGER`) is rejected.
  *
- * `"-"` is not an index. Only {@link addByPath} treats it as append syntax,
- * because that is the one place RFC 6902 allows it.
+ * `"-"` is not an index. {@link addByPath} and {@link setByPath} treat it as
+ * append syntax when it is the final token; reads and removes reject it.
  */
 export function parseArrayIndex(segment: string): number | undefined {
   if (!ARRAY_INDEX_PATTERN.test(segment)) return undefined;
@@ -421,7 +421,13 @@ function isContainer(
 
 /**
  * Set a value in an object by JSON Pointer path (RFC 6901).
- * Automatically creates arrays when the path segment is a numeric index.
+ * Automatically creates arrays when the next path segment is an array slot.
+ *
+ * Array segments must be canonical RFC 6902 indexes (see
+ * {@link parseArrayIndex}); malformed tokens leave the target unchanged. A
+ * final `"-"` token appends to the array, because the streaming renderers
+ * apply `add` patches such as `/elements/main/children/-` through this
+ * function. `"-"` anywhere other than the final token is rejected.
  */
 export function setByPath(
   obj: Record<string, unknown>,
@@ -437,19 +443,23 @@ export function setByPath(
   for (let i = 0; i < segments.length - 1; i++) {
     const segment = segments[i]!;
     const nextSegment = segments[i + 1];
-    const nextIsNumeric =
-      nextSegment !== undefined && parseArrayIndex(nextSegment) !== undefined;
+    // A missing container is created as an array only when the next token is a
+    // valid array slot: a canonical index, or "-" as the final append token.
+    const nextIsArraySlot =
+      nextSegment !== undefined &&
+      (parseArrayIndex(nextSegment) !== undefined ||
+        (nextSegment === "-" && i + 1 === segments.length - 1));
 
     if (Array.isArray(current)) {
       const index = denseIndex(current, segment);
       if (index === undefined) return;
       if (current[index] === undefined || !isContainer(current[index])) {
-        current[index] = nextIsNumeric ? [] : {};
+        current[index] = nextIsArraySlot ? [] : {};
       }
       current = current[index] as Record<string, unknown> | unknown[];
     } else {
       if (!Object.hasOwn(current, segment) || !isContainer(current[segment])) {
-        current[segment] = nextIsNumeric ? [] : {};
+        current[segment] = nextIsArraySlot ? [] : {};
       }
       current = current[segment] as Record<string, unknown> | unknown[];
     }
@@ -457,6 +467,10 @@ export function setByPath(
 
   const lastSegment = segments[segments.length - 1]!;
   if (Array.isArray(current)) {
+    if (lastSegment === "-") {
+      current.push(value);
+      return;
+    }
     const index = denseIndex(current, lastSegment);
     if (index !== undefined) current[index] = value;
   } else {

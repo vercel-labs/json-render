@@ -524,10 +524,35 @@ describe("RFC 6902 array index grammar", () => {
       },
     );
 
-    it("rejects the append token, which set does not support", () => {
+    it("appends with a final append token", () => {
       const data = { items: ["a", "b"] };
       setByPath(data, "/items/-", "x");
-      expect(data.items).toEqual(["a", "b"]);
+      expect(data.items).toEqual(["a", "b", "x"]);
+    });
+
+    it("appends a streamed child to an element's children", () => {
+      // Streaming renderers apply `add` patches such as
+      // /elements/main/children/- by calling setByPath on the element.
+      const element: Record<string, unknown> = {
+        type: "Stack",
+        props: {},
+        children: [],
+      };
+      setByPath(element, "/children/-", "child-1");
+      setByPath(element, "/children/-", "child-2");
+      expect(element.children).toEqual(["child-1", "child-2"]);
+    });
+
+    it("creates a missing array for a final append token", () => {
+      const data: Record<string, unknown> = {};
+      setByPath(data, "/items/-", "x");
+      expect(data.items).toEqual(["x"]);
+    });
+
+    it("rejects the append token before the final segment", () => {
+      const data = { items: [{ value: "a" }] };
+      setByPath(data, "/items/-/value", "x");
+      expect(data.items).toEqual([{ value: "a" }]);
     });
 
     it("sets values at canonical indexes", () => {
