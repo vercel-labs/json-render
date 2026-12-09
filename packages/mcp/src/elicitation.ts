@@ -42,17 +42,33 @@ export function resolveClientElicitationSupport(
   return { form: hasForm, url: hasUrl };
 }
 
-function resolveClientCapabilities(
+const MODERN_PROTOCOL_VERSION = "2026-07-28";
+
+type PushElicitationChannel =
+  | { status: "available"; capabilities: ClientCapabilities | undefined }
+  | { status: "unavailable" };
+
+function resolvePushElicitationChannel(
   server: McpServer,
   ctx?: ServerContext,
-): ClientCapabilities | undefined {
-  if (ctx?.mcpReq.envelope !== undefined) {
-    const envelope = ctx.mcpReq.envelope as Record<string, unknown>;
-    return envelope["io.modelcontextprotocol/clientCapabilities"] as
-      | ClientCapabilities
-      | undefined;
+): PushElicitationChannel {
+  const envelope = ctx?.mcpReq.envelope as Record<string, unknown> | undefined;
+  const envelopeVersion = envelope?.["io.modelcontextprotocol/protocolVersion"];
+  const negotiatedVersion =
+    typeof envelopeVersion === "string"
+      ? envelopeVersion
+      : server.server.getNegotiatedProtocolVersion?.();
+  if (
+    envelope !== undefined ||
+    (negotiatedVersion !== undefined &&
+      negotiatedVersion >= MODERN_PROTOCOL_VERSION)
+  ) {
+    return { status: "unavailable" };
   }
-  return server.server.getClientCapabilities();
+  return {
+    status: "available",
+    capabilities: server.server.getClientCapabilities(),
+  };
 }
 
 /** Explicit outcome of an elicitation request. */
@@ -80,18 +96,22 @@ export interface ElicitFormOptions {
 }
 
 /**
- * Request structured form input from the user through the MCP client.
- * Returns `{ status: "unsupported", mode: "form" }` without sending a request
- * when the client did not advertise form elicitation.
+ * Request structured form input from the user through the 2025-era server-to-client
+ * push channel. Returns `{ status: "unsupported", mode: "form" }` without sending
+ * a request when the client did not advertise form elicitation or when the
+ * connection speaks protocol revision `2026-07-28` (use `buildMrtrElicitationResult`
+ * or `inputRequired` for multi-round-trip elicitation).
  */
 export async function elicitForm<T = Record<string, unknown>>(
   server: McpServer,
   options: ElicitFormOptions,
   ctx?: ServerContext,
 ): Promise<ElicitationOutcome<T>> {
-  const support = resolveClientElicitationSupport(
-    resolveClientCapabilities(server, ctx),
-  );
+  const channel = resolvePushElicitationChannel(server, ctx);
+  if (channel.status === "unavailable") {
+    return { status: "unsupported", mode: "form" };
+  }
+  const support = resolveClientElicitationSupport(channel.capabilities);
   if (!support.form) return { status: "unsupported", mode: "form" };
   const result = await server.server.elicitInput({
     mode: "form",
@@ -176,9 +196,11 @@ function assertHttpUrl(raw: string): string {
 }
 
 /**
- * Direct the user to an external URL for sensitive out-of-band interactions.
- * Rejects non-HTTP(S) URLs and returns `{ status: "unsupported", mode: "url" }`
- * when the client did not advertise URL elicitation.
+ * Direct the user to an external URL for sensitive out-of-band interactions over
+ * the 2025-era push channel. Rejects non-HTTP(S) URLs and returns
+ * `{ status: "unsupported", mode: "url" }` when the client did not advertise URL
+ * elicitation or when the connection speaks protocol revision `2026-07-28` (use
+ * `buildMrtrElicitationResult` or `inputRequired.elicitUrl` instead).
  */
 export async function elicitUrl(
   server: McpServer,
@@ -186,9 +208,11 @@ export async function elicitUrl(
   ctx?: ServerContext,
 ): Promise<UrlElicitationOutcome> {
   const url = assertHttpUrl(options.url);
-  const support = resolveClientElicitationSupport(
-    resolveClientCapabilities(server, ctx),
-  );
+  const channel = resolvePushElicitationChannel(server, ctx);
+  if (channel.status === "unavailable") {
+    return { status: "unsupported", mode: "url" };
+  }
+  const support = resolveClientElicitationSupport(channel.capabilities);
   if (!support.url) return { status: "unsupported", mode: "url" };
   const elicitationId = options.elicitationId ?? crypto.randomUUID();
   const params: ElicitRequestURLParams = {

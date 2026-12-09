@@ -10,7 +10,6 @@ import {
   createMcpHandler,
   type ClientCapabilities,
   type ElicitResult,
-  type ServerContext,
 } from "@modelcontextprotocol/server";
 import {
   acceptedContent,
@@ -140,32 +139,55 @@ describe("@json-render/mcp/elicitation", () => {
     }
   });
 
-  it("resolves capabilities from the handler context envelope", async () => {
-    const stub = {
-      server: {
-        getClientCapabilities: () => undefined,
-        elicitInput: async () => ({
-          action: "accept",
-          content: { approved: true },
-        }),
-      },
-    } as unknown as McpServer;
-    const ctx = {
-      mcpReq: {
-        envelope: {
-          "io.modelcontextprotocol/clientCapabilities": { elicitation: {} },
-        },
-      },
-    } as unknown as ServerContext;
-
-    expect(await confirmAction(stub, { message: "Delete?" }, ctx)).toEqual({
-      status: "accepted",
-      content: { approved: true },
+  it("returns unsupported instead of calling push elicitInput on 2026-07-28 connections", async () => {
+    const outcomes: unknown[] = [];
+    const handler = createMcpHandler(() => {
+      const server = new McpServer({ name: "modern-elicit", version: "1.0.0" });
+      server.registerTool("check", {}, async (ctx) => {
+        const envelopeCaps = (
+          ctx.mcpReq.envelope as Record<string, unknown> | undefined
+        )?.["io.modelcontextprotocol/clientCapabilities"] as
+          | ClientCapabilities
+          | undefined;
+        outcomes.push(resolveClientElicitationSupport(envelopeCaps));
+        outcomes.push(await confirmAction(server, { message: "Delete?" }, ctx));
+        outcomes.push(await confirmAction(server, { message: "Delete?" }));
+        outcomes.push(
+          await elicitUrl(
+            server,
+            { message: "Sign in", url: "https://example.com/auth" },
+            ctx,
+          ),
+        );
+        return { content: [{ type: "text", text: "ok" }] };
+      });
+      return server;
     });
-    expect(await confirmAction(stub, { message: "Delete?" })).toEqual({
-      status: "unsupported",
-      mode: "form",
-    });
+    const client = new Client(
+      { name: "client", version: "1.0.0" },
+      {
+        capabilities: { elicitation: { form: {}, url: {} } },
+        versionNegotiation: { mode: { pin: "2026-07-28" } },
+      },
+    );
+    const transport = new StreamableHTTPClientTransport(
+      new URL("http://localhost/mcp"),
+      { fetch: (url, init) => handler.fetch(new Request(url, init)) },
+    );
+    await client.connect(transport);
+    try {
+      const result = await client.callTool({ name: "check", arguments: {} });
+      expect(result.isError).not.toBe(true);
+      expect(outcomes).toEqual([
+        { form: true, url: true },
+        { status: "unsupported", mode: "form" },
+        { status: "unsupported", mode: "form" },
+        { status: "unsupported", mode: "url" },
+      ]);
+    } finally {
+      await client.close();
+      await handler.close();
+    }
   });
 
   it("supports URL mode elicitation, completion notifications, and rejects non-HTTP URLs", async () => {
