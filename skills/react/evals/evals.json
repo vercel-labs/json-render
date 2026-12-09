@@ -1,0 +1,49 @@
+{
+  "skill_name": "react",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "I have a JSON spec and a component registry. Show me how to render it in React with @json-render/react, including the provider setup.",
+      "expected_output": "A React component that wraps <Renderer spec={spec} registry={registry} /> in <JSONUIProvider registry={registry} initialState={spec.state} />, where registry comes from defineRegistry(catalog, ...).",
+      "files": [],
+      "expectations": [
+        "Imports JSONUIProvider and Renderer from @json-render/react",
+        "Wraps Renderer in JSONUIProvider",
+        "Passes registry to both JSONUIProvider and Renderer",
+        "Seeds state with initialState={spec.state}"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "I need an email input two-way bound to /form/email so typing updates state. Show the spec element and the React component implementation with @json-render/react.",
+      "expected_output": "The element binds props.value with { \"$bindState\": \"/form/email\" } (not a statePath prop), and the component uses useBoundProp(element.props.value, bindings?.value) to read and write the bound value.",
+      "files": [],
+      "expectations": [
+        "Uses { \"$bindState\": \"/form/email\" } on the value prop",
+        "Does not use a statePath prop for two-way binding",
+        "Uses useBoundProp from @json-render/react",
+        "Passes the renderer-provided bindings?.value as the second argument and writes back through setValue"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "A country <Select> should call loadCities whenever /form/country changes. How do I declare that on the spec element for @json-render/react?",
+      "expected_output": "Add a top-level watch field on the element, sibling to type/props/children: \"watch\": { \"/form/country\": { \"action\": \"loadCities\" } }, with the Select value two-way bound to /form/country.",
+      "files": [],
+      "expectations": [
+        "Declares watch as a top-level element field, not inside props",
+        "Maps \"/form/country\" to { \"action\": \"loadCities\" }",
+        "Binds the Select value with $bindState to /form/country",
+        "Does not add an event handler or useEffect in the component for this"
+      ]
+    }
+  ],
+  "baseline": {
+    "description": "Each prompt was run by an agent with no skill installed (no SKILL.md in context) and graded against the expectations above.",
+    "notes": [
+      "Eval 1: the baseline invented a SpecProvider with a components prop and a bare Renderer; it missed JSONUIProvider, the registry prop, and initialState={spec.state}.",
+      "Eval 2: the baseline used { \"$bindState\": ... } and useBoundProp but passed \"\" instead of the renderer-provided bindings?.value.",
+      "Eval 3: the baseline declared on: { change: { action: \"loadCities\" } } instead of the top-level watch field, so programmatic state changes would not trigger it."
+    ]
+  }
+}
