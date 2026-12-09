@@ -34,6 +34,7 @@ async function startStdio() {
 
 async function startHttp() {
   const html = loadHtml();
+  const host = process.env.HOST ?? "127.0.0.1";
   const port = parseInt(process.env.PORT ?? "3001", 10);
   const handler = createMcpHandler(() =>
     createMcpApp({
@@ -46,20 +47,35 @@ async function startHttp() {
   const handleRequest = toNodeHandler(handler);
 
   const server = createServer((req, res) => {
-    const url = new URL(
-      req.url ?? "/",
-      `http://${req.headers.host ?? "localhost"}`,
-    );
-    if (url.pathname !== "/mcp") {
+    let pathname: string;
+    try {
+      pathname = new URL(req.url ?? "/", "http://localhost").pathname;
+      if (req.headers.host !== undefined) {
+        new URL(`http://${req.headers.host}`);
+      }
+    } catch {
+      res.statusCode = 400;
+      res.end("Bad Request");
+      return;
+    }
+    if (pathname !== "/mcp") {
       res.statusCode = 404;
       res.end("Not Found");
       return;
     }
-    void handleRequest(req, res);
+    handleRequest(req, res).catch((error) => {
+      console.error("MCP error:", error);
+      if (!res.headersSent) {
+        res.statusCode = 500;
+        res.end("Internal Server Error");
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+    });
   });
 
-  server.listen(port, () => {
-    console.log(`MCP server listening on http://localhost:${port}/mcp`);
+  server.listen(port, host, () => {
+    console.log(`MCP server listening on http://${host}:${port}/mcp`);
   });
 }
 
