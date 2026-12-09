@@ -20,7 +20,6 @@ import {
   TASK_TRANSITIONS,
   TASKS_EXTENSION_ID,
   createTaskStore,
-  createTasksExtension,
   isTerminalTaskStatus,
   registerTaskTool,
   registerTasksExtension,
@@ -92,7 +91,7 @@ function errorOf(message: unknown): { code: number; message: string } {
 }
 
 function createSdkClient(withTasks: boolean): Client {
-  const client = new Client(
+  return new Client(
     { name: "tasks-client", version: "1.0.0" },
     {
       ...(withTasks
@@ -101,12 +100,10 @@ function createSdkClient(withTasks: boolean): Client {
       versionNegotiation: { mode: { pin: "2026-07-28" } },
     },
   );
-  client.acceptResultType("tools/call", "task");
-  return client;
 }
 
 interface ComputeOptions {
-  extension?: boolean;
+  preRegisterExtension?: boolean;
   aborted?: Set<string>;
 }
 
@@ -115,11 +112,11 @@ function createComputeServer(
   options: ComputeOptions = {},
 ): McpServer {
   const aborted = options.aborted ?? new Set<string>();
-  const server = new McpServer(
-    { name: "tasks-server", version: "1.0.0" },
-    options.extension ? { extensions: [createTasksExtension(store)] } : {},
-  );
-  const storeOptions = options.extension ? {} : { taskStore: store };
+  const server = new McpServer({ name: "tasks-server", version: "1.0.0" });
+  if (options.preRegisterExtension) {
+    registerTasksExtension(server, store);
+  }
+  const storeOptions = options.preRegisterExtension ? {} : { taskStore: store };
 
   registerTaskTool(
     server,
@@ -258,21 +255,6 @@ async function pollRawTask(
 ): Promise<Record<string, unknown>> {
   for (let attempt = 0; attempt < 200; attempt += 1) {
     const task = resultOf(await rawCall(handler, "tasks/get", { taskId }));
-    if (isTerminalStatus(task.status)) return task;
-    await sleep(5);
-  }
-  throw new Error("task did not settle");
-}
-
-async function pollSdkTask(
-  client: Client,
-  taskId: string,
-): Promise<z.output<typeof DetailedTaskSchema>> {
-  for (let attempt = 0; attempt < 200; attempt += 1) {
-    const task = await client.request(
-      { method: "tasks/get", params: { taskId } },
-      DetailedTaskSchema,
-    );
     if (isTerminalStatus(task.status)) return task;
     await sleep(5);
   }
@@ -586,64 +568,114 @@ describe("@json-render/mcp/tasks", () => {
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();
     const handle: StdioServerHandle = serveStdio(
-      () => createComputeServer(store, { extension: true, aborted }),
+      () => createComputeServer(store, { preRegisterExtension: true, aborted }),
       { transport: serverTransport },
     );
-    const client = createSdkClient(true);
+    const pending = new Map<number, (message: unknown) => void>();
+    let nextId = 1;
+    clientTransport.onmessage = (message) => {
+      if ("id" in message && typeof message.id === "number") {
+        const resolve = pending.get(message.id);
+        if (resolve) {
+          pending.delete(message.id);
+          resolve(message);
+        }
+      }
+    };
+    await clientTransport.start();
     cleanup.push(async () => {
-      await client.close().catch(() => {});
+      await clientTransport.close().catch(() => {});
       await handle.close();
       store.cleanup();
     });
 
-    await client.connect(clientTransport);
+    const sendStdio = (
+      method: string,
+      params: Record<string, unknown> = {},
+    ): Promise<unknown> => {
+      const id = nextId++;
+      return new Promise((resolve) => {
+        pending.set(id, resolve);
+        void clientTransport.send({
+          jsonrpc: "2.0",
+          id,
+          method,
+          params: {
+            ...params,
+            _meta: {
+              "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+              "io.modelcontextprotocol/clientInfo": {
+                name: "stdio-raw-client",
+                version: "1.0.0",
+              },
+              "io.modelcontextprotocol/clientCapabilities": {
+                extensions: { [TASKS_EXTENSION_ID]: {} },
+              },
+            },
+          },
+        });
+      });
+    };
 
+    const pollStdioTask = async (
+      taskId: string,
+    ): Promise<z.output<typeof DetailedTaskSchema>> => {
+      for (let attempt = 0; attempt < 200; attempt += 1) {
+        const task = DetailedTaskSchema.parse(
+          resultOf(await sendStdio("tasks/get", { taskId })),
+        );
+        if (isTerminalStatus(task.status)) return task;
+        await sleep(5);
+      }
+      throw new Error("task did not settle");
+    };
+
+    const discover = resultOf(await sendStdio("server/discover"));
     expect(
-      client.getDiscoverResult()?.capabilities.extensions?.[TASKS_EXTENSION_ID],
+      (
+        discover.capabilities as {
+          extensions?: Record<string, unknown>;
+        }
+      ).extensions?.[TASKS_EXTENSION_ID],
     ).toEqual({});
 
-    const created = await client.request(
-      {
-        method: "tools/call",
-        params: { name: "echo", arguments: { text: "hi" } },
-      },
-      CreatedTaskSchema,
+    const createdRaw = resultOf(
+      await sendStdio("tools/call", {
+        name: "echo",
+        arguments: { text: "hi" },
+      }),
     );
+    expect("content" in createdRaw).toBe(false);
+    const created = CreatedTaskSchema.parse(createdRaw);
     expect(created.resultType).toBe("task");
     expect(created.status).toBe("working");
 
-    const completed = await pollSdkTask(client, created.taskId);
+    const completed = await pollStdioTask(created.taskId);
     expect(completed.status).toBe("completed");
     expect(completed.result).toMatchObject({
       content: [{ type: "text", text: "hi" }],
     });
 
-    const inputTask = await client.request(
-      {
-        method: "tools/call",
-        params: { name: "compute", arguments: { value: 1, mode: "input" } },
-      },
-      CreatedTaskSchema,
+    const inputTask = CreatedTaskSchema.parse(
+      resultOf(
+        await sendStdio("tools/call", {
+          name: "compute",
+          arguments: { value: 1, mode: "input" },
+        }),
+      ),
     );
-    const waiting = await client.request(
-      { method: "tasks/get", params: { taskId: inputTask.taskId } },
-      DetailedTaskSchema,
+    const waiting = DetailedTaskSchema.parse(
+      resultOf(await sendStdio("tasks/get", { taskId: inputTask.taskId })),
     );
     expect(waiting.status).toBe("input_required");
-    await client.request(
-      {
-        method: "tasks/update",
-        params: {
-          taskId: inputTask.taskId,
-          inputResponses: {
-            first: { answer: "a" },
-            second: { answer: "b" },
-          },
-        },
+    await sendStdio("tasks/update", {
+      taskId: inputTask.taskId,
+      inputResponses: {
+        first: { answer: "a" },
+        second: { answer: "b" },
       },
-      EmptyResultSchema,
-    );
-    const resumed = await pollSdkTask(client, inputTask.taskId);
+    });
+    const resumed = await pollStdioTask(inputTask.taskId);
     expect(resumed.status).toBe("completed");
     expect(resumed.result).toMatchObject({
       content: [
@@ -654,18 +686,16 @@ describe("@json-render/mcp/tasks", () => {
       ],
     });
 
-    const cancelTask = await client.request(
-      {
-        method: "tools/call",
-        params: { name: "compute", arguments: { value: 1, mode: "wait" } },
-      },
-      CreatedTaskSchema,
+    const cancelTask = CreatedTaskSchema.parse(
+      resultOf(
+        await sendStdio("tools/call", {
+          name: "compute",
+          arguments: { value: 1, mode: "wait" },
+        }),
+      ),
     );
-    await client.request(
-      { method: "tasks/cancel", params: { taskId: cancelTask.taskId } },
-      EmptyResultSchema,
-    );
-    const cancelled = await pollSdkTask(client, cancelTask.taskId);
+    await sendStdio("tasks/cancel", { taskId: cancelTask.taskId });
+    const cancelled = await pollStdioTask(cancelTask.taskId);
     expect(cancelled.status).toBe("cancelled");
     expect(aborted.has(cancelTask.taskId)).toBe(true);
   });

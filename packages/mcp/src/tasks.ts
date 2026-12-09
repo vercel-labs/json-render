@@ -9,8 +9,6 @@ import {
   type JSONRPCRequest,
   type Result,
   type ServerContext,
-  type ServerExtension,
-  type ServerExtensionContext,
 } from "@modelcontextprotocol/server";
 
 /** Extension identifier for MCP Tasks (SEP-2663). */
@@ -675,7 +673,8 @@ interface RegisteredTaskTool {
 interface ServerTasksBinding {
   store: ManagedTaskStore;
   tools: Map<string, RegisteredTaskTool>;
-  initialized: boolean;
+  handlersInstalled: boolean;
+  middlewareInstalled: boolean;
 }
 
 const serverTasksBindings = new WeakMap<McpServer, ServerTasksBinding>();
@@ -947,75 +946,85 @@ function ensureBinding(
   const binding: ServerTasksBinding = {
     store,
     tools: new Map(),
-    initialized: false,
+    handlersInstalled: false,
+    middlewareInstalled: false,
   };
   serverTasksBindings.set(server, binding);
   return binding;
 }
 
-type TasksRouteTarget = Pick<
-  ServerExtensionContext,
-  "setRequestHandler" | "use"
->;
+interface ServerWithUse {
+  use?: (method: string, middleware: TasksMiddleware) => void;
+}
 
-function installTasksSurface(
+interface ServerWithRequestHandlers {
+  _requestHandlers?: Map<
+    string,
+    (request: JSONRPCRequest, ctx: ServerContext) => Promise<Result>
+  >;
+}
+
+function installToolCallMiddleware(
   server: McpServer,
   binding: ServerTasksBinding,
-  extCtx?: ServerExtensionContext,
 ): void {
-  if (binding.initialized) return;
+  if (binding.middlewareInstalled) return;
+  const middleware = createTasksMiddleware(server, binding);
+  const withUse = server.server as unknown as ServerWithUse;
+  if (typeof withUse.use === "function") {
+    withUse.use("tools/call", middleware);
+    binding.middlewareInstalled = true;
+    return;
+  }
+  const handlers = (server.server as unknown as ServerWithRequestHandlers)
+    ._requestHandlers;
+  const existing = handlers?.get("tools/call");
+  if (handlers === undefined || existing === undefined) return;
+  handlers.set("tools/call", (request, ctx) =>
+    middleware(request, ctx, existing),
+  );
+  binding.middlewareInstalled = true;
+}
+
+function installTasksHandlers(
+  server: McpServer,
+  binding: ServerTasksBinding,
+): void {
+  if (binding.handlersInstalled) return;
   if (
-    extCtx === undefined &&
     server.server.getCapabilities().extensions?.[TASKS_EXTENSION_ID] ===
-      undefined
+    undefined
   ) {
     server.server.registerCapabilities({
       extensions: { [TASKS_EXTENSION_ID]: {} },
     });
   }
   const handlers = createTasksRequestHandlers(server, binding.store);
-  const middleware = createTasksMiddleware(server, binding);
-  const target: TasksRouteTarget = extCtx ?? server.server;
-  target.setRequestHandler(
+  server.server.setRequestHandler(
     "tasks/get",
     { params: TasksGetParams },
     handlers.get,
   );
-  target.setRequestHandler(
+  server.server.setRequestHandler(
     "tasks/update",
     { params: TasksUpdateParams },
     handlers.update,
   );
-  target.setRequestHandler(
+  server.server.setRequestHandler(
     "tasks/cancel",
     { params: TasksCancelParams },
     handlers.cancel,
   );
-  target.use("tools/call", middleware);
-  binding.initialized = true;
+  binding.handlersInstalled = true;
 }
 
-/** Create a native SDK extension that advertises the Tasks capability and wires the store. */
-export function createTasksExtension(
-  taskStore: ManagedTaskStore,
-): ServerExtension {
-  return {
-    id: TASKS_EXTENSION_ID,
-    setup(extCtx) {
-      extCtx.capability({});
-      const binding = ensureBinding(extCtx.mcp, taskStore);
-      installTasksSurface(extCtx.mcp, binding, extCtx);
-    },
-  };
-}
-
-/** Advertise the Tasks capability and register its handlers and tool middleware on a server. */
+/** Advertise the Tasks capability and register its `tasks/*` handlers on a server. */
 export function registerTasksExtension(
   server: McpServer,
   taskStore: ManagedTaskStore,
 ): void {
   const binding = ensureBinding(server, taskStore);
-  installTasksSurface(server, binding);
+  installTasksHandlers(server, binding);
 }
 
 /**
@@ -1046,7 +1055,7 @@ export function registerTaskTool<
   const store =
     taskStore ?? serverTasksBindings.get(server)?.store ?? createTaskStore();
   const binding = ensureBinding(server, store);
-  installTasksSurface(server, binding);
+  installTasksHandlers(server, binding);
 
   const zodSchema = normalizeInputSchema(inputSchema);
 
@@ -1072,14 +1081,15 @@ export function registerTaskTool<
     server.registerTool(name, config, async (ctx: ServerContext) =>
       invoke(undefined, createSynchronousContext(ctx)),
     );
-    return;
+  } else {
+    server.registerTool(
+      name,
+      { ...config, inputSchema: zodSchema },
+      async (args: unknown, ctx: ServerContext) =>
+        invoke(args, createSynchronousContext(ctx)),
+    );
   }
-  server.registerTool(
-    name,
-    { ...config, inputSchema: zodSchema },
-    async (args: unknown, ctx: ServerContext) =>
-      invoke(args, createSynchronousContext(ctx)),
-  );
+  installToolCallMiddleware(server, binding);
 }
 
 function createSynchronousContext(ctx: ServerContext): TaskExecutionContext {
