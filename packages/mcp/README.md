@@ -9,10 +9,10 @@ MCP Apps integration for [json-render](https://github.com/vercel-labs/json-rende
 ## Installation
 
 ```bash
-npm install @json-render/mcp @json-render/core @modelcontextprotocol/sdk
+npm install @json-render/mcp @json-render/core @modelcontextprotocol/server
 ```
 
-The Quick Start below also uses React and shadcn.
+For Node HTTP transports, also install `@modelcontextprotocol/node`. The Quick Start below uses the stdio transport from `@modelcontextprotocol/server/stdio` and also needs React and shadcn.
 
 ```bash
 npm install @json-render/react @json-render/shadcn react react-dom
@@ -37,18 +37,20 @@ const catalog = defineCatalog(schema, {
 
 ```ts
 import { createMcpApp } from "@json-render/mcp";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import fs from "node:fs";
 
-const server = await createMcpApp({
-  name: "My Dashboard",
-  version: "1.0.0",
-  catalog,
-  html: fs.readFileSync("dist/index.html", "utf-8"),
-});
-
-await server.connect(new StdioServerTransport());
+serveStdio(() =>
+  createMcpApp({
+    name: "My Dashboard",
+    version: "1.0.0",
+    catalog,
+    html: fs.readFileSync("dist/index.html", "utf-8"),
+  }),
+);
 ```
+
+`serveStdio` reads the opening exchange and serves the connection as either the `2026-07-28` revision or a legacy `2025-*` revision, using the same factory for both.
 
 ### 3. Build the UI (iframe)
 
@@ -95,7 +97,7 @@ Add to `.cursor/mcp.json` or Claude Desktop config:
 
 #### `createMcpApp(options)`
 
-Creates a fully-configured `McpServer` with a json-render tool and UI resource. Returns a `Promise<McpServer>` that resolves once both are registered, so await it before connecting a transport.
+Creates a fully-configured `McpServer` with a json-render tool and UI resource. Returns a `Promise<McpServer>` that resolves once both are registered. `serveStdio` accepts that promise directly; if you wire a transport yourself, await it first.
 
 The tool's `inputSchema` is generated from the catalog, so component props, events, actions, and visibility are validated before anything renders. When `tool.description` is omitted, a concise description of the spec format is generated from the catalog. A spec that fails validation returns `isError: true` with the validation messages instead of a partial UI.
 
@@ -131,23 +133,23 @@ Generate a self-contained HTML string from bundled JS/CSS for use as a UI resour
 
 ### Agnostic Protocol Utilities
 
-These subpaths depend only on `@modelcontextprotocol/sdk` and `zod` (no `@json-render/*` packages) and work with any `McpServer`.
+These subpaths depend on `@modelcontextprotocol/server` and `zod`, not on any `@json-render/*` package, and work with any `McpServer`. `@json-render/mcp/webmcp` has no MCP SDK dependency.
 
 #### `@json-render/mcp/tasks`
 
-Explicit MCP Tasks state machine (`createTaskStore`, `registerTaskTool`, `registerTasksUpdateHandler`, `TASK_TRANSITIONS`, `isTerminalTaskStatus`) with bounded concurrency, TTL expiry, `AbortSignal` cancellation propagation, and `input_required` / `tasks/update` support.
+Explicit task state machine (`createTaskStore`, `createTasksExtension`, `registerTasksExtension`, `registerTaskTool`, `TASK_TRANSITIONS`, `isTerminalTaskStatus`) for the `2026-07-28` SEP-2663 `io.modelcontextprotocol/tasks` extension (`resultType: "task"`, `tasks/get`, `tasks/update`, `tasks/cancel`, `ttlMs`, `pollIntervalMs`), with bounded concurrency, TTL expiry, `AbortSignal` cancellation propagation, and `input_required` pause/resume.
 
 #### `@json-render/mcp/elicitation`
 
-Explicit MCP Elicitation helpers (`resolveClientElicitationSupport`, `elicitForm`, `confirmAction`, `elicitUrl`, `createRequestStateSigner`, `buildMrtrElicitationResult`) supporting form mode, URL mode, capability negotiation, and HMAC-signed single-use SEP-2322 MRTR `requestState` tokens.
+Explicit elicitation helpers (`resolveClientElicitationSupport`, `elicitForm`, `confirmAction`, `elicitUrl`, `createRequestStateSigner`, `buildMrtrElicitationResult`) for form and URL modes, capability negotiation, and HMAC-signed single-use SEP-2322 MRTR `requestState` tokens. It also re-exports the SDK v2 `inputRequired`, `acceptedContent`, and `inputResponse` helpers and `UrlElicitationRequiredError`.
 
 #### `@json-render/mcp/events`
 
-Explicit SEP-3415 MCP Events broker (`createEventHub`, `registerEventsExtension`) supporting `events/list`, cursor-indexed `events/poll`, and long-lived push `events/stream` with heartbeats, truncation reporting, and termination notifications.
+SEP-3415 events broker (`createEventHub`, `createEventsExtension`, `registerEventsExtension`) supporting `events/list`, cursor-indexed `events/poll`, and long-lived push `events/stream` with heartbeats, truncation reporting, and termination notifications.
 
 #### `@json-render/mcp/webmcp`
 
-Browser-side W3C WebMCP (`document.modelContext`) helper (`isWebMcpSupported`, `getModelContext`, `defineWebMcpTool`, `registerWebMcpTool`, `registerWebMcpTools`) with Zod schema conversion, runtime validation for Zod `inputSchema` (plain JSON Schema objects are forwarded as metadata), feature-detected `waitForToolsUntil`, `outputSchema` pass-through (supported by Chrome 159+), best-effort rollback of batch registrations on failure, and `AbortSignal`-based teardown. Depends only on `zod` and works in any browser app.
+Browser-side W3C WebMCP (`document.modelContext`) helper (`isWebMcpSupported`, `getModelContext`, `defineWebMcpTool`, `registerWebMcpTool`, `registerWebMcpTools`) with Zod schema conversion, runtime validation for Zod `inputSchema` (plain JSON Schema objects are forwarded as metadata), feature-detected `waitForToolsUntil`, `outputSchema` pass-through (supported by Chrome 159+), best-effort rollback of batch registrations on failure, and `AbortSignal`-based teardown. Depends only on `zod`, with no MCP SDK dependency, and works in any browser app.
 
 ## Client Support
 

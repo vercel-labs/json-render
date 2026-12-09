@@ -7,7 +7,7 @@ MCP Apps integration for json-render. Serve json-render UIs as interactive [MCP 
 ## Install
 
 ```bash
-npm install @json-render/mcp @json-render/core @modelcontextprotocol/sdk
+npm install @json-render/mcp @json-render/core @modelcontextprotocol/server
 ```
 
 For the iframe-side React UI, also install:
@@ -31,22 +31,24 @@ MCP Apps let MCP servers return interactive HTML UIs that render directly inside
 
 ### createMcpApp
 
-Create a fully-configured MCP server. This is the main entry point. Returns a `Promise<McpServer>` that resolves once the tool and UI resource are registered, so await it before connecting a transport.
+Create a fully-configured MCP server. This is the main entry point. Returns a `Promise<McpServer>` that resolves once the tool and UI resource are registered. `serveStdio` accepts that promise directly; if you wire a transport yourself, await it first.
 
 ```typescript
 import { createMcpApp } from "@json-render/mcp";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import fs from "node:fs";
 
-const server = await createMcpApp({
-  name: "My Dashboard",
-  version: "1.0.0",
-  catalog: myCatalog,
-  html: fs.readFileSync("dist/index.html", "utf-8"),
-});
-
-await server.connect(new StdioServerTransport());
+serveStdio(() =>
+  createMcpApp({
+    name: "My Dashboard",
+    version: "1.0.0",
+    catalog: myCatalog,
+    html: fs.readFileSync("dist/index.html", "utf-8"),
+  }),
+);
 ```
+
+`serveStdio` serves both the `2026-07-28` revision and legacy `2025-*` revisions from the same factory.
 
 #### CreateMcpAppOptions
 

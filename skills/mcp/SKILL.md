@@ -16,7 +16,7 @@ import { createMcpApp } from "@json-render/mcp";
 import { defineCatalog } from "@json-render/core";
 import { schema } from "@json-render/react/schema";
 import { shadcnComponentDefinitions } from "@json-render/shadcn/catalog";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import fs from "node:fs";
 
 const catalog = defineCatalog(schema, {
@@ -24,15 +24,17 @@ const catalog = defineCatalog(schema, {
   actions: {},
 });
 
-const server = await createMcpApp({
-  name: "My App",
-  version: "1.0.0",
-  catalog,
-  html: fs.readFileSync("dist/index.html", "utf-8"),
-});
-
-await server.connect(new StdioServerTransport());
+serveStdio(() =>
+  createMcpApp({
+    name: "My App",
+    version: "1.0.0",
+    catalog,
+    html: fs.readFileSync("dist/index.html", "utf-8"),
+  }),
+);
 ```
+
+`serveStdio` serves both the `2026-07-28` revision and legacy `2025-*` revisions from the same factory.
 
 ### Client (React, inside iframe)
 
@@ -118,7 +120,7 @@ export default defineConfig({
 
 ```bash
 # Server
-npm install @json-render/mcp @json-render/core @modelcontextprotocol/sdk
+npm install @json-render/mcp @json-render/core @modelcontextprotocol/server
 
 # Client (iframe)
 npm install @json-render/react @json-render/shadcn react react-dom
