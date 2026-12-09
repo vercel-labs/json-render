@@ -60,6 +60,8 @@ export type ComputedFunction = (args: Record<string, unknown>) => unknown;
 export interface PropResolutionContext extends VisibilityContext {
   /** Absolute state path to the current repeat item (e.g. "/todos/0"). Set inside repeat scopes. */
   repeatBasePath?: string;
+  /** Optional shared allocation budget for template output, in UTF-16 code units. */
+  templateBudget?: { remaining: number; maxStringLength: number };
 }
 
 // =============================================================================
@@ -231,6 +233,76 @@ function resolveBindItemPath(
 // Prop Expression Resolution
 // =============================================================================
 
+/** Resolve templates incrementally so a budget is checked before concatenation. */
+function interpolateTemplate(
+  template: string,
+  ctx: PropResolutionContext,
+): string {
+  const budget = ctx.templateBudget;
+  let length = 0;
+  const parts: string[] = [];
+  function append(text: string): void {
+    if (budget) {
+      if (
+        length + text.length > budget.maxStringLength ||
+        text.length > budget.remaining
+      ) {
+        throw new Error("Template output exceeds maximum string budget.");
+      }
+      budget.remaining -= text.length;
+    }
+    length += text.length;
+    parts.push(text);
+  }
+  // Flatten array coercion into the same checked output. String(array) would
+  // otherwise allocate an expanded intermediate before append could reject it.
+  function appendValue(value: unknown, ancestors = new Set<unknown>()): void {
+    if (!Array.isArray(value)) {
+      append(value == null ? "" : String(value));
+      return;
+    }
+    if (
+      ancestors.has(value) ||
+      ancestors.size >= 32 ||
+      value.length - 1 >
+        Math.min(budget!.remaining, budget!.maxStringLength - length)
+    ) {
+      throw new Error("Template output exceeds maximum string budget.");
+    }
+    ancestors.add(value);
+    try {
+      for (let i = 0; i < value.length; i++) {
+        if (i > 0) append(",");
+        appendValue(value[i], ancestors);
+      }
+    } finally {
+      ancestors.delete(value);
+    }
+  }
+  const pattern = /\$\{([^}]+)\}/g;
+  let end = 0;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(template)) !== null) {
+    append(template.slice(end, match.index));
+    const path = match[1]!;
+    let value: unknown;
+    if (path.startsWith("/")) {
+      value = getByPath(ctx.stateModel, path);
+    } else {
+      value =
+        ctx.repeatItem === undefined
+          ? undefined
+          : getByPath(ctx.repeatItem, path);
+      if (value == null) value = getByPath(ctx.stateModel, "/" + path);
+    }
+    if (budget) appendValue(value);
+    else append(value == null ? "" : String(value));
+    end = pattern.lastIndex;
+  }
+  append(template.slice(end));
+  return parts.join("");
+}
+
 /**
  * Resolve a single prop value that may contain expressions.
  * Handles $state, $item, $index, $bindState, $bindItem, and $cond/$then/$else in a single pass.
@@ -306,23 +378,7 @@ export function resolvePropValue(
   // Bare names resolve against the current repeat item first, then fall
   // back to the state model at "/<name>".
   if (isTemplateExpression(value)) {
-    return value.$template.replace(
-      /\$\{([^}]+)\}/g,
-      (_match, rawPath: string) => {
-        if (rawPath.startsWith("/")) {
-          const resolved = getByPath(ctx.stateModel, rawPath);
-          return resolved != null ? String(resolved) : "";
-        }
-        // Bare name: try repeat item first
-        if (ctx.repeatItem !== undefined) {
-          const fromItem = getByPath(ctx.repeatItem, rawPath);
-          if (fromItem != null) return String(fromItem);
-        }
-        // Fall back to state model
-        const resolved = getByPath(ctx.stateModel, "/" + rawPath);
-        return resolved != null ? String(resolved) : "";
-      },
-    );
+    return interpolateTemplate(value.$template, ctx);
   }
 
   // Arrays: resolve each element

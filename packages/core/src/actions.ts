@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { resolvePropValue, type PropResolutionContext } from "./props";
 import type { DynamicValue, StateModel } from "./types";
 import { DynamicValueSchema, resolveDynamicValue } from "./types";
 
@@ -192,6 +193,7 @@ export interface ResolvedAction {
 export function resolveAction(
   binding: ActionBinding,
   stateModel: StateModel,
+  templateBudget?: PropResolutionContext["templateBudget"],
 ): ResolvedAction {
   const resolvedParams: Record<string, unknown> = {};
 
@@ -206,8 +208,8 @@ export function resolveAction(
   if (confirm) {
     confirm = {
       ...confirm,
-      message: interpolateString(confirm.message, stateModel),
-      title: interpolateString(confirm.title, stateModel),
+      message: interpolateString(confirm.message, stateModel, templateBudget),
+      title: interpolateString(confirm.title, stateModel, templateBudget),
     };
   }
 
@@ -231,7 +233,14 @@ export function resolveAction(
 export function interpolateString(
   template: string,
   stateModel: StateModel,
+  templateBudget?: PropResolutionContext["templateBudget"],
 ): string {
+  if (templateBudget) {
+    return resolvePropValue(
+      { $template: template },
+      { stateModel, templateBudget },
+    ) as string;
+  }
   return template.replace(/\$\{([^}]+)\}/g, (_, path) => {
     const value = resolveDynamicValue({ $state: path }, stateModel);
     return String(value ?? "");
