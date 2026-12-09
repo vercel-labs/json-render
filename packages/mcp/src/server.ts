@@ -1,4 +1,5 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
+import { z } from "zod";
 import type { Catalog, Spec } from "@json-render/core";
 import { formatSpecIssues, validateSpec } from "@json-render/core";
 import {
@@ -99,14 +100,13 @@ export async function registerJsonRenderTool(
   const compiled = compileCatalogTool(catalog);
   const { registerAppTool } = await getExtApps();
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  (registerAppTool as any)(
+  registerAppTool(
     server,
     name,
     {
       title,
       description: description ?? compiled.description,
-      inputSchema: { spec: compiled.built.schema },
+      inputSchema: z.object({ spec: compiled.built.schema }),
       _meta: { ui: { resourceUri } },
     },
     async (args: { spec?: unknown }) => {
@@ -136,9 +136,8 @@ export async function registerJsonRenderResource(
   const { registerAppResource, RESOURCE_MIME_TYPE: mimeType } =
     await getExtApps();
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  (registerAppResource as any)(
-    server,
+  registerAppResource(
+    server as unknown as Parameters<typeof registerAppResource>[0],
     resourceUri,
     resourceUri,
     { mimeType },

@@ -84,8 +84,11 @@
   },
   "dependencies": {
     "@json-render/core": "workspace:*",
-    "@modelcontextprotocol/ext-apps": "^1.2.0",
-    "@modelcontextprotocol/sdk": "^1.27.1"
+    "@modelcontextprotocol/client": "^2.5.0",
+    "@modelcontextprotocol/core": "^2.5.0",
+    "@modelcontextprotocol/ext-apps": "^2.0.4",
+    "@modelcontextprotocol/sdk": "^1.27.1",
+    "@modelcontextprotocol/server": "^2.5.0"
   },
   "devDependencies": {
     "@internal/typescript-config": "workspace:*",
