@@ -1,15 +1,25 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
-  ErrorCode,
-  McpError,
+  ProtocolError,
+  ProtocolErrorCode,
   UrlElicitationRequiredError,
+  acceptedContent,
+  inputRequired,
+  inputResponse,
   type ClientCapabilities,
   type ElicitRequestFormParams,
   type ElicitRequestURLParams,
   type ElicitResult,
-} from "@modelcontextprotocol/sdk/types.js";
+  type InputRequiredResult,
+  type McpServer,
+  type ServerContext,
+} from "@modelcontextprotocol/server";
 
-export { UrlElicitationRequiredError };
+export {
+  UrlElicitationRequiredError,
+  acceptedContent,
+  inputRequired,
+  inputResponse,
+};
 
 /** Resolved elicitation modes advertised by a connected MCP client. */
 export interface ClientElicitationSupport {
@@ -30,6 +40,19 @@ export function resolveClientElicitationSupport(
   const hasUrl = elicitation.url !== undefined;
   if (!hasForm && !hasUrl) return { form: true, url: false };
   return { form: hasForm, url: hasUrl };
+}
+
+function resolveClientCapabilities(
+  server: McpServer,
+  ctx?: ServerContext,
+): ClientCapabilities | undefined {
+  if (ctx?.mcpReq.envelope !== undefined) {
+    const envelope = ctx.mcpReq.envelope as Record<string, unknown>;
+    return envelope["io.modelcontextprotocol/clientCapabilities"] as
+      | ClientCapabilities
+      | undefined;
+  }
+  return server.server.getClientCapabilities();
 }
 
 /** Explicit outcome of an elicitation request. */
@@ -64,9 +87,10 @@ export interface ElicitFormOptions {
 export async function elicitForm<T = Record<string, unknown>>(
   server: McpServer,
   options: ElicitFormOptions,
+  ctx?: ServerContext,
 ): Promise<ElicitationOutcome<T>> {
   const support = resolveClientElicitationSupport(
-    server.server.getClientCapabilities(),
+    resolveClientCapabilities(server, ctx),
   );
   if (!support.form) return { status: "unsupported", mode: "form" };
   const result = await server.server.elicitInput({
@@ -91,22 +115,27 @@ export interface ConfirmActionOptions {
 export async function confirmAction(
   server: McpServer,
   options: ConfirmActionOptions,
+  ctx?: ServerContext,
 ): Promise<ElicitationOutcome<{ approved: boolean }>> {
-  return elicitForm<{ approved: boolean }>(server, {
-    message: options.message,
-    requestedSchema: {
-      type: "object",
-      properties: {
-        approved: {
-          type: "boolean",
-          title: options.title ?? "Approve action",
-          description: options.description,
-          default: options.defaultApproved ?? false,
+  return elicitForm<{ approved: boolean }>(
+    server,
+    {
+      message: options.message,
+      requestedSchema: {
+        type: "object",
+        properties: {
+          approved: {
+            type: "boolean",
+            title: options.title ?? "Approve action",
+            description: options.description,
+            default: options.defaultApproved ?? false,
+          },
         },
+        required: ["approved"],
       },
-      required: ["approved"],
     },
-  });
+    ctx,
+  );
 }
 
 /** URL-mode elicitation options. */
@@ -132,14 +161,14 @@ function assertHttpUrl(raw: string): string {
   try {
     parsed = new URL(raw);
   } catch {
-    throw new McpError(
-      ErrorCode.InvalidParams,
+    throw new ProtocolError(
+      ProtocolErrorCode.InvalidParams,
       `Invalid elicitation URL: ${raw}`,
     );
   }
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-    throw new McpError(
-      ErrorCode.InvalidParams,
+    throw new ProtocolError(
+      ProtocolErrorCode.InvalidParams,
       `Elicitation URL must use http or https: ${raw}`,
     );
   }
@@ -154,10 +183,11 @@ function assertHttpUrl(raw: string): string {
 export async function elicitUrl(
   server: McpServer,
   options: ElicitUrlOptions,
+  ctx?: ServerContext,
 ): Promise<UrlElicitationOutcome> {
   const url = assertHttpUrl(options.url);
   const support = resolveClientElicitationSupport(
-    server.server.getClientCapabilities(),
+    resolveClientCapabilities(server, ctx),
   );
   if (!support.url) return { status: "unsupported", mode: "url" };
   const elicitationId = options.elicitationId ?? crypto.randomUUID();
@@ -387,17 +417,25 @@ export function createRequestStateSigner(options?: {
   };
 }
 
-/** Build a SEP-2322 `InputRequiredResult` carrying one elicitation request and signed `requestState`. */
+/**
+ * Build a SEP-2322 `InputRequiredResult` carrying one elicitation request and
+ * optional signed `requestState`. Serves 2026-07-28 multi-round-trip and the
+ * SDK's 2025-era legacy shim alike.
+ */
 export function buildMrtrElicitationResult(
   key: string,
   params: ElicitRequestFormParams | ElicitRequestURLParams,
-  requestState: string,
-) {
-  return {
-    resultType: "input_required" as const,
-    inputRequests: {
-      [key]: { method: "elicitation/create" as const, params },
-    },
-    requestState,
-  };
+  requestState?: string,
+): InputRequiredResult {
+  const request =
+    params.mode === "url"
+      ? inputRequired.elicitUrl({ message: params.message, url: params.url })
+      : inputRequired.elicit({
+          message: params.message,
+          requestedSchema: params.requestedSchema,
+        });
+  return inputRequired({
+    inputRequests: { [key]: request },
+    ...(requestState !== undefined ? { requestState } : {}),
+  });
 }

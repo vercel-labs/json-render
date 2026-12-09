@@ -1,14 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
 import {
-  ElicitationCompleteNotificationSchema,
-  ElicitRequestSchema,
+  Client,
+  StreamableHTTPClientTransport,
+} from "@modelcontextprotocol/client";
+import {
+  InMemoryTransport,
+  McpServer,
+  createMcpHandler,
   type ClientCapabilities,
   type ElicitResult,
-} from "@modelcontextprotocol/sdk/types.js";
+  type ServerContext,
+} from "@modelcontextprotocol/server";
 import {
+  acceptedContent,
   buildMrtrElicitationResult,
   confirmAction,
   createRequestStateSigner,
@@ -27,8 +32,8 @@ async function connectPair(
     { capabilities },
   );
   if (onElicit) {
-    client.setRequestHandler(ElicitRequestSchema, async (req) =>
-      onElicit(req.params),
+    client.setRequestHandler("elicitation/create", async (request) =>
+      onElicit(request.params),
     );
   }
   const [a, b] = InMemoryTransport.createLinkedPair();
@@ -38,6 +43,35 @@ async function connectPair(
     client,
     close: () => Promise.allSettled([client.close(), server.close()]),
   };
+}
+
+function createDeployServer(seenStates: unknown[]) {
+  const server = new McpServer({ name: "mrtr-test", version: "1.0.0" });
+  server.registerTool(
+    "deploy",
+    { inputSchema: z.object({ env: z.string() }) },
+    async ({ env }, ctx) => {
+      seenStates.push(ctx.mcpReq.requestState());
+      const accepted = acceptedContent(ctx.mcpReq.inputResponses, "confirm");
+      if (accepted?.approved !== true) {
+        return buildMrtrElicitationResult(
+          "confirm",
+          {
+            mode: "form",
+            message: `Deploy to ${env}?`,
+            requestedSchema: {
+              type: "object",
+              properties: { approved: { type: "boolean" } },
+              required: ["approved"],
+            },
+          },
+          "mrtr-state",
+        );
+      }
+      return { content: [{ type: "text", text: `deployed to ${env}` }] };
+    },
+  );
+  return server;
 }
 
 describe("@json-render/mcp/elicitation", () => {
@@ -106,6 +140,34 @@ describe("@json-render/mcp/elicitation", () => {
     }
   });
 
+  it("resolves capabilities from the handler context envelope", async () => {
+    const stub = {
+      server: {
+        getClientCapabilities: () => undefined,
+        elicitInput: async () => ({
+          action: "accept",
+          content: { approved: true },
+        }),
+      },
+    } as unknown as McpServer;
+    const ctx = {
+      mcpReq: {
+        envelope: {
+          "io.modelcontextprotocol/clientCapabilities": { elicitation: {} },
+        },
+      },
+    } as unknown as ServerContext;
+
+    expect(await confirmAction(stub, { message: "Delete?" }, ctx)).toEqual({
+      status: "accepted",
+      content: { approved: true },
+    });
+    expect(await confirmAction(stub, { message: "Delete?" })).toEqual({
+      status: "unsupported",
+      mode: "form",
+    });
+  });
+
   it("supports URL mode elicitation, completion notifications, and rejects non-HTTP URLs", async () => {
     const completed: string[] = [];
     const pair = await connectPair(
@@ -113,9 +175,9 @@ describe("@json-render/mcp/elicitation", () => {
       () => ({ action: "accept" }),
     );
     pair.client.setNotificationHandler(
-      ElicitationCompleteNotificationSchema,
-      (n) => {
-        completed.push(n.params.elicitationId);
+      "notifications/elicitation/complete",
+      (notification) => {
+        completed.push(notification.params.elicitationId);
       },
     );
     try {
@@ -161,7 +223,19 @@ describe("@json-render/mcp/elicitation", () => {
       token,
     );
     expect(mrtr.resultType).toBe("input_required");
-    expect(mrtr.inputRequests.confirm.method).toBe("elicitation/create");
+    expect(mrtr.requestState).toBe(token);
+    expect(mrtr.inputRequests?.confirm?.method).toBe("elicitation/create");
+
+    const urlMrtr = buildMrtrElicitationResult("auth", {
+      mode: "url",
+      message: "Authorize",
+      url: "https://example.com/oauth",
+      elicitationId: "e-1",
+    });
+    expect(urlMrtr.inputRequests?.auth?.params).toMatchObject({
+      mode: "url",
+      url: "https://example.com/oauth",
+    });
 
     expect(await signer.verifyAndConsume("bad", claim)).toEqual({
       status: "invalid",
@@ -208,5 +282,67 @@ describe("@json-render/mcp/elicitation", () => {
         (r) => r.status === "invalid" && r.reason === "replayed",
       ),
     ).toHaveLength(4);
+  });
+
+  it("round-trips MRTR elicitation through createMcpHandler on 2026-07-28", async () => {
+    const seenStates: unknown[] = [];
+    const handler = createMcpHandler(() => createDeployServer(seenStates));
+    const client = new Client(
+      { name: "client", version: "1.0.0" },
+      {
+        capabilities: { elicitation: { form: {} } },
+        versionNegotiation: { mode: { pin: "2026-07-28" } },
+      },
+    );
+    client.setRequestHandler("elicitation/create", async () => ({
+      action: "accept" as const,
+      content: { approved: true },
+    }));
+    const transport = new StreamableHTTPClientTransport(
+      new URL("http://localhost/mcp"),
+      { fetch: (url, init) => handler.fetch(new Request(url, init)) },
+    );
+    await client.connect(transport);
+    try {
+      expect(client.getNegotiatedProtocolVersion()).toBe("2026-07-28");
+      const result = await client.callTool({
+        name: "deploy",
+        arguments: { env: "staging" },
+      });
+      expect(result.content).toEqual([
+        { type: "text", text: "deployed to staging" },
+      ]);
+      expect(seenStates).toEqual([undefined, "mrtr-state"]);
+    } finally {
+      await client.close();
+      await handler.close();
+    }
+  });
+
+  it("auto-fulfils MRTR elicitation through the SDK v2 legacy shim", async () => {
+    const seenStates: unknown[] = [];
+    const server = createDeployServer(seenStates);
+    const client = new Client(
+      { name: "client", version: "1.0.0" },
+      { capabilities: { elicitation: {} } },
+    );
+    client.setRequestHandler("elicitation/create", async () => ({
+      action: "accept" as const,
+      content: { approved: true },
+    }));
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(b), client.connect(a)]);
+    try {
+      const result = await client.callTool({
+        name: "deploy",
+        arguments: { env: "prod" },
+      });
+      expect(result.content).toEqual([
+        { type: "text", text: "deployed to prod" },
+      ]);
+      expect(seenStates.at(-1)).toBe("mrtr-state");
+    } finally {
+      await Promise.allSettled([client.close(), server.close()]);
+    }
   });
 });
