@@ -11,7 +11,6 @@ import {
 } from "@modelcontextprotocol/server";
 import {
   createEventHub,
-  createEventsExtension,
   ERROR_EVENT_NOT_FOUND,
   ERROR_EVENT_UNSUPPORTED,
   EVENTS_EXTENSION_ID,
