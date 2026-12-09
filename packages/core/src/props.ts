@@ -2,6 +2,7 @@ import type { VisibilityCondition, StateModel } from "./types";
 import { getByPath } from "./types";
 import { evaluateVisibility, type VisibilityContext } from "./visibility";
 import { findDirective, type DirectiveRegistry } from "./directives";
+import { TextBudget, expandTemplate } from "./text-budget";
 
 // =============================================================================
 // Prop Expression Types
@@ -232,6 +233,40 @@ function resolveBindItemPath(
 // =============================================================================
 
 /**
+ * Read one `${name}` reference from the resolution context.
+ *
+ * Absolute paths (`${/path}`) resolve against the state model. Bare names
+ * resolve against the current repeat item first, then fall back to the state
+ * model at `/<name>`.
+ */
+function resolveTemplateReference(
+  rawPath: string,
+  ctx: PropResolutionContext,
+): unknown {
+  if (rawPath.startsWith("/")) {
+    return getByPath(ctx.stateModel, rawPath);
+  }
+  if (ctx.repeatItem !== undefined) {
+    const fromItem = getByPath(ctx.repeatItem, rawPath);
+    if (fromItem != null) return fromItem;
+  }
+  return getByPath(ctx.stateModel, "/" + rawPath);
+}
+
+/**
+ * Charge a string produced by a `$computed` function or a custom directive.
+ *
+ * Plain `$state` reads return the stored string without copying it, so only
+ * values that were just built are charged here. The budget also bounds the
+ * total produced while resolving one prop object or static spec.
+ */
+function chargeProducedText(value: unknown, ctx: PropResolutionContext): void {
+  if (typeof value !== "string") return;
+  const budget = ctx.textBudget ?? new TextBudget();
+  budget.charge(value.length);
+}
+
+/**
  * Resolve a single prop value that may contain expressions.
  * Handles $state, $item, $index, $bindState, $bindItem, and $cond/$then/$else in a single pass.
  */
@@ -298,30 +333,22 @@ export function resolvePropValue(
         resolvedArgs[key] = resolvePropValue(arg, ctx);
       }
     }
-    return fn(resolvedArgs);
+    const result = fn(resolvedArgs);
+    chargeProducedText(result, ctx);
+    return result;
   }
 
   // $template: interpolate ${/path} and ${field} references.
   // Absolute paths (starting with "/") resolve against the state model.
   // Bare names resolve against the current repeat item first, then fall
-  // back to the state model at "/<name>".
+  // back to the state model at "/<name>". Segments are charged to the shared
+  // text budget as they are appended, so an oversized result is rejected
+  // before it is built.
   if (isTemplateExpression(value)) {
-    return value.$template.replace(
-      /\$\{([^}]+)\}/g,
-      (_match, rawPath: string) => {
-        if (rawPath.startsWith("/")) {
-          const resolved = getByPath(ctx.stateModel, rawPath);
-          return resolved != null ? String(resolved) : "";
-        }
-        // Bare name: try repeat item first
-        if (ctx.repeatItem !== undefined) {
-          const fromItem = getByPath(ctx.repeatItem, rawPath);
-          if (fromItem != null) return String(fromItem);
-        }
-        // Fall back to state model
-        const resolved = getByPath(ctx.stateModel, "/" + rawPath);
-        return resolved != null ? String(resolved) : "";
-      },
+    return expandTemplate(
+      value.$template,
+      (rawPath) => resolveTemplateReference(rawPath, ctx),
+      ctx.textBudget ?? new TextBudget(),
     );
   }
 
@@ -337,7 +364,9 @@ export function resolvePropValue(
       ctx.directives,
     );
     if (directive) {
-      return directive.resolve(value, ctx);
+      const produced = directive.resolve(value, ctx);
+      chargeProducedText(produced, ctx);
+      return produced;
     }
 
     // Plain objects (not expressions): resolve each value recursively
@@ -355,14 +384,21 @@ export function resolvePropValue(
 /**
  * Resolve all prop values in an element's props object.
  * Returns a new props object with all expressions resolved.
+ *
+ * One text budget covers the whole props object, so the cumulative size of its
+ * expanded strings is bounded even when no budget is supplied by the caller.
  */
 export function resolveElementProps(
   props: Record<string, unknown>,
   ctx: PropResolutionContext,
 ): Record<string, unknown> {
+  const scoped: PropResolutionContext =
+    ctx.textBudget !== undefined
+      ? ctx
+      : { ...ctx, textBudget: new TextBudget() };
   const resolved: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(props)) {
-    resolved[key] = resolvePropValue(value, ctx);
+    resolved[key] = resolvePropValue(value, scoped);
   }
   return resolved;
 }

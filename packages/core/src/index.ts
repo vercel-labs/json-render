@@ -100,6 +100,23 @@ export {
   resolveActionParam,
 } from "./props";
 
+// Expanded text budgets
+export type {
+  TextBudgetOptions,
+  TemplateReferenceResolver,
+  ResolvedValueOptions,
+} from "./text-budget";
+
+export {
+  DEFAULT_MAX_EXPANDED_STRING,
+  DEFAULT_MAX_EXPANDED_TEXT,
+  DEFAULT_MAX_RESOLVED_ENTRIES,
+  TextBudget,
+  TextBudgetError,
+  chargeResolvedValue,
+  expandTemplate,
+} from "./text-budget";
+
 export type {
   StaticEvalErrorCode,
   StaticEvalIssue,
@@ -135,6 +152,7 @@ export type {
   ResolvedAction,
   ActionStepBudget,
   ActionExecutionContext,
+  ResolveActionOptions,
 } from "./actions";
 
 // Action observer (devtools hook)

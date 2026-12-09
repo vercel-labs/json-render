@@ -11,6 +11,7 @@ import {
   type ActionBinding,
 } from "./actions";
 import { findFormValue } from "./types";
+import { TextBudget, TextBudgetError } from "./text-budget";
 
 describe("onSuccess/onError schemas", () => {
   it("keeps params on the onSuccess action form", () => {
@@ -778,5 +779,38 @@ describe("actionBinding helper", () => {
       expect(a.params).toEqual({ data: "test" });
       expect(a.onSuccess).toEqual({ navigate: "/done" });
     });
+  });
+});
+
+describe("confirmation text budget", () => {
+  it("charges literal confirmation text to the shared budget", () => {
+    const budget = new TextBudget({ maxStringLength: 64, maxTotalChars: 120 });
+    const binding: ActionBinding = {
+      action: "delete",
+      confirm: { title: "x".repeat(60), message: "y".repeat(60) },
+    };
+    const resolved = resolveAction(binding, {}, { textBudget: budget });
+    expect(resolved.confirm?.title).toBe("x".repeat(60));
+    expect(resolved.confirm?.message).toBe("y".repeat(60));
+    expect(budget.remainingChars).toBe(0);
+    expect(() => resolveAction(binding, {}, { textBudget: budget })).toThrow(
+      TextBudgetError,
+    );
+  });
+
+  it("charges confirmation labels that are not interpolated", () => {
+    const budget = new TextBudget({ maxStringLength: 64, maxTotalChars: 8 });
+    const binding: ActionBinding = {
+      action: "delete",
+      confirm: {
+        title: "a",
+        message: "b",
+        confirmLabel: "ccc",
+        cancelLabel: "dddd",
+      },
+    };
+    expect(() => resolveAction(binding, {}, { textBudget: budget })).toThrow(
+      /character budget/,
+    );
   });
 });
