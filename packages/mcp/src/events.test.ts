@@ -67,9 +67,9 @@ async function exerciseEventsRoutes(
   const discovered = client.getDiscoverResult();
   expect(discovered?.supportedVersions).toContain("2026-07-28");
   expect(discovered?.cacheScope).toBe("private");
-  expect(
-    discovered?.capabilities.extensions?.[EVENTS_EXTENSION_ID],
-  ).toBeDefined();
+  expect(discovered?.capabilities.extensions?.[EVENTS_EXTENSION_ID]).toEqual({
+    listChanged: false,
+  });
 
   const listed = (await client.request(
     { method: "events/list", params: {} },
@@ -482,12 +482,18 @@ describe("@json-render/mcp/events", () => {
     await hub.close();
   });
 
-  it("advertises the events extension capability on legacy initialize", async () => {
+  it("advertises listChanged: false even when local hub listChanged listeners are enabled", async () => {
     const hub = createEventHub({ listChanged: true });
+    let localChanges = 0;
+    hub.onListChanged(() => {
+      localChanges += 1;
+    });
+    hub.registerEvent({ name: "ping", description: "Ping" });
     const { client, close } = await createPair(hub);
     try {
+      expect(localChanges).toBe(1);
       expect(client.getServerCapabilities()?.extensions).toEqual({
-        [EVENTS_EXTENSION_ID]: { listChanged: true },
+        [EVENTS_EXTENSION_ID]: { listChanged: false },
       });
     } finally {
       await close();
@@ -495,7 +501,11 @@ describe("@json-render/mcp/events", () => {
   });
 
   it("serves discover and events routes through createMcpHandler on 2026-07-28", async () => {
-    const hub = createEventHub({ minHeartbeatMs: 20, defaultHeartbeatMs: 20 });
+    const hub = createEventHub({
+      listChanged: true,
+      minHeartbeatMs: 20,
+      defaultHeartbeatMs: 20,
+    });
     hub.registerEvent({
       name: "status.changed",
       description: "Status changed",

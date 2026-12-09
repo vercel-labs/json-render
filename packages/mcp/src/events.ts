@@ -68,7 +68,7 @@ export interface EventHubOptions {
   streamSendTimeoutMs?: number;
   /** Page size for `events/list`. Defaults to `64`. */
   pageSize?: number;
-  /** Whether the server advertises `listChanged` on the Events capability. */
+  /** Whether the hub invokes local `onListChanged` listeners when events change. `registerEventsExtension` always advertises `listChanged: false` because the SDK v2 subscription router does not forward extension list-changed notifications. */
   listChanged?: boolean;
 }
 
@@ -774,7 +774,7 @@ export function registerEventsExtension(
 ): void {
   server.server.registerCapabilities({
     extensions: {
-      [EVENTS_EXTENSION_ID]: { listChanged: hub.listChanged },
+      [EVENTS_EXTENSION_ID]: { listChanged: false },
     },
   });
   server.server.setRequestHandler(
