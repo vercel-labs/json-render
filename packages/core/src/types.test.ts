@@ -8,6 +8,7 @@ import {
   setByPath,
   addByPath,
   removeByPath,
+  parseArrayIndex,
   applySpecStreamPatch,
   applySpecPatch,
   nestedToFlat,
@@ -432,6 +433,228 @@ describe("path helpers on untrusted paths", () => {
     expect((obj.a as unknown[])[1]).toEqual([]);
     addByPath(obj, "/a/2", "end");
     expect(obj.a).toEqual([{}, [], "end"]);
+  });
+});
+
+describe("RFC 6902 array index grammar", () => {
+  const malformedArrayIndexes = [
+    "",
+    "00",
+    "01",
+    "007",
+    "1foo",
+    "foo",
+    "1.5",
+    "1.",
+    ".5",
+    "-1",
+    "-0",
+    "+1",
+    " 1",
+    "1 ",
+    "1e2",
+    "0x10",
+    "NaN",
+    "Infinity",
+    "9007199254740992",
+    "999999999999999999999999",
+  ];
+
+  it.each([
+    ["0", 0],
+    ["1", 1],
+    ["10", 10],
+    [String(Number.MAX_SAFE_INTEGER), Number.MAX_SAFE_INTEGER],
+  ] as const)("parses canonical index %j", (token, expected) => {
+    expect(parseArrayIndex(token)).toBe(expected);
+  });
+
+  it.each(malformedArrayIndexes)(
+    "rejects malformed index token %j",
+    (token) => {
+      expect(parseArrayIndex(token)).toBeUndefined();
+    },
+  );
+
+  it("does not parse the append token as an index", () => {
+    expect(parseArrayIndex("-")).toBeUndefined();
+  });
+
+  describe("getByPath", () => {
+    const data = { items: ["a", "b", "c"] };
+
+    it.each(malformedArrayIndexes)(
+      "returns undefined for malformed index %j",
+      (token) => {
+        expect(getByPath(data, `/items/${token}`)).toBeUndefined();
+      },
+    );
+
+    it("returns undefined for the append token", () => {
+      expect(getByPath(data, "/items/-")).toBeUndefined();
+    });
+
+    it("does not read numeric-looking array properties", () => {
+      const items: unknown[] = ["a", "b"];
+      (items as unknown as Record<string, unknown>)["01"] = "hidden";
+      expect(getByPath({ items }, "/items/01")).toBeUndefined();
+    });
+
+    it("reads canonical indexes including multi-digit indexes", () => {
+      const items = Array.from({ length: 11 }, (_, index) => `item-${index}`);
+      expect(getByPath({ items }, "/items/0")).toBe("item-0");
+      expect(getByPath({ items }, "/items/1")).toBe("item-1");
+      expect(getByPath({ items }, "/items/10")).toBe("item-10");
+    });
+  });
+
+  describe("setByPath", () => {
+    it.each(malformedArrayIndexes)("ignores malformed index %j", (token) => {
+      const data = { items: ["a", "b", "c"] };
+      setByPath(data, `/items/${token}`, "x");
+      expect(data.items).toEqual(["a", "b", "c"]);
+    });
+
+    it.each(["01", "1foo", "1.5", "-1", "+1", "9007199254740992"])(
+      "does not traverse malformed intermediate index %j",
+      (token) => {
+        const data = { items: [{ value: "a" }, { value: "b" }] };
+        setByPath(data, `/items/${token}/value`, "x");
+        expect(data.items).toEqual([{ value: "a" }, { value: "b" }]);
+      },
+    );
+
+    it("rejects the append token, which set does not support", () => {
+      const data = { items: ["a", "b"] };
+      setByPath(data, "/items/-", "x");
+      expect(data.items).toEqual(["a", "b"]);
+    });
+
+    it("sets values at canonical indexes", () => {
+      const data = { items: ["a", "b", "c"] };
+      setByPath(data, "/items/0", "A");
+      setByPath(data, "/items/1", "B");
+      expect(data.items).toEqual(["A", "B", "c"]);
+    });
+
+    it("sets a multi-digit index", () => {
+      const items = Array.from({ length: 11 }, (_, index) => index);
+      setByPath({ items }, "/items/10", "ten");
+      expect(items[10]).toBe("ten");
+      expect(items).toHaveLength(11);
+    });
+  });
+
+  describe("addByPath", () => {
+    it.each(malformedArrayIndexes)(
+      "ignores malformed insert index %j",
+      (token) => {
+        const data = { items: ["a", "b", "c"] };
+        addByPath(data, `/items/${token}`, "x");
+        expect(data.items).toEqual(["a", "b", "c"]);
+      },
+    );
+
+    it.each(["01", "1foo", "1.5", "-1", "+1", "9007199254740992"])(
+      "does not traverse malformed intermediate index %j",
+      (token) => {
+        const data = { items: [{ value: "a" }, { value: "b" }] };
+        addByPath(data, `/items/${token}/value`, "x");
+        expect(data.items).toEqual([{ value: "a" }, { value: "b" }]);
+      },
+    );
+
+    it("inserts at canonical indexes", () => {
+      const data = { items: ["b", "c"] };
+      addByPath(data, "/items/0", "a");
+      addByPath(data, "/items/1", "between");
+      expect(data.items).toEqual(["a", "between", "b", "c"]);
+    });
+
+    it("inserts at a multi-digit index", () => {
+      const items = Array.from({ length: 11 }, (_, index) => index);
+      addByPath({ items }, "/items/10", "ten");
+      expect(items[10]).toBe("ten");
+      expect(items).toHaveLength(12);
+    });
+
+    it("appends only with the RFC 6902 append token", () => {
+      const data = { items: ["a", "b"] };
+      addByPath(data, "/items/-", "c");
+      expect(data.items).toEqual(["a", "b", "c"]);
+    });
+
+    it("creates a missing array for a canonical index or append token", () => {
+      const indexed: Record<string, unknown> = {};
+      addByPath(indexed, "/items/0", "a");
+      expect(indexed.items).toEqual(["a"]);
+
+      const appended: Record<string, unknown> = {};
+      addByPath(appended, "/items/-", "a");
+      expect(appended.items).toEqual(["a"]);
+    });
+  });
+
+  describe("removeByPath", () => {
+    it.each(malformedArrayIndexes)("ignores malformed index %j", (token) => {
+      const data = { items: ["a", "b", "c"] };
+      removeByPath(data, `/items/${token}`);
+      expect(data.items).toEqual(["a", "b", "c"]);
+    });
+
+    it.each(["01", "1foo", "1.5", "-1", "+1", "9007199254740992"])(
+      "does not traverse malformed intermediate index %j",
+      (token) => {
+        const data = { items: [{ value: "a" }, { value: "b" }] };
+        removeByPath(data, `/items/${token}/value`);
+        expect(data.items).toEqual([{ value: "a" }, { value: "b" }]);
+      },
+    );
+
+    it("does not remove the append token", () => {
+      const data = { items: ["a", "b"] };
+      removeByPath(data, "/items/-");
+      expect(data.items).toEqual(["a", "b"]);
+    });
+
+    it("removes canonical indexes", () => {
+      const data = { items: ["a", "b", "c"] };
+      removeByPath(data, "/items/1");
+      expect(data.items).toEqual(["a", "c"]);
+    });
+
+    it("removes a multi-digit index", () => {
+      const items = Array.from({ length: 11 }, (_, index) => index);
+      removeByPath({ items }, "/items/10");
+      expect(items).toHaveLength(10);
+    });
+  });
+
+  describe("object member names", () => {
+    it.each(["0", "01", "1foo", "1.5", "-1", "+1", " 1"])(
+      "remains unrestricted for numeric-looking key %j",
+      (token) => {
+        expect(getByPath({ obj: { [token]: "v" } }, `/obj/${token}`)).toBe("v");
+
+        const forSet: Record<string, unknown> = { obj: {} };
+        setByPath(forSet, `/obj/${token}`, "set");
+        expect((forSet.obj as Record<string, unknown>)[token]).toBe("set");
+
+        const forAdd: Record<string, unknown> = { obj: {} };
+        addByPath(forAdd, `/obj/${token}`, "add");
+        expect((forAdd.obj as Record<string, unknown>)[token]).toBe("add");
+
+        const forRemove: Record<string, unknown> = { obj: { [token]: 1 } };
+        removeByPath(forRemove, `/obj/${token}`);
+        expect(forRemove.obj).toEqual({});
+      },
+    );
+
+    it("treats numeric tokens on the root object as member names", () => {
+      const data: Record<string, unknown> = {};
+      setByPath(data, "/0", "zero");
+      expect(data).toEqual({ "0": "zero" });
+    });
   });
 });
 

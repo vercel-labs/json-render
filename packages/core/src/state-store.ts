@@ -1,5 +1,6 @@
 import {
   getByPath,
+  parseArrayIndex,
   parseJsonPointer,
   type StateModel,
   type StateStore,
@@ -16,32 +17,47 @@ export function immutableSetByPath(
   value: unknown,
 ): StateModel {
   const segments = parseJsonPointer(path);
-  if (segments.length === 0) return root;
+  if (segments.length === 0 || segments.includes("__proto__")) return root;
 
   const result = { ...root };
   let current: Record<string, unknown> = result;
 
   for (let i = 0; i < segments.length - 1; i++) {
     const seg = segments[i]!;
-    const child = current[seg];
-    if (Array.isArray(child)) {
-      current[seg] = [...child];
-    } else if (child !== null && typeof child === "object") {
-      current[seg] = { ...(child as Record<string, unknown>) };
+    const nextSeg = segments[i + 1];
+    const nextIsArraySlot =
+      nextSeg !== undefined && parseArrayIndex(nextSeg) !== undefined;
+
+    if (Array.isArray(current)) {
+      const index = parseArrayIndex(seg);
+      if (index === undefined || index > current.length) return root;
+      const child = current[index];
+      if (Array.isArray(child)) {
+        current[index] = [...child];
+      } else if (child !== null && typeof child === "object") {
+        current[index] = { ...(child as Record<string, unknown>) };
+      } else {
+        current[index] = nextIsArraySlot ? [] : {};
+      }
+      current = current[index] as Record<string, unknown>;
     } else {
-      const nextSeg = segments[i + 1];
-      current[seg] = nextSeg !== undefined && /^\d+$/.test(nextSeg) ? [] : {};
+      const child = current[seg];
+      if (Array.isArray(child)) {
+        current[seg] = [...child];
+      } else if (child !== null && typeof child === "object") {
+        current[seg] = { ...(child as Record<string, unknown>) };
+      } else {
+        current[seg] = nextIsArraySlot ? [] : {};
+      }
+      current = current[seg] as Record<string, unknown>;
     }
-    current = current[seg] as Record<string, unknown>;
   }
 
   const lastSeg = segments[segments.length - 1]!;
   if (Array.isArray(current)) {
-    if (lastSeg === "-") {
-      (current as unknown[]).push(value);
-    } else {
-      (current as unknown[])[parseInt(lastSeg, 10)] = value;
-    }
+    const index = parseArrayIndex(lastSeg);
+    if (index === undefined || index > current.length) return root;
+    current[index] = value;
   } else {
     current[lastSeg] = value;
   }
@@ -73,7 +89,11 @@ export function createStateStore(initialState: StateModel = {}): StateStore {
 
     set(path: string, value: unknown): void {
       if (getByPath(state, path) === value) return;
-      state = immutableSetByPath(state, path, value);
+      const next = immutableSetByPath(state, path, value);
+      // A rejected path (for example a malformed array index) returns the same
+      // snapshot, so there is nothing to publish and no subscriber to notify.
+      if (next === state) return;
+      state = next;
       notify();
     },
 
@@ -82,8 +102,13 @@ export function createStateStore(initialState: StateModel = {}): StateStore {
       let next = state;
       for (const [path, value] of Object.entries(updates)) {
         if (getByPath(next, path) !== value) {
-          next = immutableSetByPath(next, path, value);
-          changed = true;
+          const updated = immutableSetByPath(next, path, value);
+          // Skip rejected paths that leave the snapshot identical, so a batch
+          // of only-rejected updates does not notify subscribers.
+          if (updated !== next) {
+            next = updated;
+            changed = true;
+          }
         }
       }
       if (!changed) return;
@@ -139,7 +164,11 @@ export function createStoreAdapter(config: StoreAdapterConfig): StateStore {
     set(path: string, value: unknown): void {
       const current = config.getSnapshot();
       if (getByPath(current, path) === value) return;
-      config.setSnapshot(immutableSetByPath(current, path, value));
+      const next = immutableSetByPath(current, path, value);
+      // A rejected path returns the identical snapshot; do not write it back or
+      // bounce the underlying store.
+      if (next === current) return;
+      config.setSnapshot(next);
     },
 
     update(updates: Record<string, unknown>): void {
@@ -147,8 +176,11 @@ export function createStoreAdapter(config: StoreAdapterConfig): StateStore {
       let changed = false;
       for (const [path, value] of Object.entries(updates)) {
         if (getByPath(next, path) !== value) {
-          next = immutableSetByPath(next, path, value);
-          changed = true;
+          const updated = immutableSetByPath(next, path, value);
+          if (updated !== next) {
+            next = updated;
+            changed = true;
+          }
         }
       }
       if (!changed) return;
