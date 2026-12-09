@@ -771,10 +771,11 @@ describe("@json-render/mcp/tasks", () => {
           taskSupport: "optional",
           taskStore: store,
         },
-        async () => {
+        async (args) => {
+          const keys = Object.keys(args);
           releaseFirst?.();
           await firstGate;
-          return { content: [{ type: "text", text: "done" }] };
+          return { content: [{ type: "text", text: `done:${keys.length}` }] };
         },
       );
       return server;
@@ -807,12 +808,12 @@ describe("@json-render/mcp/tasks", () => {
 
     unblockFirst?.();
     await expect(firstCall).resolves.toMatchObject({
-      content: [{ type: "text", text: "done" }],
+      content: [{ type: "text", text: "done:0" }],
     });
     await expect(
       client.callTool({ name: "slow_optional", arguments: {} }),
     ).resolves.toMatchObject({
-      content: [{ type: "text", text: "done" }],
+      content: [{ type: "text", text: "done:0" }],
     });
   });
 

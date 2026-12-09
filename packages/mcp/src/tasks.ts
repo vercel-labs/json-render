@@ -1104,14 +1104,14 @@ export function registerTaskTool<
   };
   if (zodSchema === undefined) {
     server.registerTool(name, config, async (ctx: ServerContext) =>
-      invoke(undefined, createSynchronousContext(ctx)),
+      invoke({}, createSynchronousContext(ctx)),
     );
   } else {
     server.registerTool(
       name,
       { ...config, inputSchema: zodSchema },
       async (args: unknown, ctx: ServerContext) =>
-        invoke(args, createSynchronousContext(ctx)),
+        invoke(args ?? {}, createSynchronousContext(ctx)),
     );
   }
   installToolCallMiddleware(server, binding);
