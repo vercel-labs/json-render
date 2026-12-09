@@ -1,22 +1,28 @@
 import { z } from "zod";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type {
-  CreateTaskOptions,
-  TaskStore,
-} from "@modelcontextprotocol/sdk/experimental/tasks";
 import {
-  ErrorCode,
-  McpError,
+  McpServer,
+  MissingRequiredClientCapabilityError,
+  ProtocolError,
+  ProtocolErrorCode,
   type CallToolResult,
-  type Request,
-  type RequestId,
+  type ClientCapabilities,
+  type JSONRPCRequest,
   type Result,
-  type Task,
-  type TaskStatus,
-} from "@modelcontextprotocol/sdk/types.js";
+  type ServerContext,
+  type ServerExtension,
+  type ServerExtensionContext,
+} from "@modelcontextprotocol/server";
 
-/** Extension identifier for SEP-2663 MCP Tasks. */
+/** Extension identifier for MCP Tasks (SEP-2663). */
 export const TASKS_EXTENSION_ID = "io.modelcontextprotocol/tasks";
+
+/** Task lifecycle status per the 2026-07-28 Tasks extension. */
+export type TaskStatus =
+  | "working"
+  | "input_required"
+  | "completed"
+  | "failed"
+  | "cancelled";
 
 /** Allowed task lifecycle transitions. Terminal states cannot transition. */
 export const TASK_TRANSITIONS: Record<TaskStatus, readonly TaskStatus[]> = {
@@ -38,9 +44,61 @@ export function isTerminalTaskStatus(status: TaskStatus): boolean {
   return TASK_TRANSITIONS[status].length === 0;
 }
 
+/** Task payload defined by the 2026-07-28 Tasks extension. */
+export interface Task {
+  taskId: string;
+  status: TaskStatus;
+  statusMessage?: string;
+  createdAt: string;
+  lastUpdatedAt: string;
+  ttlMs: number | null;
+  pollIntervalMs?: number;
+}
+
+/** JSON-RPC error carried by a failed task. */
+export interface TaskJsonRpcError {
+  code: number;
+  message: string;
+  data?: unknown;
+}
+
+export interface WorkingTask extends Task {
+  status: "working";
+}
+
+export interface InputRequiredTask extends Task {
+  status: "input_required";
+  inputRequests: Record<string, unknown>;
+}
+
+export interface CompletedTask extends Task {
+  status: "completed";
+  result: CallToolResult;
+}
+
+export interface FailedTask extends Task {
+  status: "failed";
+  error: TaskJsonRpcError;
+}
+
+export interface CancelledTask extends Task {
+  status: "cancelled";
+}
+
+/** The status-specific response shape returned by `tasks/get`. */
+export type DetailedTask =
+  | WorkingTask
+  | InputRequiredTask
+  | CompletedTask
+  | FailedTask
+  | CancelledTask;
+
+/** Model-facing result that creates a task instead of completing a call. */
+export type CreateTaskResult = Task & { resultType: "task" };
+
 /** Configuration for `createTaskStore`. */
 export interface TaskStoreOptions {
-  /** Default TTL in ms when the requestor omits `ttl`. Defaults to `300_000`. */
+  /** Default TTL in ms when the caller omits `ttlMs`. Defaults to `300_000`. */
   defaultTtlMs?: number;
   /** Minimum finite TTL in ms. Defaults to `1_000`. */
   minTtlMs?: number;
@@ -54,6 +112,12 @@ export interface TaskStoreOptions {
   pageSize?: number;
 }
 
+/** Options accepted by `ManagedTaskStore.createTask`. */
+export interface CreateTaskOptions {
+  ttlMs?: number | null;
+  pollIntervalMs?: number;
+}
+
 interface PendingInput {
   remaining: Record<string, unknown>;
   collected: Record<string, unknown>;
@@ -61,72 +125,153 @@ interface PendingInput {
   reject: (error: Error) => void;
 }
 
+type TaskEntryState =
+  | { status: "working" }
+  | { status: "input_required"; pendingInput: PendingInput }
+  | { status: "completed"; result: CallToolResult }
+  | { status: "failed"; error: TaskJsonRpcError }
+  | { status: "cancelled" };
+
 interface StoredTask {
-  task: Task;
+  taskId: string;
   sessionId?: string;
-  result?: Result;
+  createdAt: string;
+  lastUpdatedAt: string;
+  ttlMs: number | null;
+  pollIntervalMs?: number;
+  statusMessage?: string;
+  state: TaskEntryState;
   controller: AbortController;
-  pendingInput?: PendingInput;
   issuedInputKeys: Set<string>;
   timer?: ReturnType<typeof setTimeout>;
 }
 
-/** Task store implementing the MCP SDK `TaskStore` with explicit transitions, session isolation, abort propagation, and SEP-2663 input updates. */
-export interface ManagedTaskStore extends TaskStore {
-  /** Return the AbortSignal associated with a task, aborted when the task is cancelled or expires. */
+/** Task store that owns the explicit lifecycle state machine, TTL expiry, session isolation, abort propagation, and input updates. */
+export interface ManagedTaskStore {
+  /** Create a task in the `working` state and start its TTL timer. */
+  createTask(options?: CreateTaskOptions, sessionId?: string): Promise<Task>;
+  /** Return the status-specific task shape, or `null` when the task is unknown to the session. */
+  getTask(taskId: string, sessionId?: string): Promise<DetailedTask | null>;
+  /** Apply a status-only transition (`working` or `cancelled`). */
+  updateTaskStatus(
+    taskId: string,
+    status: TaskStatus,
+    statusMessage?: string,
+    sessionId?: string,
+  ): Promise<void>;
+  /** Finish a task with a `CallToolResult`, including `isError: true` results. */
+  completeTask(
+    taskId: string,
+    result: CallToolResult,
+    statusMessage?: string,
+    sessionId?: string,
+  ): Promise<void>;
+  /** Finish a task with a JSON-RPC error. */
+  failTask(
+    taskId: string,
+    error: TaskJsonRpcError,
+    statusMessage?: string,
+    sessionId?: string,
+  ): Promise<void>;
+  /** Page through tasks visible to a session. */
+  listTasks(
+    cursor?: string,
+    sessionId?: string,
+  ): Promise<{ tasks: DetailedTask[]; nextCursor?: string }>;
+  /** Return the AbortSignal for a task, aborted on cancellation or expiry. */
   getSignal(taskId: string): AbortSignal | undefined;
-  /** Return outstanding input requests when a task is in `input_required`. */
+  /** Return outstanding input requests while a task is `input_required`. */
   getInputRequests(
     taskId: string,
     sessionId?: string,
   ): Record<string, unknown> | undefined;
-  /** Transition a task to `input_required` and wait until all requests are answered via `submitInput` or the task is cancelled. */
+  /** Move a task to `input_required` and resolve once every request key is answered. */
   requestInput(
     taskId: string,
     requests: Record<string, unknown>,
     statusMessage?: string,
     sessionId?: string,
   ): Promise<Record<string, unknown>>;
-  /** Deliver client responses to an `input_required` task (for `tasks/update`); transitions back to `working` once all outstanding requests are answered. */
+  /** Accept partial or repeated input responses, ignoring keys that are no longer outstanding. */
   submitInput(
     taskId: string,
     responses: Record<string, unknown>,
     sessionId?: string,
   ): void;
-  /** Cancel a non-terminal task and abort its signal. */
+  /** Cancel a non-terminal task, abort its signal, and reject pending input. */
   cancelTask(
     taskId: string,
     reason?: string,
     sessionId?: string,
-  ): Promise<Task>;
-  /** Dispose all expiry timers and abort all active tasks. */
+  ): Promise<DetailedTask>;
+  /** Dispose timers and abort active tasks without leaving unhandled rejections. */
   cleanup(): void;
 }
 
+function now(): string {
+  return new Date().toISOString();
+}
+
 function unrefTimer(timer: ReturnType<typeof setTimeout>): void {
+  const candidate: unknown = timer;
   if (
-    typeof timer === "object" &&
-    timer !== null &&
-    "unref" in timer &&
-    typeof (timer as { unref?: unknown }).unref === "function"
+    typeof candidate === "object" &&
+    candidate !== null &&
+    "unref" in candidate &&
+    typeof candidate.unref === "function"
   ) {
-    (timer as { unref: () => void }).unref();
+    (candidate as { unref: () => void }).unref();
   }
 }
 
 function assertTransition(from: TaskStatus, to: TaskStatus): void {
   if (!TASK_TRANSITIONS[from].includes(to)) {
-    throw new McpError(
-      ErrorCode.InvalidParams,
+    throw new ProtocolError(
+      ProtocolErrorCode.InvalidParams,
       `Invalid task status transition: ${from} -> ${to}`,
     );
   }
 }
 
+function taskFields(entry: StoredTask): Omit<Task, "status"> {
+  return {
+    taskId: entry.taskId,
+    ...(entry.statusMessage === undefined
+      ? {}
+      : { statusMessage: entry.statusMessage }),
+    createdAt: entry.createdAt,
+    lastUpdatedAt: entry.lastUpdatedAt,
+    ttlMs: entry.ttlMs,
+    ...(entry.pollIntervalMs === undefined
+      ? {}
+      : { pollIntervalMs: entry.pollIntervalMs }),
+  };
+}
+
+function toDetailedTask(entry: StoredTask): DetailedTask {
+  const base = taskFields(entry);
+  switch (entry.state.status) {
+    case "working":
+      return { ...base, status: "working" };
+    case "input_required":
+      return {
+        ...base,
+        status: "input_required",
+        inputRequests: { ...entry.state.pendingInput.remaining },
+      };
+    case "completed":
+      return { ...base, status: "completed", result: entry.state.result };
+    case "failed":
+      return { ...base, status: "failed", error: entry.state.error };
+    case "cancelled":
+      return { ...base, status: "cancelled" };
+  }
+}
+
 /**
- * Create an in-memory MCP `TaskStore` backed by an explicit state machine with
- * bounded concurrency, TTL expiry, cooperative abort propagation, and
- * `input_required` pause/resume support.
+ * Create an in-memory task store backed by an explicit state machine with
+ * bounded concurrency, TTL expiry, cooperative cancellation, and input
+ * resume support.
  */
 export function createTaskStore(
   options: TaskStoreOptions = {},
@@ -147,114 +292,119 @@ export function createTaskStore(
     return Math.min(maxTtlMs, Math.max(minTtlMs, Math.trunc(ttl)));
   };
 
-  const rejectPendingInput = (entry: StoredTask, reason: string) => {
-    if (!entry.pendingInput) return;
-    const pending = entry.pendingInput;
-    entry.pendingInput = undefined;
-    pending.reject(new Error(reason));
-  };
-
-  const scheduleExpiry = (entry: StoredTask) => {
-    if (entry.timer) clearTimeout(entry.timer);
-    if (entry.task.ttl === null) return;
-    entry.timer = setTimeout(() => {
-      entries.delete(entry.task.taskId);
-      entry.controller.abort(new Error("Task expired"));
-      rejectPendingInput(entry, "Task expired");
-    }, entry.task.ttl);
-    unrefTimer(entry.timer);
-  };
-
   const matchesSession = (entry: StoredTask, sessionId?: string): boolean =>
     entry.sessionId === sessionId;
 
-  const snapshotTask = (entry: StoredTask): Task =>
-    entry.task.status === "input_required" && entry.pendingInput
-      ? ({
-          ...entry.task,
-          inputRequests: { ...entry.pendingInput.remaining },
-        } as Task)
-      : { ...entry.task };
-
   const requireEntry = (taskId: string, sessionId?: string): StoredTask => {
     const entry = entries.get(taskId);
-    if (!entry || !matchesSession(entry, sessionId)) {
-      throw new McpError(ErrorCode.InvalidParams, `Task not found: ${taskId}`);
+    if (entry === undefined || !matchesSession(entry, sessionId)) {
+      throw new ProtocolError(
+        ProtocolErrorCode.InvalidParams,
+        `Task not found: ${taskId}`,
+      );
     }
     return entry;
   };
 
-  const activeCount = () => {
+  const activeCount = (): number => {
     let count = 0;
     for (const entry of entries.values()) {
-      if (!isTerminalTaskStatus(entry.task.status)) count += 1;
+      if (!isTerminalTaskStatus(entry.state.status)) count += 1;
     }
     return count;
   };
 
-  const store: ManagedTaskStore = {
+  const expire = (entry: StoredTask): void => {
+    if (!isTerminalTaskStatus(entry.state.status)) {
+      if (entry.state.status === "input_required") {
+        entry.state.pendingInput.reject(new Error("Task expired"));
+      }
+      entry.state = { status: "cancelled" };
+      entry.lastUpdatedAt = now();
+    }
+    entry.controller.abort(new Error("Task expired"));
+  };
+
+  const scheduleExpiry = (entry: StoredTask): void => {
+    if (entry.timer !== undefined) clearTimeout(entry.timer);
+    entry.timer = undefined;
+    if (entry.ttlMs === null) return;
+    const timer = setTimeout(() => {
+      entry.timer = undefined;
+      expire(entry);
+      entries.delete(entry.taskId);
+    }, entry.ttlMs);
+    unrefTimer(timer);
+    entry.timer = timer;
+  };
+
+  const applyStatusMessage = (
+    entry: StoredTask,
+    statusMessage?: string,
+  ): void => {
+    if (statusMessage !== undefined) entry.statusMessage = statusMessage;
+  };
+
+  const transition = (
+    entry: StoredTask,
+    next: TaskEntryState,
+    statusMessage?: string,
+  ): void => {
+    assertTransition(entry.state.status, next.status);
+    applyStatusMessage(entry, statusMessage);
+    if (
+      isTerminalTaskStatus(next.status) &&
+      entry.state.status === "input_required"
+    ) {
+      entry.state.pendingInput.reject(
+        new Error(entry.statusMessage ?? `Task transitioned to ${next.status}`),
+      );
+    }
+    entry.state = next;
+    entry.lastUpdatedAt = now();
+    if (next.status === "cancelled") {
+      entry.controller.abort(
+        new Error(entry.statusMessage ?? "Task cancelled"),
+      );
+    }
+    if (isTerminalTaskStatus(next.status)) scheduleExpiry(entry);
+  };
+
+  return {
     async createTask(
-      taskParams: CreateTaskOptions,
-      _requestId: RequestId,
-      _request: Request,
+      taskOptions: CreateTaskOptions = {},
       sessionId?: string,
     ): Promise<Task> {
       if (activeCount() >= maxActiveTasks) {
-        throw new McpError(
-          ErrorCode.InternalError,
+        throw new ProtocolError(
+          ProtocolErrorCode.InternalError,
           `Active task limit reached (${maxActiveTasks})`,
         );
       }
-      const now = new Date().toISOString();
-      const task: Task = {
-        taskId: crypto.randomUUID(),
-        status: "working",
-        ttl: clampTtl(taskParams.ttl),
-        createdAt: now,
-        lastUpdatedAt: now,
-        pollInterval: taskParams.pollInterval ?? defaultPollIntervalMs,
-      };
+      const timestamp = now();
       const entry: StoredTask = {
-        task,
+        taskId: crypto.randomUUID(),
         sessionId,
+        createdAt: timestamp,
+        lastUpdatedAt: timestamp,
+        ttlMs: clampTtl(taskOptions.ttlMs),
+        pollIntervalMs: taskOptions.pollIntervalMs ?? defaultPollIntervalMs,
+        state: { status: "working" },
         controller: new AbortController(),
         issuedInputKeys: new Set(),
       };
-      entries.set(task.taskId, entry);
+      entries.set(entry.taskId, entry);
       scheduleExpiry(entry);
-      return { ...task };
+      return { ...taskFields(entry), status: "working" };
     },
 
-    async getTask(taskId: string, sessionId?: string): Promise<Task | null> {
-      const entry = entries.get(taskId);
-      if (!entry || !matchesSession(entry, sessionId)) return null;
-      return snapshotTask(entry);
-    },
-
-    async storeTaskResult(
+    async getTask(
       taskId: string,
-      status: "completed" | "failed",
-      result: Result,
       sessionId?: string,
-    ): Promise<void> {
-      const entry = requireEntry(taskId, sessionId);
-      assertTransition(entry.task.status, status);
-      entry.result = result;
-      entry.task.status = status;
-      entry.task.lastUpdatedAt = new Date().toISOString();
-      rejectPendingInput(entry, `Task transitioned to ${status}`);
-      scheduleExpiry(entry);
-    },
-
-    async getTaskResult(taskId: string, sessionId?: string): Promise<Result> {
-      const entry = requireEntry(taskId, sessionId);
-      if (!entry.result) {
-        throw new McpError(
-          ErrorCode.InvalidParams,
-          `Task ${taskId} has no stored result`,
-        );
-      }
-      return entry.result;
+    ): Promise<DetailedTask | null> {
+      const entry = entries.get(taskId);
+      if (entry === undefined || !matchesSession(entry, sessionId)) return null;
+      return toDetailedTask(entry);
     },
 
     async updateTaskStatus(
@@ -264,45 +414,85 @@ export function createTaskStore(
       sessionId?: string,
     ): Promise<void> {
       const entry = requireEntry(taskId, sessionId);
-      assertTransition(entry.task.status, status);
-      entry.task.status = status;
-      if (statusMessage !== undefined) entry.task.statusMessage = statusMessage;
-      entry.task.lastUpdatedAt = new Date().toISOString();
-      if (status === "cancelled") {
-        entry.controller.abort(new Error(statusMessage ?? "Task cancelled"));
+      switch (status) {
+        case "working":
+          if (entry.state.status === "input_required") {
+            throw new ProtocolError(
+              ProtocolErrorCode.InvalidParams,
+              `Use submitInput to resume task ${taskId} from input_required`,
+            );
+          }
+          transition(entry, { status }, statusMessage);
+          return;
+        case "cancelled":
+          transition(entry, { status }, statusMessage);
+          return;
+        case "input_required":
+          if (entry.state.status === "input_required") return;
+          throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            `Use requestInput to move task ${taskId} to input_required`,
+          );
+        case "completed":
+        case "failed":
+          throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            `Use ${status === "completed" ? "completeTask" : "failTask"} to finish task ${taskId}`,
+          );
       }
-      if (isTerminalTaskStatus(status)) {
-        rejectPendingInput(
-          entry,
-          statusMessage ?? `Task transitioned to ${status}`,
-        );
-        scheduleExpiry(entry);
-      }
+    },
+
+    async completeTask(
+      taskId: string,
+      result: CallToolResult,
+      statusMessage?: string,
+      sessionId?: string,
+    ): Promise<void> {
+      const entry = requireEntry(taskId, sessionId);
+      transition(entry, { status: "completed", result }, statusMessage);
+    },
+
+    async failTask(
+      taskId: string,
+      error: TaskJsonRpcError,
+      statusMessage?: string,
+      sessionId?: string,
+    ): Promise<void> {
+      const entry = requireEntry(taskId, sessionId);
+      transition(entry, { status: "failed", error }, statusMessage);
     },
 
     async listTasks(
       cursor?: string,
       sessionId?: string,
-    ): Promise<{ tasks: Task[]; nextCursor?: string }> {
-      const ids = [...entries.entries()]
-        .filter(([, entry]) => matchesSession(entry, sessionId))
-        .map(([id]) => id);
+    ): Promise<{ tasks: DetailedTask[]; nextCursor?: string }> {
+      const ids = [...entries.values()]
+        .filter((entry) => matchesSession(entry, sessionId))
+        .map((entry) => entry.taskId);
       let start = 0;
       if (cursor !== undefined) {
         const index = ids.indexOf(cursor);
         if (index === -1) {
-          throw new McpError(
-            ErrorCode.InvalidParams,
+          throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
             `Invalid cursor: ${cursor}`,
           );
         }
         start = index + 1;
       }
       const pageIds = ids.slice(start, start + pageSize);
-      const tasks = pageIds.map((id) => snapshotTask(entries.get(id)!));
+      const tasks = pageIds.map((id) =>
+        toDetailedTask(requireEntry(id, sessionId)),
+      );
+      const lastId = pageIds[pageIds.length - 1];
       const nextCursor =
-        start + pageSize < ids.length ? pageIds[pageIds.length - 1] : undefined;
-      return { tasks, nextCursor };
+        lastId !== undefined && start + pageSize < ids.length
+          ? lastId
+          : undefined;
+      return {
+        tasks,
+        ...(nextCursor === undefined ? {} : { nextCursor }),
+      };
     },
 
     getSignal(taskId: string): AbortSignal | undefined {
@@ -314,48 +504,70 @@ export function createTaskStore(
       sessionId?: string,
     ): Record<string, unknown> | undefined {
       const entry = entries.get(taskId);
-      if (!entry || !matchesSession(entry, sessionId) || !entry.pendingInput) {
+      if (
+        entry === undefined ||
+        !matchesSession(entry, sessionId) ||
+        entry.state.status !== "input_required"
+      ) {
         return undefined;
       }
-      return { ...entry.pendingInput.remaining };
+      return { ...entry.state.pendingInput.remaining };
     },
 
-    async requestInput(
+    requestInput(
       taskId: string,
       requests: Record<string, unknown>,
       statusMessage?: string,
       sessionId?: string,
     ): Promise<Record<string, unknown>> {
-      const entry = requireEntry(taskId, sessionId);
-      assertTransition(entry.task.status, "input_required");
-      if (entry.pendingInput) {
-        throw new McpError(
-          ErrorCode.InvalidParams,
-          `Task ${taskId} already has pending input requests`,
-        );
-      }
-      const keys = Object.keys(requests);
-      if (keys.length === 0) return {};
-      for (const key of keys) {
-        if (entry.issuedInputKeys.has(key)) {
-          throw new McpError(
-            ErrorCode.InvalidParams,
-            `Duplicate input request key "${key}" for task ${taskId}`,
+      try {
+        const entry = requireEntry(taskId, sessionId);
+        if (entry.state.status === "input_required") {
+          throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            `Task ${taskId} already has pending input requests`,
           );
         }
-        entry.issuedInputKeys.add(key);
-      }
-      entry.task.status = "input_required";
-      if (statusMessage !== undefined) entry.task.statusMessage = statusMessage;
-      entry.task.lastUpdatedAt = new Date().toISOString();
-      return new Promise<Record<string, unknown>>((resolve, reject) => {
-        entry.pendingInput = {
-          remaining: { ...requests },
-          collected: {},
-          resolve,
-          reject,
+        assertTransition(entry.state.status, "input_required");
+        const keys = Object.keys(requests);
+        if (keys.length === 0) return Promise.resolve({});
+        for (const key of keys) {
+          if (entry.issuedInputKeys.has(key)) {
+            throw new ProtocolError(
+              ProtocolErrorCode.InvalidParams,
+              `Duplicate input request key "${key}" for task ${taskId}`,
+            );
+          }
+        }
+        for (const key of keys) entry.issuedInputKeys.add(key);
+        let resolvePending: (
+          responses: Record<string, unknown>,
+        ) => void = () => {};
+        let rejectPending: (error: Error) => void = () => {};
+        const pending = new Promise<Record<string, unknown>>(
+          (resolve, reject) => {
+            resolvePending = resolve;
+            rejectPending = reject;
+          },
+        );
+        pending.catch(() => {});
+        applyStatusMessage(entry, statusMessage);
+        entry.state = {
+          status: "input_required",
+          pendingInput: {
+            remaining: { ...requests },
+            collected: {},
+            resolve: resolvePending,
+            reject: rejectPending,
+          },
         };
-      });
+        entry.lastUpdatedAt = now();
+        return pending;
+      } catch (error) {
+        const rejected = Promise.reject(error);
+        rejected.catch(() => {});
+        return rejected;
+      }
     },
 
     submitInput(
@@ -364,13 +576,8 @@ export function createTaskStore(
       sessionId?: string,
     ): void {
       const entry = requireEntry(taskId, sessionId);
-      if (entry.task.status !== "input_required" || !entry.pendingInput) {
-        throw new McpError(
-          ErrorCode.InvalidParams,
-          `Task ${taskId} is not awaiting input`,
-        );
-      }
-      const pending = entry.pendingInput;
+      if (entry.state.status !== "input_required") return;
+      const pending = entry.state.pendingInput;
       let matched = false;
       for (const key of Object.keys(pending.remaining)) {
         if (Object.prototype.hasOwnProperty.call(responses, key)) {
@@ -380,10 +587,9 @@ export function createTaskStore(
         }
       }
       if (!matched) return;
-      entry.task.lastUpdatedAt = new Date().toISOString();
+      entry.lastUpdatedAt = now();
       if (Object.keys(pending.remaining).length > 0) return;
-      entry.pendingInput = undefined;
-      entry.task.status = "working";
+      transition(entry, { status: "working" });
       pending.resolve({ ...pending.collected });
     },
 
@@ -391,61 +597,29 @@ export function createTaskStore(
       taskId: string,
       reason?: string,
       sessionId?: string,
-    ): Promise<Task> {
-      await store.updateTaskStatus(
-        taskId,
-        "cancelled",
-        reason ?? "Task cancelled",
-        sessionId,
-      );
-      return snapshotTask(requireEntry(taskId, sessionId));
+    ): Promise<DetailedTask> {
+      const entry = requireEntry(taskId, sessionId);
+      transition(entry, { status: "cancelled" }, reason ?? "Task cancelled");
+      return toDetailedTask(entry);
     },
 
     cleanup(): void {
       for (const entry of entries.values()) {
-        if (entry.timer) clearTimeout(entry.timer);
-        if (!isTerminalTaskStatus(entry.task.status)) {
+        if (entry.timer !== undefined) clearTimeout(entry.timer);
+        entry.timer = undefined;
+        if (entry.state.status === "input_required") {
+          entry.state.pendingInput.reject(new Error("Task store closed"));
+        }
+        if (!isTerminalTaskStatus(entry.state.status)) {
           entry.controller.abort(new Error("Task store closed"));
-          entry.pendingInput?.reject(new Error("Task store closed"));
         }
       }
       entries.clear();
     },
   };
-
-  return store;
 }
 
-const TasksUpdateRequestSchema = z.object({
-  method: z.literal("tasks/update"),
-  params: z.object({
-    taskId: z.string(),
-    inputResponses: z.record(z.string(), z.unknown()),
-  }),
-});
-
-/**
- * Register a SEP-2663 `tasks/update` request handler on an `McpServer` so
- * clients can deliver responses to `input_required` tasks.
- */
-export function registerTasksUpdateHandler(
-  server: McpServer,
-  taskStore: ManagedTaskStore,
-): void {
-  server.server.setRequestHandler(
-    TasksUpdateRequestSchema,
-    async (request, extra) => {
-      taskStore.submitInput(
-        request.params.taskId,
-        request.params.inputResponses,
-        extra.sessionId,
-      );
-      return { resultType: "complete" };
-    },
-  );
-}
-
-/** Context passed to a background task tool runner. */
+/** Context passed to a background task runner. */
 export interface TaskExecutionContext {
   taskId: string;
   signal: AbortSignal;
@@ -456,78 +630,407 @@ export interface TaskExecutionContext {
   ) => Promise<Record<string, unknown>>;
 }
 
+type TaskToolInputSchema =
+  | Record<string, z.ZodType>
+  | z.ZodObject<z.ZodRawShape>;
+
 /** Options for `registerTaskTool`. */
 export interface RegisterTaskToolOptions<
-  TShape extends Record<string, z.ZodType> | undefined = undefined,
+  TShape extends TaskToolInputSchema | undefined = undefined,
 > {
   title?: string;
   description?: string;
   inputSchema?: TShape;
   taskSupport?: "optional" | "required";
-  ttl?: number | null;
-  pollInterval?: number;
+  ttlMs?: number | null;
+  pollIntervalMs?: number;
   taskStore?: ManagedTaskStore;
 }
 
-function isManagedTaskStore(store: unknown): store is ManagedTaskStore {
+type TaskToolArguments<TShape> = TShape extends z.ZodType
+  ? z.output<TShape>
+  : TShape extends Record<string, z.ZodType>
+    ? { [K in keyof TShape]: z.output<TShape[K]> }
+    : Record<string, never>;
+
+function normalizeInputSchema(
+  schema: TaskToolInputSchema | undefined,
+): z.ZodObject<z.ZodRawShape> | undefined {
+  if (schema === undefined) return undefined;
+  return schema instanceof z.ZodObject ? schema : z.object(schema);
+}
+
+interface RegisteredTaskTool {
+  name: string;
+  taskSupport: "optional" | "required";
+  ttlMs?: number | null;
+  pollIntervalMs?: number;
+  inputSchema?: z.ZodObject<z.ZodRawShape>;
+  run: (
+    args: unknown,
+    context: TaskExecutionContext,
+  ) => Promise<CallToolResult>;
+}
+
+interface ServerTasksBinding {
+  store: ManagedTaskStore;
+  tools: Map<string, RegisteredTaskTool>;
+  initialized: boolean;
+}
+
+const serverTasksBindings = new WeakMap<McpServer, ServerTasksBinding>();
+
+const CLIENT_CAPABILITIES_META_KEY =
+  "io.modelcontextprotocol/clientCapabilities";
+
+const TasksGetParams = z.object({ taskId: z.string() });
+const TasksUpdateParams = z.object({ taskId: z.string() });
+const TasksCancelParams = z.object({ taskId: z.string() });
+const ToolCallParams = z.object({
+  name: z.string(),
+  arguments: z.record(z.string(), z.unknown()).optional(),
+});
+
+type TasksRequestNext = (
+  request: JSONRPCRequest,
+  ctx: ServerContext,
+) => Promise<Result>;
+
+type TasksMiddleware = (
+  request: JSONRPCRequest,
+  ctx: ServerContext,
+  next: TasksRequestNext,
+) => Promise<Result>;
+
+function isClientCapabilities(value: unknown): value is ClientCapabilities {
+  return typeof value === "object" && value !== null;
+}
+
+function readEnvelopeCapabilities(
+  envelope: object,
+): ClientCapabilities | undefined {
+  const value = (envelope as Record<string, unknown>)[
+    CLIENT_CAPABILITIES_META_KEY
+  ];
+  return isClientCapabilities(value) ? value : undefined;
+}
+
+function clientCapabilitiesFor(
+  server: McpServer,
+  ctx: ServerContext,
+): ClientCapabilities | undefined {
+  if (ctx.mcpReq.envelope !== undefined) {
+    return readEnvelopeCapabilities(ctx.mcpReq.envelope);
+  }
+  return server.server.getClientCapabilities();
+}
+
+function supportsTasks(server: McpServer, ctx: ServerContext): boolean {
   return (
-    typeof store === "object" &&
-    store !== null &&
-    typeof (store as ManagedTaskStore).getSignal === "function" &&
-    typeof (store as ManagedTaskStore).requestInput === "function"
+    clientCapabilitiesFor(server, ctx)?.extensions?.[TASKS_EXTENSION_ID] !==
+    undefined
   );
 }
 
-const externalTaskControllers = new WeakMap<
-  TaskStore,
-  Map<string, AbortController>
->();
-
-function trackExternalTaskStore(
-  store: TaskStore,
-): Map<string, AbortController> {
-  const existing = externalTaskControllers.get(store);
-  if (existing) return existing;
-  const controllers = new Map<string, AbortController>();
-  externalTaskControllers.set(store, controllers);
-  const originalUpdate = store.updateTaskStatus.bind(store);
-  store.updateTaskStatus = async (taskId, status, statusMessage, sessionId) => {
-    await originalUpdate(taskId, status, statusMessage, sessionId);
-    if (status === "cancelled") {
-      const controller = controllers.get(taskId);
-      if (controller) {
-        controllers.delete(taskId);
-        controller.abort(new Error(statusMessage ?? "Task cancelled"));
-      }
-    }
-  };
-  return controllers;
+function missingTasksCapability(): MissingRequiredClientCapabilityError {
+  return new MissingRequiredClientCapabilityError({
+    requiredCapabilities: { extensions: { [TASKS_EXTENSION_ID]: {} } },
+  });
 }
 
-function getServerTaskStore(server: McpServer): TaskStore | undefined {
-  const candidate = (server.server as unknown as { _taskStore?: unknown })
-    ._taskStore;
-  return typeof candidate === "object" &&
-    candidate !== null &&
-    typeof (candidate as TaskStore).updateTaskStatus === "function"
-    ? (candidate as TaskStore)
-    : undefined;
+function requireTasksCapability(server: McpServer, ctx: ServerContext): void {
+  if (!supportsTasks(server, ctx)) throw missingTasksCapability();
 }
 
 /**
- * Register a task-capable tool on any `McpServer` with automatic task creation,
- * status updates, cancellation propagation, and terminal-state error handling.
+ * Build the `tasks/get`, `tasks/update`, and `tasks/cancel` handlers. The SDK
+ * lifts `inputResponses` out of request params, so `tasks/update` reads them
+ * from `ctx.mcpReq.inputResponses`.
+ */
+function createTasksRequestHandlers(
+  server: McpServer,
+  store: ManagedTaskStore,
+) {
+  return {
+    async get(params: { taskId: string }, ctx: ServerContext): Promise<Result> {
+      requireTasksCapability(server, ctx);
+      const task = await store.getTask(params.taskId, ctx.sessionId);
+      if (task === null) {
+        throw new ProtocolError(
+          ProtocolErrorCode.InvalidParams,
+          `Task not found: ${params.taskId}`,
+        );
+      }
+      return { ...task };
+    },
+    async update(
+      params: { taskId: string },
+      ctx: ServerContext,
+    ): Promise<Result> {
+      requireTasksCapability(server, ctx);
+      const task = await store.getTask(params.taskId, ctx.sessionId);
+      if (task === null) {
+        throw new ProtocolError(
+          ProtocolErrorCode.InvalidParams,
+          `Task not found: ${params.taskId}`,
+        );
+      }
+      if (task.status === "input_required") {
+        store.submitInput(
+          params.taskId,
+          ctx.mcpReq.inputResponses ?? {},
+          ctx.sessionId,
+        );
+      }
+      return {};
+    },
+    async cancel(
+      params: { taskId: string },
+      ctx: ServerContext,
+    ): Promise<Result> {
+      requireTasksCapability(server, ctx);
+      const task = await store.getTask(params.taskId, ctx.sessionId);
+      if (task === null) {
+        throw new ProtocolError(
+          ProtocolErrorCode.InvalidParams,
+          `Task not found: ${params.taskId}`,
+        );
+      }
+      if (!isTerminalTaskStatus(task.status)) {
+        await store.cancelTask(params.taskId, undefined, ctx.sessionId);
+      }
+      return {};
+    },
+  };
+}
+
+function startTaskRun(
+  store: ManagedTaskStore,
+  tool: RegisteredTaskTool,
+  task: Task,
+  args: unknown,
+  sessionId: string | undefined,
+): void {
+  const signal = store.getSignal(task.taskId) ?? new AbortController().signal;
+  const context: TaskExecutionContext = {
+    taskId: task.taskId,
+    signal,
+    updateStatus: (statusMessage) =>
+      store.updateTaskStatus(task.taskId, "working", statusMessage, sessionId),
+    requestInput: (requests, statusMessage) =>
+      store.requestInput(task.taskId, requests, statusMessage, sessionId),
+  };
+  void (async () => {
+    let result: CallToolResult;
+    try {
+      result = await tool.run(args, context);
+    } catch (error) {
+      await settleTaskFailure(
+        store,
+        task.taskId,
+        sessionId,
+        error,
+        signal.aborted,
+      );
+      return;
+    }
+    const current = await store.getTask(task.taskId, sessionId);
+    if (current === null || isTerminalTaskStatus(current.status)) return;
+    await store
+      .completeTask(task.taskId, result, undefined, sessionId)
+      .catch(() => {});
+  })();
+}
+
+async function settleTaskFailure(
+  store: ManagedTaskStore,
+  taskId: string,
+  sessionId: string | undefined,
+  error: unknown,
+  aborted: boolean,
+): Promise<void> {
+  const current = await store.getTask(taskId, sessionId);
+  if (current === null || isTerminalTaskStatus(current.status)) return;
+  if (aborted) {
+    await store.cancelTask(taskId, "Task cancelled", sessionId).catch(() => {});
+    return;
+  }
+  if (error instanceof ProtocolError) {
+    await store
+      .failTask(
+        taskId,
+        {
+          code: error.code,
+          message: error.message,
+          ...(error.data === undefined ? {} : { data: error.data }),
+        },
+        error.message,
+        sessionId,
+      )
+      .catch(() => {});
+    return;
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  await store
+    .failTask(
+      taskId,
+      { code: ProtocolErrorCode.InternalError, message },
+      message,
+      sessionId,
+    )
+    .catch(() => {});
+}
+
+async function parseTaskArguments(
+  schema: z.ZodObject<z.ZodRawShape> | undefined,
+  args: Record<string, unknown> | undefined,
+): Promise<{ ok: true; value: unknown } | { ok: false; message: string }> {
+  if (schema === undefined) return { ok: true, value: args ?? {} };
+  const parsed = await schema.safeParseAsync(args ?? {});
+  if (!parsed.success) {
+    return {
+      ok: false,
+      message: parsed.error.issues.map((issue) => issue.message).join(", "),
+    };
+  }
+  return { ok: true, value: parsed.data };
+}
+
+function createTasksMiddleware(
+  server: McpServer,
+  binding: ServerTasksBinding,
+): TasksMiddleware {
+  return async (request, ctx, next) => {
+    const call = ToolCallParams.safeParse(request.params ?? {});
+    if (!call.success) return next(request, ctx);
+    const tool = binding.tools.get(call.data.name);
+    if (tool === undefined) return next(request, ctx);
+    if (!supportsTasks(server, ctx)) {
+      if (tool.taskSupport === "required") throw missingTasksCapability();
+      return next(request, ctx);
+    }
+    const parsed = await parseTaskArguments(
+      tool.inputSchema,
+      call.data.arguments,
+    );
+    if (!parsed.ok) {
+      return {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: `Input validation error: Invalid arguments for tool ${tool.name}: ${parsed.message}`,
+          },
+        ],
+      };
+    }
+    const task = await binding.store.createTask(
+      { ttlMs: tool.ttlMs, pollIntervalMs: tool.pollIntervalMs },
+      ctx.sessionId,
+    );
+    startTaskRun(binding.store, tool, task, parsed.value, ctx.sessionId);
+    return { resultType: "task", ...task };
+  };
+}
+
+function ensureBinding(
+  server: McpServer,
+  store: ManagedTaskStore,
+): ServerTasksBinding {
+  const existing = serverTasksBindings.get(server);
+  if (existing !== undefined) {
+    if (existing.store !== store) {
+      throw new Error("MCP server is already bound to a different task store");
+    }
+    return existing;
+  }
+  const binding: ServerTasksBinding = {
+    store,
+    tools: new Map(),
+    initialized: false,
+  };
+  serverTasksBindings.set(server, binding);
+  return binding;
+}
+
+type TasksRouteTarget = Pick<
+  ServerExtensionContext,
+  "setRequestHandler" | "use"
+>;
+
+function installTasksSurface(
+  server: McpServer,
+  binding: ServerTasksBinding,
+  extCtx?: ServerExtensionContext,
+): void {
+  if (binding.initialized) return;
+  if (
+    extCtx === undefined &&
+    server.server.getCapabilities().extensions?.[TASKS_EXTENSION_ID] ===
+      undefined
+  ) {
+    server.server.registerCapabilities({
+      extensions: { [TASKS_EXTENSION_ID]: {} },
+    });
+  }
+  const handlers = createTasksRequestHandlers(server, binding.store);
+  const middleware = createTasksMiddleware(server, binding);
+  const target: TasksRouteTarget = extCtx ?? server.server;
+  target.setRequestHandler(
+    "tasks/get",
+    { params: TasksGetParams },
+    handlers.get,
+  );
+  target.setRequestHandler(
+    "tasks/update",
+    { params: TasksUpdateParams },
+    handlers.update,
+  );
+  target.setRequestHandler(
+    "tasks/cancel",
+    { params: TasksCancelParams },
+    handlers.cancel,
+  );
+  target.use("tools/call", middleware);
+  binding.initialized = true;
+}
+
+/** Create a native SDK extension that advertises the Tasks capability and wires the store. */
+export function createTasksExtension(
+  taskStore: ManagedTaskStore,
+): ServerExtension {
+  return {
+    id: TASKS_EXTENSION_ID,
+    setup(extCtx) {
+      extCtx.capability({});
+      const binding = ensureBinding(extCtx.mcp, taskStore);
+      installTasksSurface(extCtx.mcp, binding, extCtx);
+    },
+  };
+}
+
+/** Advertise the Tasks capability and register its handlers and tool middleware on a server. */
+export function registerTasksExtension(
+  server: McpServer,
+  taskStore: ManagedTaskStore,
+): void {
+  const binding = ensureBinding(server, taskStore);
+  installTasksSurface(server, binding);
+}
+
+/**
+ * Register a task-capable tool. Calls run as durable tasks when the client
+ * advertises the Tasks extension, and run synchronously otherwise unless
+ * `taskSupport` is `"required"`.
  */
 export function registerTaskTool<
-  TShape extends Record<string, z.ZodType> | undefined = undefined,
+  TShape extends TaskToolInputSchema | undefined = undefined,
 >(
   server: McpServer,
   name: string,
   options: RegisterTaskToolOptions<TShape>,
   run: (
-    args: TShape extends Record<string, z.ZodType>
-      ? { [K in keyof TShape]: z.output<TShape[K]> }
-      : Record<string, never>,
+    args: TaskToolArguments<TShape>,
     context: TaskExecutionContext,
   ) => Promise<CallToolResult>,
 ): void {
@@ -536,200 +1039,59 @@ export function registerTaskTool<
     description,
     inputSchema,
     taskSupport = "optional",
-    ttl,
-    pollInterval,
-    taskStore: explicitStore,
+    ttlMs,
+    pollIntervalMs,
+    taskStore,
   } = options;
-  const serverStore = getServerTaskStore(server);
-  const managedStore =
-    explicitStore ??
-    (isManagedTaskStore(serverStore) ? serverStore : undefined);
-  const externalControllers =
-    !managedStore && serverStore
-      ? trackExternalTaskStore(serverStore)
-      : undefined;
+  const store =
+    taskStore ?? serverTasksBindings.get(server)?.store ?? createTaskStore();
+  const binding = ensureBinding(server, store);
+  installTasksSurface(server, binding);
 
-  const handler = {
-    async createTask(
-      argsOrExtra: unknown,
-      maybeExtra?: unknown,
-    ): Promise<{ task: Task }> {
-      const hasArgs = inputSchema !== undefined;
-      const args = (hasArgs ? argsOrExtra : {}) as never;
-      const extra = (hasArgs ? maybeExtra : argsOrExtra) as {
-        taskStore: {
-          createTask(p: CreateTaskOptions): Promise<Task>;
-          updateTaskStatus(
-            id: string,
-            s: TaskStatus,
-            msg?: string,
-          ): Promise<void>;
-          storeTaskResult(
-            id: string,
-            s: "completed" | "failed",
-            r: Result,
-          ): Promise<void>;
-          getTask(id: string): Promise<Task | null>;
-        };
-        taskRequestedTtl?: number | null;
-        sessionId?: string;
-        signal: AbortSignal;
-      };
+  const zodSchema = normalizeInputSchema(inputSchema);
 
-      const task = await extra.taskStore.createTask({
-        ttl: extra.taskRequestedTtl ?? ttl,
-        pollInterval,
-      });
-      const managedSignal = managedStore?.getSignal(task.taskId);
-      const runController = new AbortController();
-      let cancelWatcher: ReturnType<typeof setInterval> | undefined;
-      const forwardAbort = (source: AbortSignal) => {
-        if (!runController.signal.aborted) {
-          runController.abort(source.reason ?? new Error("Task cancelled"));
-        }
-      };
-      const onRequestAbort = () => {
-        forwardAbort(extra.signal);
-        void extra.taskStore
-          .updateTaskStatus(task.taskId, "cancelled", "Request cancelled")
-          .catch(() => {});
-      };
-      if (extra.signal.aborted) {
-        onRequestAbort();
-      } else {
-        extra.signal.addEventListener("abort", onRequestAbort, { once: true });
-      }
-      const onManagedAbort = () => {
-        if (managedSignal) forwardAbort(managedSignal);
-      };
-      if (managedSignal) {
-        if (managedSignal.aborted) {
-          onManagedAbort();
-        } else {
-          managedSignal.addEventListener("abort", onManagedAbort, {
-            once: true,
-          });
-        }
-      } else if (externalControllers) {
-        externalControllers.set(task.taskId, runController);
-      } else {
-        const intervalMs = Math.max(
-          20,
-          Math.min(task.pollInterval ?? 1_000, 100),
-        );
-        cancelWatcher = setInterval(() => {
-          void extra.taskStore
-            .getTask(task.taskId)
-            .then((current) => {
-              if (!current || current.status === "cancelled") {
-                runController.abort(
-                  new Error(current?.statusMessage ?? "Task cancelled"),
-                );
-              }
-            })
-            .catch(() => {});
-        }, intervalMs);
-        unrefTimer(cancelWatcher as unknown as ReturnType<typeof setTimeout>);
-      }
-      const signal = runController.signal;
-      const context: TaskExecutionContext = {
-        taskId: task.taskId,
-        signal,
-        updateStatus: (msg) =>
-          extra.taskStore.updateTaskStatus(task.taskId, "working", msg),
-        requestInput: async (requests, msg) => {
-          if (!managedStore) {
-            throw new McpError(
-              ErrorCode.InternalError,
-              "requestInput requires a ManagedTaskStore",
-            );
-          }
-          const responses = await managedStore.requestInput(
-            task.taskId,
-            requests,
-            msg,
-            extra.sessionId,
-          );
-          await extra.taskStore
-            .updateTaskStatus(task.taskId, "working", msg)
-            .catch(() => {});
-          return responses;
-        },
-      };
+  const invoke = (
+    args: unknown,
+    context: TaskExecutionContext,
+  ): Promise<CallToolResult> => run(args as TaskToolArguments<TShape>, context);
 
-      void (async () => {
-        try {
-          const result = await run(args, context);
-          const current = await extra.taskStore
-            .getTask(task.taskId)
-            .catch(() => null);
-          if (!current || isTerminalTaskStatus(current.status)) return;
-          await extra.taskStore
-            .storeTaskResult(task.taskId, "completed", result)
-            .catch(() => {});
-        } catch (error) {
-          const current = await extra.taskStore
-            .getTask(task.taskId)
-            .catch(() => null);
-          if (!current || isTerminalTaskStatus(current.status)) return;
-          if (signal.aborted) {
-            await extra.taskStore
-              .updateTaskStatus(task.taskId, "cancelled", "Task cancelled")
-              .catch(() => {});
-            return;
-          }
-          const message =
-            error instanceof Error ? error.message : String(error);
-          await extra.taskStore
-            .storeTaskResult(task.taskId, "failed", {
-              content: [{ type: "text", text: message }],
-              isError: true,
-            })
-            .catch(() => {});
-        } finally {
-          extra.signal.removeEventListener("abort", onRequestAbort);
-          managedSignal?.removeEventListener("abort", onManagedAbort);
-          if (cancelWatcher) clearInterval(cancelWatcher);
-          externalControllers?.delete(task.taskId);
-        }
-      })();
+  binding.tools.set(name, {
+    name,
+    taskSupport,
+    ttlMs,
+    pollIntervalMs,
+    inputSchema: zodSchema,
+    run: invoke,
+  });
 
-      return { task };
-    },
-    async getTask(argsOrExtra: unknown, maybeExtra?: unknown) {
-      const extra = (inputSchema !== undefined ? maybeExtra : argsOrExtra) as {
-        taskId: string;
-        taskStore: { getTask(id: string): Promise<Task | null> };
-      };
-      const task = await extra.taskStore.getTask(extra.taskId);
-      if (!task) {
-        throw new McpError(
-          ErrorCode.InvalidParams,
-          `Task not found: ${extra.taskId}`,
-        );
-      }
-      return task;
-    },
-    async getTaskResult(argsOrExtra: unknown, maybeExtra?: unknown) {
-      const extra = (inputSchema !== undefined ? maybeExtra : argsOrExtra) as {
-        taskId: string;
-        taskStore: { getTaskResult(id: string): Promise<Result> };
-      };
-      return (await extra.taskStore.getTaskResult(
-        extra.taskId,
-      )) as CallToolResult;
+  const config = {
+    ...(title === undefined ? {} : { title }),
+    ...(description === undefined ? {} : { description }),
+  };
+  if (zodSchema === undefined) {
+    server.registerTool(name, config, async (ctx: ServerContext) =>
+      invoke(undefined, createSynchronousContext(ctx)),
+    );
+    return;
+  }
+  server.registerTool(
+    name,
+    { ...config, inputSchema: zodSchema },
+    async (args: unknown, ctx: ServerContext) =>
+      invoke(args, createSynchronousContext(ctx)),
+  );
+}
+
+function createSynchronousContext(ctx: ServerContext): TaskExecutionContext {
+  return {
+    taskId: "",
+    signal: ctx.mcpReq.signal,
+    updateStatus: async () => {},
+    requestInput: async () => {
+      throw new ProtocolError(
+        ProtocolErrorCode.InternalError,
+        "requestInput is only available for task-backed tool calls",
+      );
     },
   };
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  (server.experimental.tasks.registerToolTask as any)(
-    name,
-    {
-      title,
-      description,
-      ...(inputSchema ? { inputSchema } : {}),
-      execution: { taskSupport },
-    },
-    handler,
-  );
 }
