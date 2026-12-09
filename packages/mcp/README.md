@@ -137,7 +137,7 @@ These subpaths depend on `@modelcontextprotocol/server` and `zod`, not on any `@
 
 #### `@json-render/mcp/tasks`
 
-Explicit task state machine (`createTaskStore`, `createTasksExtension`, `registerTasksExtension`, `registerTaskTool`, `TASK_TRANSITIONS`, `isTerminalTaskStatus`) for the `2026-07-28` SEP-2663 `io.modelcontextprotocol/tasks` extension (`resultType: "task"`, `tasks/get`, `tasks/update`, `tasks/cancel`, `ttlMs`, `pollIntervalMs`), with bounded concurrency, TTL expiry, `AbortSignal` cancellation propagation, and `input_required` pause/resume.
+Explicit task state machine (`createTaskStore`, `registerTasksExtension`, `registerTaskTool`, `TASK_TRANSITIONS`, `isTerminalTaskStatus`) for the `2026-07-28` SEP-2663 `io.modelcontextprotocol/tasks` extension (`resultType: "task"`, `tasks/get`, `tasks/update`, `tasks/cancel`, `ttlMs`, `pollIntervalMs`), with bounded concurrency, TTL expiry, `AbortSignal` cancellation propagation, and `input_required` pause/resume.
 
 #### `@json-render/mcp/elicitation`
 
@@ -145,7 +145,7 @@ Explicit elicitation helpers (`resolveClientElicitationSupport`, `elicitForm`, `
 
 #### `@json-render/mcp/events`
 
-SEP-3415 events broker (`createEventHub`, `createEventsExtension`, `registerEventsExtension`) supporting `events/list`, cursor-indexed `events/poll`, and long-lived push `events/stream` with heartbeats, truncation reporting, and termination notifications.
+SEP-3415 events broker (`createEventHub`, `registerEventsExtension`) supporting `events/list`, cursor-indexed `events/poll`, and long-lived push `events/stream` with heartbeats, truncation reporting, and termination notifications.
 
 #### `@json-render/mcp/webmcp`
 
