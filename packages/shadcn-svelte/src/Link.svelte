@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sanitizeUrl } from "@json-render/core";
   import type { BaseComponentProps } from "@json-render/svelte";
   import type { ShadcnProps } from "./catalog.js";
 
@@ -6,7 +7,10 @@
 
   let { props, on }: Props = $props();
 
+  const href = $derived(sanitizeUrl(props.href));
+
   function handleClick(event: MouseEvent) {
+    if (href === undefined) event.preventDefault();
     const press = on("press");
     if (press.shouldPreventDefault) event.preventDefault();
     press.emit();
@@ -14,7 +18,7 @@
 </script>
 
 <a
-  href={props.href ?? "#"}
+  href={href ?? "#"}
   class="text-primary text-sm font-medium underline-offset-4 hover:underline"
   onclick={handleClick}
 >

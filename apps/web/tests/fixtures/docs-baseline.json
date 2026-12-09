@@ -3395,9 +3395,9 @@
       "title": "Renderers",
       "metadataTitle": "Renderers | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/renderers\")\n\n# Renderers\n",
-      "sourceSha256": "2353aa4a08f1e7d61c35a99eebc397131e7c6d5c907e6b5bca4a938ab07b730c",
-      "bodySha256": "cefe82bc1569c5366fdf592fc252acbd3c252fc94dca1d7d1c0a7302a3692338",
-      "markdownSha256": "4742158294e14e57b2d82807862fbfa4e29338703e59fea94e89efb7e0aace23",
+      "sourceSha256": "1f86a5d7c28aada98851e6ed9fe5552277bf32b9a0694feda6e348d9339ddb62",
+      "bodySha256": "e3e8ffe8dc5ba44c34315320cfd83c7d256818361c2cc01ec9c2d412b7fd42f4",
+      "markdownSha256": "46124fe86fd74c597e2d07d82d7486688b699b75f5c5e2a07d47a983b07ddbc9",
       "headings": [
         {
           "title": "React",
@@ -3450,6 +3450,10 @@
         {
           "title": "Custom Renderers",
           "id": "custom-renderers"
+        },
+        {
+          "title": "Security",
+          "id": "security"
         }
       ]
     },

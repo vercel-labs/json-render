@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { sanitizeUrl } from "@json-render/core";
 import {
   useBoundProp,
   useStateBinding,
@@ -504,10 +505,11 @@ export const shadcnComponents = {
   },
 
   Image: ({ props }: BaseComponentProps<ShadcnProps<"Image">>) => {
-    if (props.src) {
+    const src = sanitizeUrl(props.src);
+    if (src) {
       return (
         <img
-          src={props.src}
+          src={src}
           alt={props.alt ?? ""}
           width={props.width ?? undefined}
           height={props.height ?? undefined}
@@ -526,6 +528,7 @@ export const shadcnComponents = {
   },
 
   Avatar: ({ props }: BaseComponentProps<ShadcnProps<"Avatar">>) => {
+    const src = sanitizeUrl(props.src);
     const name = props.name || "?";
     const initials = name
       .split(" ")
@@ -542,7 +545,7 @@ export const shadcnComponents = {
 
     return (
       <AvatarPrimitive className={sizeClass}>
-        {props.src && <AvatarImage src={props.src} alt={name} />}
+        {src && <AvatarImage src={src} alt={name} />}
         <AvatarFallback>{initials}</AvatarFallback>
       </AvatarPrimitive>
     );
@@ -1021,11 +1024,13 @@ export const shadcnComponents = {
   },
 
   Link: ({ props, on }: BaseComponentProps<ShadcnProps<"Link">>) => {
+    const href = sanitizeUrl(props.href);
     return (
       <a
-        href={props.href ?? "#"}
+        href={href ?? "#"}
         className="text-primary underline-offset-4 hover:underline text-sm font-medium"
         onClick={(e) => {
+          if (href === undefined) e.preventDefault();
           const press = on("press");
           if (press.shouldPreventDefault) e.preventDefault();
           press.emit();

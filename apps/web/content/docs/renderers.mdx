@@ -355,3 +355,49 @@ See the [@json-render/tui API reference](/docs/api/tui) for details.
 ## Custom Renderers
 
 You can build your own renderer for any output target. See the [Custom Schema & Renderer](/docs/custom-schema) guide for how to define a custom schema and wire it to your own rendering logic.
+
+## Security
+
+Treat every value in a spec as untrusted input. Specs are frequently produced
+by an AI model or shared between users, and a URL prop is the most direct way
+for that input to run code: a `javascript:` URL in an `href` runs script when
+the user clicks it.
+
+The built-in components validate every URL prop (`href`, `src`, and similar)
+with `sanitizeUrl` from `@json-render/core`. It allows `http:`, `https:`,
+`mailto:`, `tel:`, and relative URLs such as `/path`, `./path`, `#hash`, and
+`?query`. It rejects `javascript:`, `data:`, `vbscript:`, `file:`, and every
+other scheme, including values that hide the scheme with uppercase letters,
+whitespace, control characters, or HTML character references.
+
+A rejected URL renders no navigation. Links point nowhere (or cancel the
+click), and images render their placeholder or nothing. The raw value is never
+passed to the DOM.
+
+Custom components must use the same check. Import `sanitizeUrl` and pass every
+spec-provided URL through it before rendering:
+
+```tsx
+import { sanitizeUrl } from "@json-render/core";
+
+function Link({ props }: { props: { href?: string; text: string } }) {
+  const href = sanitizeUrl(props.href);
+  return (
+    <a
+      href={href ?? "#"}
+      onClick={href ? undefined : (event) => event.preventDefault()}
+    >
+      {props.text}
+    </a>
+  );
+}
+```
+
+To allow a scheme the built-in list does not cover, add it explicitly:
+
+```ts
+const href = sanitizeUrl(props.href, { additionalSchemes: ["sms"] });
+```
+
+Add only schemes you trust. Keep `javascript:` and `data:` blocked unless a
+component needs an inline payload and handles it without navigation.

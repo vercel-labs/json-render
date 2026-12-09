@@ -1,0 +1,73 @@
+import { describe, expect, it } from "vitest";
+import { threeComponents } from "./components";
+
+const blocked = [
+  "javascript:alert(1)",
+  "JAVASCRIPT:alert(1)",
+  "  javascript:alert(1)",
+  "\u0000javascript:alert(1)",
+  "data:text/html,<script>alert(1)</script>",
+  "vbscript:msgbox(1)",
+  "file:///etc/passwd",
+];
+
+const allowed = [
+  "https://example.com/model.glb",
+  "http://example.com/model.glb",
+  "/models/robot.glb",
+  "./models/robot.glb",
+  "../models/robot.glb",
+  "models/robot.glb",
+];
+
+function collect(node: any, out: any[] = []): any[] {
+  if (Array.isArray(node)) {
+    for (const child of node) collect(child, out);
+  } else if (node && typeof node === "object" && "props" in node) {
+    out.push(node);
+    collect(node.props.children, out);
+  }
+  return out;
+}
+
+function renderModel(prop: "url" | "src", value: string) {
+  const name = prop === "url" ? "Model" : "GaussianSplat";
+  return (threeComponents[name] as any)({
+    props: { [prop]: value },
+    element: { type: name, props: { [prop]: value }, children: [] },
+  });
+}
+
+describe("@json-render/react-three-fiber URL props", () => {
+  it("rejects unsafe Model and GaussianSplat sources", () => {
+    for (const value of blocked) {
+      const model = renderModel("url", value);
+      expect(
+        collect(model).some(
+          (node) => typeof node.type !== "string" && "src" in node.props,
+        ),
+      ).toBe(false);
+
+      const splat = renderModel("src", value);
+      expect(
+        collect(splat).some(
+          (node) => typeof node.type !== "string" && "src" in node.props,
+        ),
+      ).toBe(false);
+    }
+  });
+
+  it("keeps allowed Model and GaussianSplat sources", () => {
+    for (const value of allowed) {
+      const model = renderModel("url", value);
+      expect(collect(model).some((node) => node.props.src === value)).toBe(
+        true,
+      );
+
+      const splat = renderModel("src", value);
+      expect(collect(splat).some((node) => node.props.src === value)).toBe(
+        true,
+      );
+    }
+  });
+});

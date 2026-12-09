@@ -1,4 +1,5 @@
 import React from "react";
+import { sanitizeUrl } from "@json-render/core";
 import {
   Document as PdfDocument,
   Page as PdfPage,
@@ -209,10 +210,22 @@ function ImageComponent({
   element,
 }: ComponentRenderProps<StandardComponentProps<"Image">>) {
   const p = element.props;
+  const src = sanitizeUrl(p.src);
+
+  if (!src) {
+    return (
+      <View
+        style={{
+          width: p.width ?? undefined,
+          height: p.height ?? undefined,
+        }}
+      />
+    );
+  }
 
   return (
     <PdfImage
-      src={p.src}
+      src={src}
       style={{
         width: p.width ?? undefined,
         height: p.height ?? undefined,
@@ -226,16 +239,19 @@ function LinkComponent({
   element,
 }: ComponentRenderProps<StandardComponentProps<"Link">>) {
   const p = element.props;
+  const href = sanitizeUrl(p.href);
+  const style = {
+    fontSize: p.fontSize ?? 12,
+    color: p.color ?? "#2563eb",
+    textDecoration: "underline" as const,
+  };
+
+  if (!href) {
+    return <PdfText style={style}>{stripEmoji(p.text)}</PdfText>;
+  }
 
   return (
-    <PdfLink
-      src={p.href}
-      style={{
-        fontSize: p.fontSize ?? 12,
-        color: p.color ?? "#2563eb",
-        textDecoration: "underline",
-      }}
-    >
+    <PdfLink src={href} style={style}>
       {stripEmoji(p.text)}
     </PdfLink>
   );

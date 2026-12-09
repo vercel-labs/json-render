@@ -1,5 +1,6 @@
 // @ts-nocheck
 import React, { type ReactNode, Suspense, useRef, useMemo } from "react";
+import { sanitizeUrl } from "@json-render/core";
 import { useFrame } from "@react-three/fiber";
 import {
   Environment as DreiEnvironment,
@@ -288,18 +289,23 @@ export const threeComponents = {
 
   // ── Model ──────────────────────────────────────────────────────────────
 
-  Model: ({ props }: BaseComponentProps<ThreeProps<"Model">>) => (
-    <Suspense fallback={null}>
-      <Gltf
-        src={props.url}
-        position={pos(props.position)}
-        rotation={rot(props.rotation)}
-        scale={scl(props.scale)}
-        castShadow={props.castShadow ?? false}
-        receiveShadow={props.receiveShadow ?? false}
-      />
-    </Suspense>
-  ),
+  Model: ({ props }: BaseComponentProps<ThreeProps<"Model">>) => {
+    const src = sanitizeUrl(props.url);
+    return (
+      <Suspense fallback={null}>
+        {src ? (
+          <Gltf
+            src={src}
+            position={pos(props.position)}
+            rotation={rot(props.rotation)}
+            scale={scl(props.scale)}
+            castShadow={props.castShadow ?? false}
+            receiveShadow={props.receiveShadow ?? false}
+          />
+        ) : null}
+      </Suspense>
+    );
+  },
 
   // ── Environment ────────────────────────────────────────────────────────
 
@@ -949,19 +955,24 @@ export const threeComponents = {
 
   GaussianSplat: ({
     props,
-  }: BaseComponentProps<ThreeProps<"GaussianSplat">>) => (
-    <Suspense fallback={null}>
-      <DreiSplat
-        src={props.src}
-        position={pos(props.position)}
-        rotation={rot(props.rotation)}
-        scale={scl(props.scale)}
-        castShadow={props.castShadow ?? false}
-        receiveShadow={props.receiveShadow ?? false}
-        alphaHash={props.alphaHash ?? undefined}
-        toneMapped={props.toneMapped ?? undefined}
-        visible={props.visible ?? true}
-      />
-    </Suspense>
-  ),
+  }: BaseComponentProps<ThreeProps<"GaussianSplat">>) => {
+    const src = sanitizeUrl(props.src);
+    return (
+      <Suspense fallback={null}>
+        {src ? (
+          <DreiSplat
+            src={src}
+            position={pos(props.position)}
+            rotation={rot(props.rotation)}
+            scale={scl(props.scale)}
+            castShadow={props.castShadow ?? false}
+            receiveShadow={props.receiveShadow ?? false}
+            alphaHash={props.alphaHash ?? undefined}
+            toneMapped={props.toneMapped ?? undefined}
+            visible={props.visible ?? true}
+          />
+        ) : null}
+      </Suspense>
+    );
+  },
 };
