@@ -23,7 +23,6 @@ export default defineConfig({
     "@modelcontextprotocol/client",
     "@modelcontextprotocol/core",
     "@modelcontextprotocol/ext-apps",
-    "@modelcontextprotocol/sdk",
     "@modelcontextprotocol/server",
   ],
 });
