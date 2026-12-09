@@ -1,435 +1,834 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { InMemoryTaskStore } from "@modelcontextprotocol/sdk/experimental/tasks";
 import {
-  InMemoryTaskMessageQueue,
-  takeResult,
-} from "@modelcontextprotocol/sdk/experimental/tasks";
+  Client,
+  InMemoryTransport,
+  ProtocolError,
+  ProtocolErrorCode,
+  StreamableHTTPClientTransport,
+} from "@modelcontextprotocol/client";
 import {
+  McpServer,
+  createMcpHandler,
+  type McpHttpHandler,
+} from "@modelcontextprotocol/server";
+import {
+  serveStdio,
+  type StdioServerHandle,
+} from "@modelcontextprotocol/server/stdio";
+import {
+  TASK_TRANSITIONS,
+  TASKS_EXTENSION_ID,
   createTaskStore,
   isTerminalTaskStatus,
-  registerTasksUpdateHandler,
   registerTaskTool,
+  registerTasksExtension,
+  type ManagedTaskStore,
 } from "./tasks";
 
-async function createPair(
-  store = createTaskStore({ defaultPollIntervalMs: 10 }),
-) {
-  const server = new McpServer(
-    { name: "tasks-test", version: "1.0.0" },
+const TASK_STATUS = z.enum([
+  "working",
+  "input_required",
+  "completed",
+  "failed",
+  "cancelled",
+]);
+
+const DetailedTaskSchema = z.object({
+  taskId: z.string(),
+  status: TASK_STATUS,
+  statusMessage: z.string().optional(),
+  createdAt: z.string(),
+  lastUpdatedAt: z.string(),
+  ttlMs: z.number().nullable(),
+  pollIntervalMs: z.number().optional(),
+  inputRequests: z.record(z.string(), z.unknown()).optional(),
+  result: z.unknown().optional(),
+  error: z.object({ code: z.number(), message: z.string() }).optional(),
+});
+
+const CreatedTaskSchema = z.object({
+  resultType: z.literal("task"),
+  taskId: z.string(),
+  status: TASK_STATUS,
+  statusMessage: z.string().optional(),
+  createdAt: z.string(),
+  lastUpdatedAt: z.string(),
+  ttlMs: z.number().nullable(),
+  pollIntervalMs: z.number().optional(),
+});
+
+const EmptyResultSchema = z.object({});
+
+const JsonRpcResultSchema = z.object({
+  result: z.record(z.string(), z.unknown()),
+});
+
+const JsonRpcErrorSchema = z.object({
+  error: z.object({
+    code: z.number(),
+    message: z.string(),
+    data: z.unknown().optional(),
+  }),
+});
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function resultOf(message: unknown): Record<string, unknown> {
+  const parsed = JsonRpcResultSchema.safeParse(message);
+  if (!parsed.success) {
+    throw new Error(
+      `expected a JSON-RPC result, received ${JSON.stringify(message)}`,
+    );
+  }
+  return parsed.data.result;
+}
+
+function errorOf(message: unknown): { code: number; message: string } {
+  return JsonRpcErrorSchema.parse(message).error;
+}
+
+function createSdkClient(withTasks: boolean): Client {
+  return new Client(
+    { name: "tasks-client", version: "1.0.0" },
     {
-      taskStore: store,
-      taskMessageQueue: new InMemoryTaskMessageQueue(),
-      capabilities: {
-        tasks: {
-          list: {},
-          cancel: {},
-          requests: { tools: { call: {} } },
-        },
-      },
+      ...(withTasks
+        ? { capabilities: { extensions: { [TASKS_EXTENSION_ID]: {} } } }
+        : {}),
+      versionNegotiation: { mode: { pin: "2026-07-28" } },
     },
   );
-  const client = new Client({ name: "client", version: "1.0.0" });
-  const connect = async () => {
-    const [a, b] = InMemoryTransport.createLinkedPair();
-    await Promise.all([server.connect(b), client.connect(a)]);
+}
+
+interface ComputeOptions {
+  preRegisterExtension?: boolean;
+  aborted?: Set<string>;
+}
+
+function createComputeServer(
+  store: ManagedTaskStore,
+  options: ComputeOptions = {},
+): McpServer {
+  const aborted = options.aborted ?? new Set<string>();
+  const server = new McpServer({ name: "tasks-server", version: "1.0.0" });
+  if (options.preRegisterExtension) {
+    registerTasksExtension(server, store);
+  }
+  const storeOptions = options.preRegisterExtension ? {} : { taskStore: store };
+
+  registerTaskTool(
+    server,
+    "compute",
+    {
+      description: "Compute asynchronously",
+      inputSchema: z.object({ value: z.number(), mode: z.string().optional() }),
+      taskSupport: "required",
+      ttlMs: 120_000,
+      pollIntervalMs: 5,
+      ...storeOptions,
+    },
+    async ({ value, mode }, context) => {
+      switch (mode) {
+        case "throw":
+          throw new Error("boom");
+        case "protocol":
+          throw new ProtocolError(ProtocolErrorCode.InvalidParams, "bad mode");
+        case "tool-error":
+          return {
+            isError: true,
+            content: [{ type: "text", text: "bad input" }],
+          };
+        case "wait":
+          await new Promise<void>((resolve) => {
+            if (context.signal.aborted) {
+              aborted.add(context.taskId);
+              resolve();
+              return;
+            }
+            context.signal.addEventListener(
+              "abort",
+              () => {
+                aborted.add(context.taskId);
+                resolve();
+              },
+              { once: true },
+            );
+          });
+          return { content: [{ type: "text", text: "aborted" }] };
+        case "input": {
+          const responses = await context.requestInput({
+            first: { purpose: "first" },
+            second: { purpose: "second" },
+          });
+          return {
+            content: [{ type: "text", text: JSON.stringify(responses) }],
+          };
+        }
+        default:
+          return {
+            content: [{ type: "text", text: String(value * 2) }],
+          };
+      }
+    },
+  );
+
+  registerTaskTool(
+    server,
+    "echo",
+    {
+      description: "Echo text",
+      inputSchema: z.object({ text: z.string() }),
+      ...storeOptions,
+    },
+    async ({ text }) => ({ content: [{ type: "text", text }] }),
+  );
+
+  return server;
+}
+
+async function readJsonRpcBody(response: Response): Promise<unknown> {
+  const contentType = response.headers.get("content-type") ?? "";
+  const text = await response.text();
+  if (contentType.includes("text/event-stream")) {
+    const frames = text
+      .split("\n")
+      .filter((line) => line.startsWith("data:"))
+      .map((line) => line.slice(5).trim())
+      .filter((line) => line.length > 0);
+    const last = frames[frames.length - 1];
+    return last === undefined ? undefined : JSON.parse(last);
+  }
+  return JSON.parse(text);
+}
+
+async function rawCall(
+  handler: McpHttpHandler,
+  method: string,
+  params: Record<string, unknown>,
+): Promise<unknown> {
+  const name = params.taskId ?? params.name ?? params.uri;
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+    accept: "application/json, text/event-stream",
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": method,
   };
-  const close = async () => {
-    store.cleanup();
-    await Promise.allSettled([client.close(), server.close()]);
-  };
-  return { server, client, store, connect, close };
+  if (typeof name === "string") headers["mcp-name"] = name;
+  const response = await handler.fetch(
+    new Request("http://localhost/mcp", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method,
+        params: {
+          ...params,
+          _meta: {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientInfo": {
+              name: "raw-client",
+              version: "1.0.0",
+            },
+            "io.modelcontextprotocol/clientCapabilities": {
+              extensions: { [TASKS_EXTENSION_ID]: {} },
+            },
+          },
+        },
+      }),
+    }),
+  );
+  return readJsonRpcBody(response);
+}
+
+function isTerminalStatus(status: unknown): boolean {
+  return (
+    status === "completed" || status === "failed" || status === "cancelled"
+  );
+}
+
+async function pollRawTask(
+  handler: McpHttpHandler,
+  taskId: string,
+): Promise<Record<string, unknown>> {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    const task = resultOf(await rawCall(handler, "tasks/get", { taskId }));
+    if (isTerminalStatus(task.status)) return task;
+    await sleep(5);
+  }
+  throw new Error("task did not settle");
 }
 
 describe("@json-render/mcp/tasks", () => {
-  it("enforces explicit task transitions, terminal immutability, TTL, and concurrency limits", async () => {
+  const cleanup: Array<() => Promise<void> | void> = [];
+
+  afterEach(async () => {
+    for (const dispose of cleanup.splice(0).reverse()) {
+      await dispose();
+    }
+  });
+
+  it("defines the SEP-2663 task state machine", () => {
+    expect(TASK_TRANSITIONS).toEqual({
+      working: [
+        "working",
+        "input_required",
+        "completed",
+        "failed",
+        "cancelled",
+      ],
+      input_required: [
+        "working",
+        "input_required",
+        "completed",
+        "failed",
+        "cancelled",
+      ],
+      completed: [],
+      failed: [],
+      cancelled: [],
+    });
+    expect(isTerminalTaskStatus("working")).toBe(false);
+    expect(isTerminalTaskStatus("input_required")).toBe(false);
+    expect(isTerminalTaskStatus("completed")).toBe(true);
+    expect(isTerminalTaskStatus("failed")).toBe(true);
+    expect(isTerminalTaskStatus("cancelled")).toBe(true);
+  });
+
+  it("enforces terminal immutability and the active task limit", async () => {
     const store = createTaskStore({ maxActiveTasks: 1, minTtlMs: 25 });
-    try {
-      expect(isTerminalTaskStatus("working")).toBe(false);
-      expect(isTerminalTaskStatus("input_required")).toBe(false);
-      expect(isTerminalTaskStatus("completed")).toBe(true);
-      expect(isTerminalTaskStatus("failed")).toBe(true);
-      expect(isTerminalTaskStatus("cancelled")).toBe(true);
+    cleanup.push(() => store.cleanup());
 
-      const req = { method: "tools/call", params: {} };
-      const t1 = await store.createTask({ ttl: 1_000 }, 1, req);
-      expect(t1.status).toBe("working");
-      await expect(store.createTask({}, 2, req)).rejects.toThrow(/limit/);
+    const task = await store.createTask({ ttlMs: 1_000 });
+    expect(task.status).toBe("working");
+    expect(task.ttlMs).toBe(1_000);
+    await expect(store.createTask({})).rejects.toThrow(/limit/);
 
-      await store.storeTaskResult(t1.taskId, "completed", {
-        content: [{ type: "text", text: "done" }],
-      });
-      await expect(
-        store.updateTaskStatus(t1.taskId, "working"),
-      ).rejects.toThrow(/Invalid task status transition/);
-      await expect(
-        store.storeTaskResult(t1.taskId, "failed", {}),
-      ).rejects.toThrow(/Invalid task status transition/);
-
-      const t2 = await store.createTask({ ttl: 25 }, 3, req);
-      await new Promise((r) => setTimeout(r, 50));
-      expect(await store.getTask(t2.taskId)).toBeNull();
-    } finally {
-      store.cleanup();
-    }
-  });
-
-  it("runs task tools end-to-end via callToolStream, tool errors, and non-task fallback", async () => {
-    const { server, client, store, connect, close } = await createPair();
-    registerTaskTool(
-      server,
-      "compute",
+    await store.completeTask(
+      task.taskId,
       {
-        description: "Async compute",
-        inputSchema: { value: z.number(), failTool: z.boolean().optional() },
-        taskSupport: "optional",
-        taskStore: store,
+        content: [{ type: "text", text: "done" }],
       },
-      async ({ value, failTool }, ctx) => {
-        await ctx.updateStatus("crunching");
-        await new Promise((r) => setTimeout(r, 15));
-        return failTool
-          ? { isError: true, content: [{ type: "text", text: "bad input" }] }
-          : { content: [{ type: "text", text: String(value * 2) }] };
-      },
+      "finished cleanly",
     );
-    await connect();
-    try {
-      const ok = await takeResult(
-        client.experimental.tasks.callToolStream({
-          name: "compute",
-          arguments: { value: 21 },
-        }),
-      );
-      expect((ok.content[0] as { text: string }).text).toBe("42");
+    const completed = await store.getTask(task.taskId);
+    expect(completed?.status).toBe("completed");
 
-      const toolErr = await takeResult(
-        client.experimental.tasks.callToolStream({
-          name: "compute",
-          arguments: { value: 1, failTool: true },
-        }),
-      );
-      expect(toolErr.isError).toBe(true);
-
-      const sync = await client.callTool({
-        name: "compute",
-        arguments: { value: 5 },
-      });
-      expect((sync.content as { text: string }[])[0]!.text).toBe("10");
-
-      const listed = await client.experimental.tasks.listTasks();
-      expect(listed.tasks.length).toBeGreaterThanOrEqual(2);
-    } finally {
-      await close();
-    }
+    await expect(
+      store.updateTaskStatus(task.taskId, "working", "overwritten"),
+    ).rejects.toThrow(/Invalid task status transition/);
+    await expect(
+      store.completeTask(task.taskId, { content: [] }, "overwritten"),
+    ).rejects.toThrow(/Invalid task status transition/);
+    await expect(
+      store.failTask(
+        task.taskId,
+        { code: -32603, message: "late" },
+        "overwritten",
+      ),
+    ).rejects.toThrow(/Invalid task status transition/);
+    await expect(store.cancelTask(task.taskId, "overwritten")).rejects.toThrow(
+      /Invalid task status transition/,
+    );
+    await expect(store.requestInput(task.taskId, { next: {} })).rejects.toThrow(
+      /Invalid task status transition/,
+    );
+    expect((await store.getTask(task.taskId))?.statusMessage).toBe(
+      "finished cleanly",
+    );
   });
 
-  it("propagates tasks/cancel to AbortSignal and supports input_required via tasks/update", async () => {
-    const { server, client, store, connect, close } = await createPair();
-    registerTasksUpdateHandler(server, store);
+  it("supports partial and repeated input updates through the state machine", async () => {
+    const store = createTaskStore();
+    cleanup.push(() => store.cleanup());
 
-    let aborted = false;
-    registerTaskTool(
-      server,
-      "slow",
-      { taskSupport: "required", taskStore: store },
-      async (_args, ctx) =>
-        new Promise((resolve) => {
-          ctx.signal.addEventListener("abort", () => {
-            aborted = true;
-            resolve({ content: [{ type: "text", text: "stopped" }] });
-          });
-        }),
-    );
+    const task = await store.createTask({ ttlMs: null });
+    const waiting = store.requestInput(task.taskId, {
+      first: { prompt: "one" },
+      second: { prompt: "two" },
+    });
+    expect((await store.getTask(task.taskId))?.status).toBe("input_required");
+    await expect(
+      store.updateTaskStatus(task.taskId, "working"),
+    ).rejects.toThrow(/submitInput/);
+    expect(store.getInputRequests(task.taskId)).toEqual({
+      first: { prompt: "one" },
+      second: { prompt: "two" },
+    });
 
-    registerTaskTool(
-      server,
-      "ask",
-      { taskSupport: "required", taskStore: store },
-      async (_args, ctx) => {
-        const answers = await ctx.requestInput(
-          {
-            name: {
-              method: "elicitation/create",
-              params: {
-                mode: "form",
-                message: "Your name?",
-                requestedSchema: {
-                  type: "object",
-                  properties: { name: { type: "string" } },
-                },
-              },
-            },
-            role: {
-              method: "elicitation/create",
-              params: {
-                mode: "form",
-                message: "Your role?",
-                requestedSchema: {
-                  type: "object",
-                  properties: { role: { type: "string" } },
-                },
-              },
-            },
-          },
-          "Waiting for name and role",
-        );
-        const name = answers.name as { content?: { name?: string } };
-        const role = answers.role as { content?: { role?: string } };
-        return {
-          content: [
-            {
-              type: "text",
-              text: `Hello ${name.content?.name ?? ""} (${role.content?.role ?? ""})`,
-            },
-          ],
-        };
-      },
-    );
+    store.submitInput(task.taskId, {
+      first: { answer: "1" },
+      unknown: { answer: "?" },
+    });
+    expect((await store.getTask(task.taskId))?.status).toBe("input_required");
+    expect(store.getInputRequests(task.taskId)).toEqual({
+      second: { prompt: "two" },
+    });
 
-    await connect();
-    try {
-      await client.listTools();
-      const slowStream = client.experimental.tasks.callToolStream({
-        name: "slow",
-        arguments: {},
-      });
-      const first = await slowStream.next();
-      expect(first.value?.type).toBe("taskCreated");
-      const taskId =
-        first.value?.type === "taskCreated" ? first.value.task.taskId : "";
-      const cancelled = await client.experimental.tasks.cancelTask(taskId);
-      expect(cancelled.status).toBe("cancelled");
-      expect(aborted).toBe(true);
-      await slowStream.return(undefined);
+    store.submitInput(task.taskId, {
+      second: { answer: "2" },
+      first: { answer: "ignored" },
+    });
+    expect(await waiting).toEqual({
+      first: { answer: "1" },
+      second: { answer: "2" },
+    });
+    expect((await store.getTask(task.taskId))?.status).toBe("working");
 
-      const askStream = client.experimental.tasks.callToolStream({
-        name: "ask",
-        arguments: {},
-      });
-      const created = await askStream.next();
-      const askId =
-        created.value?.type === "taskCreated" ? created.value.task.taskId : "";
-      await new Promise((r) => setTimeout(r, 15));
-
-      const sep2663TaskSchema = z
-        .object({
-          status: z.string(),
-          inputRequests: z.record(z.string(), z.unknown()).optional(),
-        })
-        .passthrough();
-
-      const waiting = await client.request(
-        { method: "tasks/get", params: { taskId: askId } },
-        sep2663TaskSchema,
-      );
-      expect(waiting.status).toBe("input_required");
-      expect(waiting.inputRequests).toHaveProperty("name");
-      expect(waiting.inputRequests).toHaveProperty("role");
-
-      await client.request(
-        {
-          method: "tasks/update",
-          params: {
-            taskId: askId,
-            inputResponses: {
-              name: { action: "accept", content: { name: "Ada" } },
-            },
-          },
-        },
-        z.object({ resultType: z.literal("complete") }),
-      );
-
-      const partial = await client.request(
-        { method: "tasks/get", params: { taskId: askId } },
-        sep2663TaskSchema,
-      );
-      expect(partial.status).toBe("input_required");
-      expect(partial.inputRequests).not.toHaveProperty("name");
-      expect(partial.inputRequests).toHaveProperty("role");
-
-      await client.request(
-        {
-          method: "tasks/update",
-          params: {
-            taskId: askId,
-            inputResponses: {
-              role: { action: "accept", content: { role: "admin" } },
-            },
-          },
-        },
-        z.object({ resultType: z.literal("complete") }),
-      );
-
-      await new Promise((r) => setTimeout(r, 20));
-      const finalTask = await store.getTask(askId);
-      expect(finalTask?.status).toBe("completed");
-      const result = (await store.getTaskResult(askId)) as {
-        content: { text: string }[];
-      };
-      expect(result.content[0]!.text).toBe("Hello Ada (admin)");
-      await askStream.return(undefined);
-    } finally {
-      await close();
-    }
+    await store.completeTask(task.taskId, { content: [] });
+    expect(() => store.submitInput(task.taskId, { first: {} })).not.toThrow();
+    expect((await store.getTask(task.taskId))?.status).toBe("completed");
   });
 
-  it("isolates tasks across sessions and handles expiry while running without unhandled rejections", async () => {
-    const store = createTaskStore({ minTtlMs: 25, defaultTtlMs: 25 });
-    const req = { method: "tools/call", params: {} };
+  it("expires tasks without unhandled rejections", async () => {
+    const rejections: unknown[] = [];
+    const onRejection = (reason: unknown) => {
+      rejections.push(reason);
+    };
+    process.on("unhandledRejection", onRejection);
+    const store = createTaskStore({ minTtlMs: 20 });
     try {
-      const aTask = await store.createTask({ ttl: 10_000 }, "1", req, "sess-a");
-      const bTask = await store.createTask({ ttl: 10_000 }, "2", req, "sess-b");
-      const inputPromise = store.requestInput(
-        aTask.taskId,
-        { ok: { prompt: "confirm" } },
-        "Confirm",
-        "sess-a",
-      );
-
-      expect(
-        (await store.listTasks(undefined, "sess-b")).tasks.map((t) => t.taskId),
-      ).toEqual([bTask.taskId]);
-      expect(await store.getTask(aTask.taskId, "sess-b")).toBeNull();
-      expect(() =>
-        store.submitInput(aTask.taskId, { ok: true }, "sess-b"),
-      ).toThrow(/Task not found/);
-      await expect(
-        store.cancelTask(aTask.taskId, "steal", "sess-b"),
-      ).rejects.toThrow(/Task not found/);
-
-      store.submitInput(aTask.taskId, { ok: true }, "sess-a");
-      expect(await inputPromise).toEqual({ ok: true });
-
-      const t1 = await store.createTask({ ttl: 10_000 }, "3", req, "sess-a");
-      const firstReq = store.requestInput(
-        t1.taskId,
-        { a: { prompt: "A" } },
-        "A",
-        "sess-a",
-      );
-      await expect(
-        store.requestInput(t1.taskId, { b: { prompt: "B" } }, "B", "sess-a"),
-      ).rejects.toThrow(/already has pending input/);
-      expect(store.getInputRequests(t1.taskId, "sess-a")).toHaveProperty("a");
-      await store.updateTaskStatus(t1.taskId, "failed", "boom", "sess-a");
-      await expect(firstReq).rejects.toThrow(/boom/);
-
-      const t2 = await store.createTask({ ttl: 10_000 }, "4", req, "sess-a");
-      const secondReq = store.requestInput(
-        t2.taskId,
-        { c: { prompt: "C" } },
-        "C",
-        "sess-a",
-      );
-      await store.updateTaskStatus(t2.taskId, "completed", "done", "sess-a");
-      await expect(secondReq).rejects.toThrow(/done/);
+      const task = await store.createTask({ ttlMs: 20 });
+      void store.requestInput(task.taskId, { confirm: {} });
+      await sleep(80);
+      expect(await store.getTask(task.taskId)).toBeNull();
+      await sleep(20);
+      expect(rejections).toEqual([]);
     } finally {
+      process.off("unhandledRejection", onRejection);
       store.cleanup();
     }
+  });
 
-    const unhandled: unknown[] = [];
-    const onUnhandled = (reason: unknown) => {
-      unhandled.push(reason);
-    };
-    process.on("unhandledRejection", onUnhandled);
-    const pair = await createPair(
-      createTaskStore({
-        minTtlMs: 20,
-        defaultTtlMs: 20,
-        defaultPollIntervalMs: 10,
+  it("isolates tasks by session", async () => {
+    const store = createTaskStore();
+    cleanup.push(() => store.cleanup());
+
+    const a = await store.createTask({}, "session-a");
+    const b = await store.createTask({}, "session-b");
+    expect(await store.getTask(a.taskId, "session-a")).not.toBeNull();
+    expect(await store.getTask(a.taskId, "session-b")).toBeNull();
+    expect(await store.getTask(a.taskId)).toBeNull();
+    expect((await store.listTasks(undefined, "session-b")).tasks).toHaveLength(
+      1,
+    );
+    expect(
+      (await store.listTasks(undefined, "session-a")).tasks[0]?.taskId,
+    ).toBe(a.taskId);
+    expect(b.status).toBe("working");
+    await expect(
+      store.cancelTask(a.taskId, undefined, "session-b"),
+    ).rejects.toThrow(/not found/);
+  });
+
+  it("serves SEP-2663 task flows over stateless HTTP with a shared store", async () => {
+    const store = createTaskStore();
+    const aborted = new Set<string>();
+    const handler = createMcpHandler(() =>
+      createComputeServer(store, { aborted }),
+    );
+    cleanup.push(() => store.cleanup());
+
+    const discover = resultOf(await rawCall(handler, "server/discover", {}));
+    expect(discover.capabilities).toMatchObject({
+      extensions: { [TASKS_EXTENSION_ID]: {} },
+    });
+
+    const created = resultOf(
+      await rawCall(handler, "tools/call", {
+        name: "compute",
+        arguments: { value: 21 },
       }),
     );
-    registerTaskTool(
-      pair.server,
-      "expire",
-      { taskSupport: "required", taskStore: pair.store, ttl: 20 },
-      async (_args, ctx) => {
-        await new Promise<void>((resolve) => {
-          ctx.signal.addEventListener("abort", () => resolve(), { once: true });
-        });
-        throw new Error("boom after expiry");
-      },
+    expect(created.resultType).toBe("task");
+    expect(created.status).toBe("working");
+    expect(typeof created.taskId).toBe("string");
+    expect(created.ttlMs).toBe(120_000);
+    expect(created.pollIntervalMs).toBe(5);
+
+    const completed = await pollRawTask(handler, String(created.taskId));
+    expect(completed.resultType).toBe("complete");
+    expect(completed.status).toBe("completed");
+    expect(completed.result).toMatchObject({
+      content: [{ type: "text", text: "42" }],
+    });
+
+    const invalid = resultOf(
+      await rawCall(handler, "tools/call", {
+        name: "compute",
+        arguments: { value: "not-a-number" },
+      }),
     );
-    await pair.connect();
-    try {
-      await pair.client.listTools();
-      const stream = pair.client.experimental.tasks.callToolStream({
-        name: "expire",
-        arguments: {},
-      });
-      await stream.next();
-      await new Promise((r) => setTimeout(r, 60));
-      await stream.return(undefined);
-      expect(unhandled).toEqual([]);
-    } finally {
-      process.off("unhandledRejection", onUnhandled);
-      await pair.close();
-    }
+    expect(invalid.resultType).toBe("complete");
+    expect(invalid.isError).toBe(true);
+
+    const toolErrorTask = resultOf(
+      await rawCall(handler, "tools/call", {
+        name: "compute",
+        arguments: { value: 1, mode: "tool-error" },
+      }),
+    );
+    const toolError = await pollRawTask(handler, String(toolErrorTask.taskId));
+    expect(toolError.status).toBe("completed");
+    expect(toolError.result).toMatchObject({ isError: true });
+
+    const thrownTask = resultOf(
+      await rawCall(handler, "tools/call", {
+        name: "compute",
+        arguments: { value: 1, mode: "throw" },
+      }),
+    );
+    const thrown = await pollRawTask(handler, String(thrownTask.taskId));
+    expect(thrown.status).toBe("failed");
+    expect(thrown.error).toMatchObject({ code: -32603, message: "boom" });
+
+    const protocolTask = resultOf(
+      await rawCall(handler, "tools/call", {
+        name: "compute",
+        arguments: { value: 1, mode: "protocol" },
+      }),
+    );
+    const protocol = await pollRawTask(handler, String(protocolTask.taskId));
+    expect(protocol.status).toBe("failed");
+    expect(protocol.error).toMatchObject({ code: -32602, message: "bad mode" });
+
+    const inputTask = resultOf(
+      await rawCall(handler, "tools/call", {
+        name: "compute",
+        arguments: { value: 1, mode: "input" },
+      }),
+    );
+    const inputTaskId = String(inputTask.taskId);
+    const waiting = resultOf(
+      await rawCall(handler, "tasks/get", { taskId: inputTaskId }),
+    );
+    expect(waiting.status).toBe("input_required");
+    expect(waiting.inputRequests).toMatchObject({
+      first: { purpose: "first" },
+      second: { purpose: "second" },
+    });
+
+    const partial = resultOf(
+      await rawCall(handler, "tasks/update", {
+        taskId: inputTaskId,
+        inputResponses: { first: { answer: "a" }, unknown: { answer: "x" } },
+      }),
+    );
+    expect(partial.resultType).toBe("complete");
+    const afterPartial = resultOf(
+      await rawCall(handler, "tasks/get", { taskId: inputTaskId }),
+    );
+    expect(afterPartial.status).toBe("input_required");
+    expect(afterPartial.inputRequests).toEqual({
+      second: { purpose: "second" },
+    });
+
+    const finalAck = resultOf(
+      await rawCall(handler, "tasks/update", {
+        taskId: inputTaskId,
+        inputResponses: { second: { answer: "b" } },
+      }),
+    );
+    expect(finalAck.resultType).toBe("complete");
+    const inputCompleted = await pollRawTask(handler, inputTaskId);
+    expect(inputCompleted.status).toBe("completed");
+    expect(inputCompleted.result).toMatchObject({
+      content: [
+        {
+          type: "text",
+          text: '{"first":{"answer":"a"},"second":{"answer":"b"}}',
+        },
+      ],
+    });
+
+    const cancelTask = resultOf(
+      await rawCall(handler, "tools/call", {
+        name: "compute",
+        arguments: { value: 1, mode: "wait" },
+      }),
+    );
+    const cancelTaskId = String(cancelTask.taskId);
+    const cancelAck = resultOf(
+      await rawCall(handler, "tasks/cancel", { taskId: cancelTaskId }),
+    );
+    expect(cancelAck.resultType).toBe("complete");
+    const cancelled = await pollRawTask(handler, cancelTaskId);
+    expect(cancelled.status).toBe("cancelled");
+    expect(aborted.has(cancelTaskId)).toBe(true);
+
+    const missing = await rawCall(handler, "tasks/get", { taskId: "missing" });
+    expect(errorOf(missing).code).toBe(-32602);
   });
 
-  it("aborts task runs on tasks/cancel even when options.taskStore is omitted", async () => {
-    for (const store of [createTaskStore(), new InMemoryTaskStore()]) {
-      const server = new McpServer(
-        { name: "cancel-no-opt", version: "1.0.0" },
-        {
-          capabilities: {
-            tasks: { list: {}, cancel: {}, requests: { tools: { call: {} } } },
+  it("serves tasks through serveStdio with a custom in-memory transport", async () => {
+    const store = createTaskStore();
+    const aborted = new Set<string>();
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    const handle: StdioServerHandle = serveStdio(
+      () => createComputeServer(store, { preRegisterExtension: true, aborted }),
+      { transport: serverTransport },
+    );
+    const pending = new Map<number, (message: unknown) => void>();
+    let nextId = 1;
+    clientTransport.onmessage = (message) => {
+      if ("id" in message && typeof message.id === "number") {
+        const resolve = pending.get(message.id);
+        if (resolve) {
+          pending.delete(message.id);
+          resolve(message);
+        }
+      }
+    };
+    await clientTransport.start();
+    cleanup.push(async () => {
+      await clientTransport.close().catch(() => {});
+      await handle.close();
+      store.cleanup();
+    });
+
+    const sendStdio = (
+      method: string,
+      params: Record<string, unknown> = {},
+    ): Promise<unknown> => {
+      const id = nextId++;
+      return new Promise((resolve) => {
+        pending.set(id, resolve);
+        void clientTransport.send({
+          jsonrpc: "2.0",
+          id,
+          method,
+          params: {
+            ...params,
+            _meta: {
+              "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+              "io.modelcontextprotocol/clientInfo": {
+                name: "stdio-raw-client",
+                version: "1.0.0",
+              },
+              "io.modelcontextprotocol/clientCapabilities": {
+                extensions: { [TASKS_EXTENSION_ID]: {} },
+              },
+            },
           },
-          taskStore: store,
+        });
+      });
+    };
+
+    const pollStdioTask = async (
+      taskId: string,
+    ): Promise<z.output<typeof DetailedTaskSchema>> => {
+      for (let attempt = 0; attempt < 200; attempt += 1) {
+        const task = DetailedTaskSchema.parse(
+          resultOf(await sendStdio("tasks/get", { taskId })),
+        );
+        if (isTerminalStatus(task.status)) return task;
+        await sleep(5);
+      }
+      throw new Error("task did not settle");
+    };
+
+    const discover = resultOf(await sendStdio("server/discover"));
+    expect(
+      (
+        discover.capabilities as {
+          extensions?: Record<string, unknown>;
+        }
+      ).extensions?.[TASKS_EXTENSION_ID],
+    ).toEqual({});
+
+    const createdRaw = resultOf(
+      await sendStdio("tools/call", {
+        name: "echo",
+        arguments: { text: "hi" },
+      }),
+    );
+    expect("content" in createdRaw).toBe(false);
+    const created = CreatedTaskSchema.parse(createdRaw);
+    expect(created.resultType).toBe("task");
+    expect(created.status).toBe("working");
+
+    const completed = await pollStdioTask(created.taskId);
+    expect(completed.status).toBe("completed");
+    expect(completed.result).toMatchObject({
+      content: [{ type: "text", text: "hi" }],
+    });
+
+    const inputTask = CreatedTaskSchema.parse(
+      resultOf(
+        await sendStdio("tools/call", {
+          name: "compute",
+          arguments: { value: 1, mode: "input" },
+        }),
+      ),
+    );
+    const waiting = DetailedTaskSchema.parse(
+      resultOf(await sendStdio("tasks/get", { taskId: inputTask.taskId })),
+    );
+    expect(waiting.status).toBe("input_required");
+    await sendStdio("tasks/update", {
+      taskId: inputTask.taskId,
+      inputResponses: {
+        first: { answer: "a" },
+        second: { answer: "b" },
+      },
+    });
+    const resumed = await pollStdioTask(inputTask.taskId);
+    expect(resumed.status).toBe("completed");
+    expect(resumed.result).toMatchObject({
+      content: [
+        {
+          type: "text",
+          text: '{"first":{"answer":"a"},"second":{"answer":"b"}}',
         },
-      );
-      let aborted = false;
+      ],
+    });
+
+    const cancelTask = CreatedTaskSchema.parse(
+      resultOf(
+        await sendStdio("tools/call", {
+          name: "compute",
+          arguments: { value: 1, mode: "wait" },
+        }),
+      ),
+    );
+    await sendStdio("tasks/cancel", { taskId: cancelTask.taskId });
+    const cancelled = await pollStdioTask(cancelTask.taskId);
+    expect(cancelled.status).toBe("cancelled");
+    expect(aborted.has(cancelTask.taskId)).toBe(true);
+  });
+
+  it("rejects non-declaring clients and falls back to synchronous calls", async () => {
+    const store = createTaskStore();
+    const handler = createMcpHandler(() => createComputeServer(store));
+    const client = createSdkClient(false);
+    const transport = new StreamableHTTPClientTransport(
+      new URL("http://localhost/mcp"),
+      {
+        fetch: (input, init) => handler.fetch(new Request(input, init)),
+      },
+    );
+    cleanup.push(async () => {
+      await client.close().catch(() => {});
+      store.cleanup();
+    });
+
+    await client.connect(transport);
+
+    await expect(
+      client.callTool({ name: "compute", arguments: { value: 1 } }),
+    ).rejects.toMatchObject({ code: -32021 });
+    await expect(
+      client.request(
+        { method: "tasks/get", params: { taskId: "missing" } },
+        EmptyResultSchema,
+      ),
+    ).rejects.toMatchObject({ code: -32021 });
+    await expect(
+      client.request(
+        {
+          method: "tasks/update",
+          params: { taskId: "missing", inputResponses: {} },
+        },
+        EmptyResultSchema,
+      ),
+    ).rejects.toMatchObject({ code: -32021 });
+    await expect(
+      client.request(
+        { method: "tasks/cancel", params: { taskId: "missing" } },
+        EmptyResultSchema,
+      ),
+    ).rejects.toMatchObject({ code: -32021 });
+
+    const syncResult = await client.callTool({
+      name: "echo",
+      arguments: { text: "hello" },
+    });
+    expect(syncResult).toMatchObject({
+      content: [{ type: "text", text: "hello" }],
+    });
+  });
+
+  it("enforces maxActiveTasks on synchronous fallback calls for optional tools", async () => {
+    const store = createTaskStore({ maxActiveTasks: 1 });
+    let releaseFirst: (() => void) | undefined;
+    const firstEntered = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let unblockFirst: (() => void) | undefined;
+    const firstGate = new Promise<void>((resolve) => {
+      unblockFirst = resolve;
+    });
+    const handler = createMcpHandler(() => {
+      const server = new McpServer({ name: "limit-server", version: "1.0.0" });
       registerTaskTool(
         server,
-        "slow",
-        { taskSupport: "optional" },
-        async (_args, ctx) =>
-          new Promise((resolve) => {
-            ctx.signal.addEventListener("abort", () => {
-              aborted = true;
-              resolve({ content: [{ type: "text", text: "stopped" }] });
-            });
-          }),
+        "slow_optional",
+        {
+          description: "Optional slow tool",
+          taskSupport: "optional",
+          taskStore: store,
+        },
+        async (args) => {
+          const keys = Object.keys(args);
+          releaseFirst?.();
+          await firstGate;
+          return { content: [{ type: "text", text: `done:${keys.length}` }] };
+        },
       );
-      const client = new Client({ name: "client", version: "1.0.0" });
-      const [a, b] = InMemoryTransport.createLinkedPair();
-      await Promise.all([server.connect(b), client.connect(a)]);
-      try {
-        await client.listTools();
-        const stream = client.experimental.tasks.callToolStream({
-          name: "slow",
-          arguments: {},
-        });
-        const created = await stream.next();
-        const taskId =
-          created.value?.type === "taskCreated"
-            ? created.value.task.taskId
-            : "";
-        const cancelled = await client.experimental.tasks.cancelTask(taskId);
-        expect(cancelled.status).toBe("cancelled");
-        expect(aborted).toBe(true);
-        await stream.return(undefined);
+      return server;
+    });
+    const client = createSdkClient(false);
+    const transport = new StreamableHTTPClientTransport(
+      new URL("http://localhost/mcp"),
+      {
+        fetch: (input, init) => handler.fetch(new Request(input, init)),
+      },
+    );
+    cleanup.push(async () => {
+      unblockFirst?.();
+      await client.close().catch(() => {});
+      store.cleanup();
+    });
 
-        aborted = false;
-        const ac = new AbortController();
-        const plainCall = client
-          .callTool({ name: "slow", arguments: {} }, undefined, {
-            signal: ac.signal,
-          })
-          .catch(() => null);
-        await new Promise((r) => setTimeout(r, 15));
-        ac.abort();
-        await plainCall;
-        await new Promise((r) => setTimeout(r, 20));
-        expect(aborted).toBe(true);
-      } finally {
-        store.cleanup();
-        await Promise.allSettled([client.close(), server.close()]);
-      }
-    }
+    await client.connect(transport);
+
+    const firstCall = client.callTool({
+      name: "slow_optional",
+      arguments: {},
+    });
+    await firstEntered;
+
+    await expect(
+      client.callTool({ name: "slow_optional", arguments: {} }),
+    ).rejects.toMatchObject({ code: -32603 });
+    await expect(store.createTask({})).rejects.toThrow(/limit/);
+
+    unblockFirst?.();
+    await expect(firstCall).resolves.toMatchObject({
+      content: [{ type: "text", text: "done:0" }],
+    });
+    await expect(
+      client.callTool({ name: "slow_optional", arguments: {} }),
+    ).resolves.toMatchObject({
+      content: [{ type: "text", text: "done:0" }],
+    });
+  });
+
+  it("registers handlers idempotently for a single store", () => {
+    const store = createTaskStore();
+    const server = new McpServer({ name: "idempotent", version: "1.0.0" });
+    cleanup.push(() => store.cleanup());
+
+    registerTasksExtension(server, store);
+    expect(() => registerTasksExtension(server, store)).not.toThrow();
+    expect(() => registerTasksExtension(server, createTaskStore())).toThrow(
+      /different task store/,
+    );
+    expect(
+      server.server.getCapabilities().extensions?.[TASKS_EXTENSION_ID],
+    ).toEqual({});
   });
 });
