@@ -957,30 +957,49 @@ function createCatalogPlans(
 }
 
 const MAX_ELEMENT_ID_SEED = 1_000_000;
+const MAX_ID_PROBES = 128;
 const MAX_STATE_PATH_DEPTH = 32;
 const MAX_STATE_PATH_BYTES = 1024;
 const MAX_STREAM_DEPTH = 64;
 const MAX_STREAM_PATCHES = 20_000;
+const MAX_STREAM_STATEMENTS = 50_000;
 const MAX_STREAM_PATH_BYTES = 2 * 1024 * 1024;
 const MAX_STREAM_BUFFER_BYTES = 2 * 1024 * 1024;
 
-function highestElementId(value: unknown): number {
+function initIdCounters(value: unknown): {
+  counter: number;
+  prefixIndex: number;
+} {
   const elements = getByPath(value, "/elements");
-  if (!isPlainObject(elements)) return 0;
+  if (!isPlainObject(elements)) return { counter: 0, prefixIndex: 0 };
   let highest = 0;
+  let highestPrefix = 0;
   for (const key of Object.keys(elements)) {
-    const match = /^e(\d+)$/.exec(key);
-    if (!match) continue;
-    const parsed = Number(match[1]);
-    if (
-      Number.isSafeInteger(parsed) &&
-      parsed > highest &&
-      parsed <= MAX_ELEMENT_ID_SEED
-    ) {
-      highest = parsed;
+    const plain = /^e(\d+)$/.exec(key);
+    if (plain) {
+      const parsed = Number(plain[1]);
+      if (
+        Number.isSafeInteger(parsed) &&
+        parsed > highest &&
+        parsed <= MAX_ELEMENT_ID_SEED
+      ) {
+        highest = parsed;
+      }
+      continue;
+    }
+    const prefixed = /^e_(\d+)_/.exec(key);
+    if (prefixed) {
+      const parsed = Number(prefixed[1]);
+      if (
+        Number.isSafeInteger(parsed) &&
+        parsed > highestPrefix &&
+        parsed <= MAX_ELEMENT_ID_SEED
+      ) {
+        highestPrefix = parsed;
+      }
     }
   }
-  return highest;
+  return { counter: highest, prefixIndex: highestPrefix };
 }
 
 function buildStateSubtree(
@@ -1017,18 +1036,29 @@ function createCompiledStream<T>(
   let frames: Frame[] = [];
   let pending: string | null = null;
   let scanState: ScanState | null = null;
+  const initialIds = initIdCounters(result);
   let idPrefix = "e";
-  let prefixIndex = 0;
-  let counter = highestElementId(result);
+  let prefixIndex = initialIds.prefixIndex;
+  let counter = initialIds.counter;
   let recordedPathBytes = 0;
+  let statementCount = 0;
+  let exhausted = false;
+
+  function exhaust(message: string): never {
+    exhausted = true;
+    buffer = "";
+    position = 0;
+    scanState = null;
+    throw new Error(message);
+  }
 
   function record(patch: SpecStreamLine): void {
     if (applied.length >= MAX_STREAM_PATCHES) {
-      throw new Error("Stream patch limit exceeded");
+      exhaust("Stream patch limit exceeded");
     }
     const nextPathBytes = recordedPathBytes + patch.path.length;
     if (nextPathBytes > MAX_STREAM_PATH_BYTES) {
-      throw new Error("Stream path budget exceeded");
+      exhaust("Stream path budget exceeded");
     }
     applySpecStreamPatch(result as unknown as Record<string, unknown>, patch);
     recordedPathBytes = nextPathBytes;
@@ -1041,11 +1071,7 @@ function createCompiledStream<T>(
   }
 
   function nextId(): string {
-    const elements = getByPath(result, "/elements");
-    const limit = isPlainObject(elements)
-      ? Object.keys(elements).length + 2
-      : 2;
-    for (let step = 0; step < limit; step += 1) {
+    for (let step = 0; step < MAX_ID_PROBES; step += 1) {
       if (counter >= Number.MAX_SAFE_INTEGER - 1) {
         prefixIndex += 1;
         idPrefix = `e_${prefixIndex}_`;
@@ -1055,10 +1081,14 @@ function createCompiledStream<T>(
       const id = `${idPrefix}${counter}`;
       if (!hasElement(id)) return id;
     }
-    prefixIndex += 1;
-    idPrefix = `e_${prefixIndex}_`;
-    counter = 1;
-    return `${idPrefix}1`;
+    for (let step = 0; step < MAX_ID_PROBES; step += 1) {
+      prefixIndex += 1;
+      idPrefix = `e_${prefixIndex}_`;
+      counter = 1;
+      const id = `${idPrefix}1`;
+      if (!hasElement(id)) return id;
+    }
+    exhaust("Element ID allocation limit exceeded");
   }
 
   function pushFrame(frame: Frame): void {
@@ -1073,6 +1103,9 @@ function createCompiledStream<T>(
     props: Record<string, unknown>,
     meta: ElementMeta | null,
   ): string {
+    if (applied.length >= MAX_STREAM_PATCHES) {
+      exhaust("Stream patch limit exceeded");
+    }
     const id = nextId();
     const base = `/elements/${escapeToken(id)}`;
     const element: Record<string, unknown> = { type, props };
@@ -1349,7 +1382,9 @@ function createCompiledStream<T>(
   }
 
   function pump(final: boolean): void {
+    if (exhausted) return;
     for (;;) {
+      if (exhausted) break;
       const start = position;
       let recovery = position;
       try {
@@ -1372,6 +1407,10 @@ function createCompiledStream<T>(
         position = skipSeparators(position);
         recovery = position;
         if (position >= buffer.length) break;
+        statementCount += 1;
+        if (statementCount > MAX_STREAM_STATEMENTS) {
+          exhaust("Stream statement limit exceeded");
+        }
         const code = buffer.charCodeAt(position);
         if (code === CH_RBRACE) {
           position += 1;
@@ -1412,6 +1451,7 @@ function createCompiledStream<T>(
         }
         errors.push(error instanceof Error ? error.message : String(error));
         scanState = null;
+        if (exhausted) break;
         const next = recover(recovery);
         if (next < 0) {
           position = buffer.length;
@@ -1449,7 +1489,9 @@ function createCompiledStream<T>(
   return {
     push(chunk: string) {
       const before = applied.length;
+      if (exhausted) return collect(before);
       if (buffer.length + chunk.length > MAX_STREAM_BUFFER_BYTES) {
+        exhausted = true;
         errors.push("Stream buffer limit exceeded");
         buffer = "";
         position = 0;
@@ -1463,12 +1505,12 @@ function createCompiledStream<T>(
 
     flush() {
       const before = applied.length;
-      pump(true);
+      if (!exhausted) pump(true);
       return collect(before);
     },
 
     getResult() {
-      pump(true);
+      if (!exhausted) pump(true);
       return result;
     },
 
@@ -1489,10 +1531,13 @@ function createCompiledStream<T>(
       frames = [];
       pending = null;
       scanState = null;
+      const ids = initIdCounters(result);
       idPrefix = "e";
-      prefixIndex = 0;
-      counter = highestElementId(result);
+      prefixIndex = ids.prefixIndex;
+      counter = ids.counter;
       recordedPathBytes = 0;
+      statementCount = 0;
+      exhausted = false;
     },
   };
 }
