@@ -222,6 +222,7 @@ export function useUIStream({
       const decoder = new TextDecoder();
       const compiler = createSpecStreamCompiler<Spec>(currentSpec, catalog);
       let buffer = "";
+      let lastUnresolvedJson = "";
       let aborted = false;
 
       const consume = async (line: string): Promise<boolean> => {
@@ -232,18 +233,22 @@ export function useUIStream({
         const { result, newPatches } = compiler.push(`${line}\n`);
 
         if (newPatches.length > 0) {
+          lastUnresolvedJson = "";
           currentSpec = result;
           setSpec(structuredClone(currentSpec));
           return false;
         }
 
-        if (
-          !trimmed.startsWith("{") ||
-          compiler.getErrors().length === errorsBefore
-        ) {
+        if (!trimmed.startsWith("{")) {
           return false;
         }
 
+        if (compiler.getErrors().length === errorsBefore) {
+          lastUnresolvedJson = trimmed;
+          return false;
+        }
+
+        lastUnresolvedJson = "";
         malformedLines.push(trimmed);
         if (!abortOnMalformed) return false;
         await reader.cancel();
@@ -272,14 +277,19 @@ export function useUIStream({
       }
 
       if (!aborted) {
-        if (buffer.trim()) {
+        const trimmedTail = buffer.trim();
+        const errorsBefore = compiler.getErrors().length;
+        if (trimmedTail && !isNonPatchJson(trimmedTail)) {
           compiler.push(`${buffer}\n`);
         }
-        const errorsBefore = compiler.getErrors().length;
         currentSpec = compiler.getResult();
         setSpec(structuredClone(currentSpec));
-        if (compiler.getErrors().length > errorsBefore && buffer.trim()) {
-          malformedLines.push(buffer.trim());
+        if (compiler.getErrors().length > errorsBefore) {
+          const failedLine = trimmedTail || lastUnresolvedJson;
+          if (failedLine) {
+            malformedLines.push(failedLine);
+            if (abortOnMalformed) aborted = true;
+          }
         }
       }
 
