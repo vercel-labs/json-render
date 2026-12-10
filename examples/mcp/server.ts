@@ -8,46 +8,68 @@ import {
 } from "@modelcontextprotocol/node";
 import { createServer } from "node:http";
 import fs from "node:fs";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { catalog } from "./src/catalog.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+const htmlPath = path.join(__dirname, "dist", "index.html");
+const fontPath = fileURLToPath(
+  new URL(
+    "./node_modules/geist/dist/fonts/geist-sans/Geist-Regular.ttf",
+    import.meta.url,
+  ),
+);
+
+let htmlData: string | undefined;
+let fontData: Promise<Buffer> | undefined;
+
 function loadHtml(): string {
-  const htmlPath = path.join(__dirname, "dist", "index.html");
+  if (htmlData !== undefined) return htmlData;
   if (!fs.existsSync(htmlPath)) {
     throw new Error(
       `Built HTML not found at ${htmlPath}. Run 'pnpm build' first.`,
     );
   }
-  return fs.readFileSync(htmlPath, "utf-8");
+  htmlData = fs.readFileSync(htmlPath, "utf-8");
+  return htmlData;
+}
+
+function loadFont(): Promise<Buffer> {
+  fontData ??= readFile(fontPath);
+  return fontData;
+}
+
+async function createApp() {
+  const [html, font] = await Promise.all([loadHtml(), loadFont()]);
+  return createMcpApp({
+    name: "json-render Example",
+    version: "1.0.0",
+    mode: {
+      kind: "ui+image",
+      catalog,
+      html,
+      image: {
+        fonts: [
+          { name: "Geist Sans", data: font, weight: 400, style: "normal" },
+        ],
+      },
+    },
+  });
 }
 
 async function startStdio() {
-  const html = loadHtml();
-  serveStdio(() =>
-    createMcpApp({
-      name: "json-render Example",
-      version: "1.0.0",
-      catalog,
-      html,
-    }),
-  );
+  await Promise.all([loadHtml(), loadFont()]);
+  serveStdio(createApp);
 }
 
 async function startHttp() {
-  const html = loadHtml();
+  await Promise.all([loadHtml(), loadFont()]);
   const host = process.env.HOST ?? "127.0.0.1";
   const port = parseInt(process.env.PORT ?? "3001", 10);
-  const handler = createMcpHandler(() =>
-    createMcpApp({
-      name: "json-render Example",
-      version: "1.0.0",
-      catalog,
-      html,
-    }),
-  );
+  const handler = createMcpHandler(createApp);
   const handleRequest = toNodeHandler(handler);
   const validateHost = localhostHostValidation();
   const validateOrigin = localhostOriginValidation();

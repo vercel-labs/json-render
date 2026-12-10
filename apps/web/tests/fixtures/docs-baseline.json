@@ -719,9 +719,9 @@
       "title": "@json-render/image",
       "metadataTitle": "@json-render/image API | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/api/image\")\n\n# @json-render/image\n",
-      "sourceSha256": "1028817240a11db9308494fad333aa7dd242717da3111d02005b8639e650771f",
-      "bodySha256": "017b4c36ba26294499088e36febc382cb2b001524fb0aa70ee266e4884f28ccb",
-      "markdownSha256": "bd44d3c20fc52bfebd685e396c4d40657ddb9ce8bab7d384dc607037c7bd8512",
+      "sourceSha256": "6c8e3c57f75d951f762c55e55871e312e2ac394a546a6232141c26f429e24e1c",
+      "bodySha256": "79efb095b8b23ee35037064aad71fb28c7054dacb322d5d2cd6dd7c46d88d88a",
+      "markdownSha256": "77baf83d93c135ede30fccf7e92d66f6385ea5a6a09aa5ecefc1dc8d7c35cd41",
       "headings": [
         {
           "title": "Install",
@@ -748,16 +748,52 @@
           "id": "root"
         },
         {
+          "title": "Frame",
+          "id": "frame"
+        },
+        {
           "title": "Layout",
           "id": "layout"
+        },
+        {
+          "title": "Box",
+          "id": "box"
+        },
+        {
+          "title": "Row",
+          "id": "row"
+        },
+        {
+          "title": "Column",
+          "id": "column"
         },
         {
           "title": "Content",
           "id": "content"
         },
         {
+          "title": "Heading",
+          "id": "heading"
+        },
+        {
+          "title": "Text",
+          "id": "text"
+        },
+        {
+          "title": "Image",
+          "id": "image"
+        },
+        {
           "title": "Decorative",
           "id": "decorative"
+        },
+        {
+          "title": "Divider",
+          "id": "divider"
+        },
+        {
+          "title": "Spacer",
+          "id": "spacer"
         },
         {
           "title": "Catalog Definitions",
@@ -995,9 +1031,9 @@
       "title": "@json-render/mcp",
       "metadataTitle": "@json-render/mcp API | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/api/mcp\")\n\n# @json-render/mcp\n",
-      "sourceSha256": "fc01572f78397d8e630e5e60f6ee5515c932df653478b050b11697102e79946e",
-      "bodySha256": "3af69477a1596fde8edf76d0a5616807380f26e04c8206312ccdc80ae4cd2ba5",
-      "markdownSha256": "fb2df1a42a7fe8cdd90eeed85865c507e4b6e88d894fa4837a8ceba8c4d13bae",
+      "sourceSha256": "ddc9de089765d52631571a9ef71f0804d7f9572fd0535c31fbc36758972f41fd",
+      "bodySha256": "8cd9ffd955195ed5ca3bbbca99f29a1decc4b22aa2a5c0565229a2be6466d29c",
+      "markdownSha256": "3fd80de4013426ed0ed7e7d84b2f62edcb1772f349d9871e83aef2b05af36938",
       "headings": [
         {
           "title": "Install",
@@ -1016,6 +1052,22 @@
           "id": "createmcpapp"
         },
         {
+          "title": "CreateMcpAppOptions",
+          "id": "createmcpappoptions"
+        },
+        {
+          "title": "CreateMcpAppModeOptions",
+          "id": "createmcpappmodeoptions"
+        },
+        {
+          "title": "McpAppMode",
+          "id": "mcpappmode"
+        },
+        {
+          "title": "McpImageOptions",
+          "id": "mcpimageoptions"
+        },
+        {
           "title": "registerJsonRenderTool",
           "id": "registerjsonrendertool"
         },
@@ -1024,12 +1076,32 @@
           "id": "registerjsonrenderresource"
         },
         {
-          "title": "Client API (@json-render/mcp/app)",
+          "title": "registerJsonRenderImageTool",
+          "id": "registerjsonrenderimagetool"
+        },
+        {
+          "title": "standardImageCatalog",
+          "id": "standardimagecatalog"
+        },
+        {
+          "title": "Custom catalogs",
+          "id": "custom-catalogs"
+        },
+        {
+          "title": "Client API (`@json-render/mcp/app`)",
           "id": "client-api-json-rendermcpapp"
         },
         {
           "title": "useJsonRenderApp",
           "id": "usejsonrenderapp"
+        },
+        {
+          "title": "Streaming",
+          "id": "streaming"
+        },
+        {
+          "title": "UseJsonRenderAppReturn",
+          "id": "usejsonrenderappreturn"
         },
         {
           "title": "buildAppHtml",

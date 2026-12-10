@@ -1,5 +1,10 @@
 export type {
+  CreateMcpAppModeOptions,
   CreateMcpAppOptions,
+  ImageFont,
+  ImageToolFormat,
+  McpAppMode,
+  McpImageOptions,
   McpToolOptions,
   RegisterToolOptions,
   RegisterResourceOptions,
