@@ -100,6 +100,8 @@ export function useUIStream({
   onCompleteRef.current = onComplete;
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
+  const catalogRef = useRef(catalog);
+  catalogRef.current = catalog;
 
   const clear = useCallback(() => {
     setSpec(null);
@@ -162,7 +164,10 @@ export function useUIStream({
 
         const decoder = new TextDecoder();
         let buffer = "";
-        const compiler = createSpecStreamCompiler<Spec>(currentSpec, catalog);
+        const compiler = createSpecStreamCompiler<Spec>(
+          currentSpec,
+          catalogRef.current,
+        );
 
         const consume = (line: string) => {
           const trimmed = line.trim();
@@ -578,6 +583,8 @@ export function useChatUI({
   onCompleteRef.current = onComplete;
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
+  const chatCatalogRef = useRef(catalog);
+  chatCatalogRef.current = catalog;
 
   const clear = useCallback(() => {
     setMessages([]);
@@ -691,7 +698,7 @@ export function useChatUI({
               );
             },
           },
-          catalog,
+          chatCatalogRef.current,
         );
 
         while (true) {
