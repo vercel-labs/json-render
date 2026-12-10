@@ -995,9 +995,9 @@
       "title": "@json-render/mcp",
       "metadataTitle": "@json-render/mcp API | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/api/mcp\")\n\n# @json-render/mcp\n",
-      "sourceSha256": "dd84dcadecefa9f3d4ecd0ed26bd1b0228f3ea6d697e2660709d908d05d835fd",
-      "bodySha256": "a076527f1fd2383cde7cfa0c896fa20e7dd8f0cf0fe62f4dcbd73258895fee87",
-      "markdownSha256": "73de7baa68dcb0981c0e3667d533284ee82a8dc4b6317f68275cf62cb80b2fa0",
+      "sourceSha256": "e89cbca5153c17d4f24176c73a232787764a7a3eb856b30a71f66a0912d1d723",
+      "bodySha256": "11e42f1c9aedaa08ed25070f6e744d08d41b799dcb84fce5dc52424b8ff1c2c1",
+      "markdownSha256": "7b028246ceaaa8166d7d3bdc4d5f119ccf3b9be3ff880931e6a655180f19cd39",
       "headings": [
         {
           "title": "Install",

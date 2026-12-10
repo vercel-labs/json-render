@@ -43,12 +43,13 @@ import { useJsonRenderApp } from "@json-render/mcp/app";
 import { JSONUIProvider, Renderer } from "@json-render/react";
 
 function McpAppView({ registry }) {
-  const { spec, loading, error } = useJsonRenderApp();
+  const { spec, partialSpec, loading, error } = useJsonRenderApp();
+  const current = partialSpec ?? spec;
   if (error) return <div>Error: {error.message}</div>;
-  if (!spec) return <div>Waiting...</div>;
+  if (!current) return <div>Waiting...</div>;
   return (
-    <JSONUIProvider registry={registry} initialState={spec.state ?? {}}>
-      <Renderer spec={spec} registry={registry} loading={loading} />
+    <JSONUIProvider registry={registry} initialState={current.state ?? {}}>
+      <Renderer spec={current} registry={registry} loading={loading} />
     </JSONUIProvider>
   );
 }
@@ -69,7 +70,7 @@ function McpAppView({ registry }) {
 
 ## Client API (`@json-render/mcp/app`)
 
-- `useJsonRenderApp(options?)` - React hook, returns `{ spec, loading, connected, error, callServerTool }`
+- `useJsonRenderApp(options?)` - React hook, returns `{ spec, partialSpec, streaming, loading, connected, error, callServerTool }`
 - `buildAppHtml(options)` - generate HTML from bundled JS/CSS
 
 ## Building the iframe HTML

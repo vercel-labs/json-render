@@ -17,8 +17,12 @@ export interface UseJsonRenderAppOptions {
  * Return value of `useJsonRenderApp`.
  */
 export interface UseJsonRenderAppReturn {
-  /** The current json-render spec (null until the first tool result). */
+  /** The current json-render spec from the last completed tool result. */
   spec: Spec | null;
+  /** Latest spec from streaming tool input, before the tool result arrives. */
+  partialSpec: Spec | null;
+  /** Whether partial tool input is currently being received. */
+  streaming: boolean;
   /** Whether the app is still connecting to the host. */
   connecting: boolean;
   /** Whether the app is connected to the host. */
@@ -108,12 +112,12 @@ function parseSpecFromToolResult(result: {
 }
 
 /**
- * React hook that connects to the MCP host, listens for tool results,
- * and maintains the current json-render spec.
+ * React hook that connects to the MCP host, listens for streaming tool input
+ * and tool results, and maintains the current json-render spec.
  *
- * Follows the official MCP Apps pattern: create an `App` instance,
- * register the `ontoolresult` handler, then call `app.connect()`
- * which internally creates a PostMessageTransport to the host.
+ * Follows the official MCP Apps pattern: create an `App` instance, register the
+ * tool input and result handlers, then call `app.connect()` which internally
+ * creates a PostMessageTransport to the host.
  */
 export function useJsonRenderApp(
   options: UseJsonRenderAppOptions = {},
@@ -121,6 +125,8 @@ export function useJsonRenderApp(
   const { name = "json-render", version = "1.0.0" } = options;
 
   const [spec, setSpec] = useState<Spec | null>(null);
+  const [partialSpec, setPartialSpec] = useState<Spec | null>(null);
+  const [streaming, setStreaming] = useState(false);
   const [loading, setLoading] = useState(true);
   const [connection, setConnection] = useState<ConnectionState>({
     status: "connecting",
@@ -137,12 +143,31 @@ export function useJsonRenderApp(
     const app = new App({ name, version });
     updateConnection({ status: "connecting", app });
 
+    app.ontoolinputpartial = (params) => {
+      if (connectionRef.current.app !== app) return;
+      const parsed = readSpec(params.arguments);
+      if (!parsed) return;
+      setPartialSpec(parsed);
+      setStreaming(true);
+      setLoading(true);
+    };
+
+    app.ontoolinput = (params) => {
+      if (connectionRef.current.app !== app) return;
+      const parsed = readSpec(params.arguments);
+      if (!parsed) return;
+      setPartialSpec(parsed);
+      setStreaming(true);
+    };
+
     app.ontoolresult = (result) => {
       if (connectionRef.current.app !== app) return;
       const parsed = parseSpecFromToolResult(result);
+      setPartialSpec(null);
+      setStreaming(false);
+      setLoading(false);
       if (parsed) {
         setSpec(parsed);
-        setLoading(false);
       }
     };
 
@@ -171,6 +196,8 @@ export function useJsonRenderApp(
     async (toolName: string, args: Record<string, unknown> = {}) => {
       const app = connectionRef.current.app;
       if (!app) return;
+      setPartialSpec(null);
+      setStreaming(false);
       setLoading(true);
       try {
         const result = await app.callServerTool({
@@ -188,6 +215,8 @@ export function useJsonRenderApp(
 
   return {
     spec,
+    partialSpec,
+    streaming,
     connecting: connection.status === "connecting",
     connected: connection.status === "connected",
     error: connection.status === "error" ? connection.error : null,

@@ -61,14 +61,15 @@ import { useJsonRenderApp } from "@json-render/mcp/app";
 import { JSONUIProvider, Renderer } from "@json-render/react";
 
 function McpAppView({ registry }) {
-  const { spec, loading, connected, error } = useJsonRenderApp();
+  const { spec, partialSpec, loading, connected, error } = useJsonRenderApp();
+  const current = partialSpec ?? spec;
 
   if (error) return <div>Error: {error.message}</div>;
-  if (!spec) return <div>Waiting for spec...</div>;
+  if (!current) return <div>Waiting for spec...</div>;
 
   return (
-    <JSONUIProvider registry={registry} initialState={spec.state ?? {}}>
-      <Renderer spec={spec} registry={registry} loading={loading} />
+    <JSONUIProvider registry={registry} initialState={current.state ?? {}}>
+      <Renderer spec={current} registry={registry} loading={loading} />
     </JSONUIProvider>
   );
 }
@@ -121,11 +122,11 @@ Register a json-render UI resource on an existing `McpServer`. Returns a `Promis
 
 #### `useJsonRenderApp(options?)`
 
-React hook for the iframe-side app. Connects to the MCP host, receives tool results, and maintains the current json-render spec.
+React hook for the iframe-side app. Connects to the MCP host, receives tool input and tool results, and maintains the current json-render spec.
 
-The hook accepts a spec directly or wrapped as `{ spec }`. It looks for a JSON spec in the first text block, then checks `structuredContent` from a successful tool result.
+The hook accepts a spec directly or wrapped as `{ spec }`. It looks for a JSON spec in the first text block, then checks `structuredContent` from a successful tool result. `partialSpec` holds the latest spec from streaming tool input, and `streaming` is `true` until the tool result arrives. Render `partialSpec ?? spec` to show the interface while it is generated.
 
-Returns `{ spec, loading, connected, connecting, error, app, callServerTool }`.
+Returns `{ spec, partialSpec, streaming, loading, connected, connecting, error, app, callServerTool }`.
 
 #### `buildAppHtml(options)`
 

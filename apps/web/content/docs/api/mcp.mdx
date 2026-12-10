@@ -124,28 +124,34 @@ These exports run inside the sandboxed iframe rendered by the MCP host.
 
 ### useJsonRenderApp
 
-React hook that connects to the MCP host, listens for tool results, and maintains the current json-render spec.
+React hook that connects to the MCP host, listens for tool input and tool results, and maintains the current json-render spec.
 
 ```tsx
 import { useJsonRenderApp } from "@json-render/mcp/app";
 import { JSONUIProvider, Renderer } from "@json-render/react";
 
 function McpAppView({ registry }) {
-  const { spec, loading, connected, error } = useJsonRenderApp({
+  const { spec, partialSpec, loading, connected, error } = useJsonRenderApp({
     name: "my-app",
     version: "1.0.0",
   });
 
+  const current = partialSpec ?? spec;
+
   if (error) return <div>Error: {error.message}</div>;
-  if (!spec) return <div>Waiting...</div>;
+  if (!current) return <div>Waiting...</div>;
 
   return (
-    <JSONUIProvider registry={registry} initialState={spec.state ?? {}}>
-      <Renderer spec={spec} registry={registry} loading={loading} />
+    <JSONUIProvider registry={registry} initialState={current.state ?? {}}>
+      <Renderer spec={current} registry={registry} loading={loading} />
     </JSONUIProvider>
   );
 }
 ```
+
+#### Streaming
+
+Hosts that send partial tool input stream `ui/notifications/tool-input-partial` while the model fills the arguments. The hook exposes the latest partial spec as `partialSpec` and sets `streaming` to `true` until the tool result arrives. `spec` keeps the last completed result. Render `partialSpec ?? spec` to show the interface during generation.
 
 #### UseJsonRenderAppReturn
 
@@ -161,7 +167,17 @@ function McpAppView({ registry }) {
     <tr>
       <td><code>spec</code></td>
       <td><code>{'Spec | null'}</code></td>
-      <td>Current json-render spec</td>
+      <td>Current json-render spec from the last completed tool result</td>
+    </tr>
+    <tr>
+      <td><code>partialSpec</code></td>
+      <td><code>{'Spec | null'}</code></td>
+      <td>Latest spec from streaming tool input, before the result arrives</td>
+    </tr>
+    <tr>
+      <td><code>streaming</code></td>
+      <td><code>boolean</code></td>
+      <td>Whether partial tool input is being received</td>
     </tr>
     <tr>
       <td><code>loading</code></td>
