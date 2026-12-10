@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useReducer, useEffect, useCallback, useRef } from "react";
 import type { Spec } from "@json-render/core";
 import { App } from "@modelcontextprotocol/ext-apps";
 import type { CallToolResult } from "@modelcontextprotocol/client";
@@ -19,7 +19,7 @@ export interface UseJsonRenderAppOptions {
 export interface UseJsonRenderAppReturn {
   /** The current json-render spec from the last completed tool result. */
   spec: Spec | null;
-  /** Latest spec from streaming tool input, before the tool result arrives. */
+  /** Latest spec from streaming tool input, cleared when the call completes, is cancelled, or the connection closes. */
   partialSpec: Spec | null;
   /** Whether partial tool input is currently being received. */
   streaming: boolean;
@@ -46,7 +46,55 @@ export interface UseJsonRenderAppReturn {
 type ConnectionState =
   | { status: "connecting"; app: App | null }
   | { status: "connected"; app: App }
+  | { status: "closed"; app: null }
   | { status: "error"; app: App | null; error: Error };
+
+type ToolState =
+  | { status: "loading"; source: "host" | "client"; spec: Spec | null }
+  | { status: "streaming"; spec: Spec | null; partialSpec: Spec }
+  | { status: "idle"; spec: Spec | null };
+
+type ToolAction =
+  | { type: "loading"; source: "host" | "client" }
+  | { type: "stream"; partialSpec: Spec }
+  | { type: "result"; spec: Spec | null }
+  | { type: "host-cancel" }
+  | { type: "settle" };
+
+function reduceToolState(state: ToolState, action: ToolAction): ToolState {
+  switch (action.type) {
+    case "loading":
+      if (state.status === "loading" && state.source === action.source) {
+        return state;
+      }
+      return { status: "loading", source: action.source, spec: state.spec };
+    case "stream":
+      return {
+        status: "streaming",
+        spec: state.spec,
+        partialSpec: action.partialSpec,
+      };
+    case "result":
+      if (
+        state.status === "idle" &&
+        (action.spec === null || action.spec === state.spec)
+      ) {
+        return state;
+      }
+      return { status: "idle", spec: action.spec ?? state.spec };
+    case "host-cancel":
+      if (
+        state.status === "idle" ||
+        (state.status === "loading" && state.source === "client")
+      ) {
+        return state;
+      }
+      return { status: "idle", spec: state.spec };
+    case "settle":
+      if (state.status === "idle") return state;
+      return { status: "idle", spec: state.spec };
+  }
+}
 
 type ToolResultContent = CallToolResult["content"][number];
 
@@ -112,27 +160,29 @@ function parseSpecFromToolResult(result: {
 }
 
 /**
- * React hook that connects to the MCP host, listens for streaming tool input
- * and tool results, and maintains the current json-render spec.
+ * React hook that connects to the MCP host, listens for streaming tool input,
+ * tool results, and tool cancellations, and maintains the current json-render spec.
  *
  * Follows the official MCP Apps pattern: create an `App` instance, register the
- * tool input and result handlers, then call `app.connect()` which internally
- * creates a PostMessageTransport to the host.
+ * tool input, result, and cancellation handlers, then call `app.connect()` which
+ * internally creates a PostMessageTransport to the host.
  */
 export function useJsonRenderApp(
   options: UseJsonRenderAppOptions = {},
 ): UseJsonRenderAppReturn {
   const { name = "json-render", version = "1.0.0" } = options;
 
-  const [spec, setSpec] = useState<Spec | null>(null);
-  const [partialSpec, setPartialSpec] = useState<Spec | null>(null);
-  const [streaming, setStreaming] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [tool, dispatchTool] = useReducer(reduceToolState, {
+    status: "loading",
+    source: "host",
+    spec: null,
+  });
   const [connection, setConnection] = useState<ConnectionState>({
     status: "connecting",
     app: null,
   });
   const connectionRef = useRef<ConnectionState>(connection);
+  const toolGenerationRef = useRef(0);
 
   const updateConnection = useCallback((next: ConnectionState) => {
     connectionRef.current = next;
@@ -141,33 +191,49 @@ export function useJsonRenderApp(
 
   useEffect(() => {
     const app = new App({ name, version });
+    let closed = false;
+    toolGenerationRef.current += 1;
     updateConnection({ status: "connecting", app });
+    dispatchTool({ type: "loading", source: "host" });
 
     app.ontoolinputpartial = (params) => {
       if (connectionRef.current.app !== app) return;
       const parsed = readSpec(params.arguments);
       if (!parsed) return;
-      setPartialSpec(parsed);
-      setStreaming(true);
-      setLoading(true);
+      toolGenerationRef.current += 1;
+      dispatchTool({ type: "stream", partialSpec: parsed });
     };
 
     app.ontoolinput = (params) => {
       if (connectionRef.current.app !== app) return;
+      toolGenerationRef.current += 1;
       const parsed = readSpec(params.arguments);
-      if (!parsed) return;
-      setPartialSpec(parsed);
-      setStreaming(true);
+      if (parsed) {
+        dispatchTool({ type: "stream", partialSpec: parsed });
+      } else {
+        dispatchTool({ type: "loading", source: "host" });
+      }
     };
 
     app.ontoolresult = (result) => {
       if (connectionRef.current.app !== app) return;
+      toolGenerationRef.current += 1;
       const parsed = parseSpecFromToolResult(result);
-      setPartialSpec(null);
-      setStreaming(false);
-      setLoading(false);
-      if (parsed) {
-        setSpec(parsed);
+      dispatchTool({ type: "result", spec: parsed });
+    };
+
+    app.ontoolcancelled = () => {
+      if (connectionRef.current.app !== app) return;
+      dispatchTool({ type: "host-cancel" });
+    };
+
+    app.onclose = () => {
+      if (connectionRef.current.app !== app) return;
+      closed = true;
+      toolGenerationRef.current += 1;
+      dispatchTool({ type: "settle" });
+      if (connectionRef.current.status === "connected") {
+        updateConnection({ status: "closed", app: null });
       }
     };
 
@@ -175,18 +241,25 @@ export function useJsonRenderApp(
       .connect()
       .then(() => {
         if (connectionRef.current.app !== app) return;
+        if (closed) {
+          updateConnection({ status: "closed", app: null });
+          return;
+        }
         updateConnection({ status: "connected", app });
       })
       .catch((err: unknown) => {
         if (connectionRef.current.app !== app) return;
+        toolGenerationRef.current += 1;
         updateConnection({
           status: "error",
           app,
           error: err instanceof Error ? err : new Error(String(err)),
         });
+        dispatchTool({ type: "settle" });
       });
 
     return () => {
+      closed = true;
       connectionRef.current = { status: "connecting", app: null };
       app.close().catch(() => {});
     };
@@ -196,31 +269,35 @@ export function useJsonRenderApp(
     async (toolName: string, args: Record<string, unknown> = {}) => {
       const app = connectionRef.current.app;
       if (!app) return;
-      setPartialSpec(null);
-      setStreaming(false);
-      setLoading(true);
+      const generation = ++toolGenerationRef.current;
+      dispatchTool({ type: "loading", source: "client" });
+      let parsed: Spec | null = null;
       try {
         const result = await app.callServerTool({
           name: toolName,
           arguments: args,
         });
-        const parsed = parseSpecFromToolResult(result);
-        if (parsed) setSpec(parsed);
+        parsed = parseSpecFromToolResult(result);
       } finally {
-        setLoading(false);
+        if (
+          connectionRef.current.app === app &&
+          toolGenerationRef.current === generation
+        ) {
+          dispatchTool({ type: "result", spec: parsed });
+        }
       }
     },
     [],
   );
 
   return {
-    spec,
-    partialSpec,
-    streaming,
+    spec: tool.spec,
+    partialSpec: tool.status === "streaming" ? tool.partialSpec : null,
+    streaming: tool.status === "streaming",
     connecting: connection.status === "connecting",
     connected: connection.status === "connected",
     error: connection.status === "error" ? connection.error : null,
-    loading,
+    loading: tool.status !== "idle",
     app: connection.app,
     callServerTool,
   };

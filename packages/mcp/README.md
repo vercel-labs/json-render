@@ -124,7 +124,7 @@ Register a json-render UI resource on an existing `McpServer`. Returns a `Promis
 
 React hook for the iframe-side app. Connects to the MCP host, receives tool input and tool results, and maintains the current json-render spec.
 
-The hook accepts a spec directly or wrapped as `{ spec }`. It looks for a JSON spec in the first text block, then checks `structuredContent` from a successful tool result. `partialSpec` holds the latest spec from streaming tool input, and `streaming` is `true` until the tool result arrives. Render `partialSpec ?? spec` to show the interface while it is generated.
+The hook accepts a spec directly or wrapped as `{ spec }`. It looks for a JSON spec in the first text block, then checks `structuredContent` from a successful tool result. `partialSpec` holds the latest spec from streaming tool input, and `streaming` is `true` until the tool result arrives, the host cancels the call (`ui/notifications/tool-cancelled`), or the connection closes. Render `partialSpec ?? spec` to show the interface while it is generated.
 
 Returns `{ spec, partialSpec, streaming, loading, connected, connecting, error, app, callServerTool }`.
 

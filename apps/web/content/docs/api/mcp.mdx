@@ -151,7 +151,7 @@ function McpAppView({ registry }) {
 
 #### Streaming
 
-Hosts that send partial tool input stream `ui/notifications/tool-input-partial` while the model fills the arguments. The hook exposes the latest partial spec as `partialSpec` and sets `streaming` to `true` until the tool result arrives. `spec` keeps the last completed result. Render `partialSpec ?? spec` to show the interface during generation.
+Hosts that send partial tool input stream `ui/notifications/tool-input-partial` while the model fills the arguments. The hook exposes the latest partial spec as `partialSpec` and sets `streaming` to `true` until the tool result arrives, the host cancels the call with `ui/notifications/tool-cancelled`, or the connection closes. `spec` keeps the last completed result, so cancelling a streamed call clears `partialSpec`, sets `streaming` and `loading` to `false`, and falls back to `spec`. Render `partialSpec ?? spec` to show the interface during generation.
 
 #### UseJsonRenderAppReturn
 
@@ -172,7 +172,7 @@ Hosts that send partial tool input stream `ui/notifications/tool-input-partial` 
     <tr>
       <td><code>partialSpec</code></td>
       <td><code>{'Spec | null'}</code></td>
-      <td>Latest spec from streaming tool input, before the result arrives</td>
+      <td>Latest spec from streaming tool input, cleared when the call completes, is cancelled, or the connection closes</td>
     </tr>
     <tr>
       <td><code>streaming</code></td>
