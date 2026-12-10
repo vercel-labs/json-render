@@ -68,6 +68,21 @@ function buildYamlUserPrompt(
   ].join("\n");
 }
 
+async function* readTextChunks(
+  stream: ReadableStream<string>,
+): AsyncGenerator<string> {
+  const reader = stream.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      yield value;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export async function POST(req: Request) {
   const headersList = await headers();
   const ip = headersList.get("x-forwarded-for")?.split(",")[0] ?? "anonymous";
@@ -124,11 +139,17 @@ export async function POST(req: Request) {
   });
 
   const encoder = new TextEncoder();
-  const textStream = result.textStream;
+  const textStream: ReadableStream<string> = isYaml
+    ? result.textStream
+    : result.textStream.pipeThrough(
+        playgroundCatalog.createStreamTransform(
+          context?.previousSpec ?? undefined,
+        ),
+      );
 
   const stream = new ReadableStream({
     async start(controller) {
-      for await (const chunk of textStream) {
+      for await (const chunk of readTextChunks(textStream)) {
         controller.enqueue(encoder.encode(chunk));
       }
       try {
