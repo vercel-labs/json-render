@@ -10,6 +10,10 @@ import {
  * Immutably set a value at a JSON Pointer path using structural sharing.
  * Only objects along the path are shallow-cloned; untouched branches keep
  * their original references.
+ *
+ * Array segments must be canonical RFC 6902 indexes; malformed tokens leave the
+ * root unchanged. A final `-` token appends to the array, matching `setByPath`
+ * and the `add` patch semantics used by the streaming renderers.
  */
 export function immutableSetByPath(
   root: StateModel,
@@ -26,7 +30,9 @@ export function immutableSetByPath(
     const seg = segments[i]!;
     const nextSeg = segments[i + 1];
     const nextIsArraySlot =
-      nextSeg !== undefined && parseArrayIndex(nextSeg) !== undefined;
+      nextSeg !== undefined &&
+      (parseArrayIndex(nextSeg) !== undefined ||
+        (nextSeg === "-" && i + 1 === segments.length - 1));
 
     if (Array.isArray(current)) {
       const index = parseArrayIndex(seg);
@@ -55,6 +61,10 @@ export function immutableSetByPath(
 
   const lastSeg = segments[segments.length - 1]!;
   if (Array.isArray(current)) {
+    if (lastSeg === "-") {
+      current.push(value);
+      return result;
+    }
     const index = parseArrayIndex(lastSeg);
     if (index === undefined || index > current.length) return root;
     current[index] = value;
@@ -63,6 +73,59 @@ export function immutableSetByPath(
   }
 
   return result;
+}
+
+/**
+ * True when a write to `path` appends to an array: the final segment is the
+ * `-` token and the parent resolves to an array, or to a missing value that
+ * {@link immutableSetByPath} creates as one.
+ *
+ * `getByPath` reports the write-only token as `undefined`, so the equality
+ * guards in `set`/`update` would otherwise silently drop appends of
+ * `undefined`. Object members literally named `-` are not appends and keep the
+ * ordinary equality no-op.
+ */
+function isArrayAppend(root: StateModel, path: string): boolean {
+  const segments = parseJsonPointer(path);
+  if (
+    segments.length < 2 ||
+    segments[segments.length - 1] !== "-" ||
+    segments.includes("__proto__")
+  ) {
+    return false;
+  }
+
+  let current: unknown = root;
+  for (let i = 0; i < segments.length - 1; i++) {
+    const seg = segments[i]!;
+    const nextSeg = segments[i + 1];
+    const nextIsArraySlot =
+      nextSeg !== undefined &&
+      (parseArrayIndex(nextSeg) !== undefined ||
+        (nextSeg === "-" && i + 1 === segments.length - 1));
+
+    let child: unknown;
+    if (Array.isArray(current)) {
+      const index = parseArrayIndex(seg);
+      if (index === undefined || index > current.length) return false;
+      child = current[index];
+    } else if (current !== null && typeof current === "object") {
+      child = (current as Record<string, unknown>)[seg];
+    } else {
+      child = undefined;
+    }
+
+    // Mirror the container inference in `immutableSetByPath`: a missing or
+    // non-container value becomes the type the next segment needs.
+    current =
+      child !== null && typeof child === "object"
+        ? child
+        : nextIsArraySlot
+          ? []
+          : {};
+  }
+
+  return Array.isArray(current);
 }
 
 /**
@@ -88,7 +151,9 @@ export function createStateStore(initialState: StateModel = {}): StateStore {
     },
 
     set(path: string, value: unknown): void {
-      if (getByPath(state, path) === value) return;
+      if (!isArrayAppend(state, path) && getByPath(state, path) === value) {
+        return;
+      }
       const next = immutableSetByPath(state, path, value);
       // A rejected path (for example a malformed array index) returns the same
       // snapshot, so there is nothing to publish and no subscriber to notify.
@@ -101,7 +166,7 @@ export function createStateStore(initialState: StateModel = {}): StateStore {
       let changed = false;
       let next = state;
       for (const [path, value] of Object.entries(updates)) {
-        if (getByPath(next, path) !== value) {
+        if (isArrayAppend(next, path) || getByPath(next, path) !== value) {
           const updated = immutableSetByPath(next, path, value);
           // Skip rejected paths that leave the snapshot identical, so a batch
           // of only-rejected updates does not notify subscribers.
@@ -163,7 +228,9 @@ export function createStoreAdapter(config: StoreAdapterConfig): StateStore {
 
     set(path: string, value: unknown): void {
       const current = config.getSnapshot();
-      if (getByPath(current, path) === value) return;
+      if (!isArrayAppend(current, path) && getByPath(current, path) === value) {
+        return;
+      }
       const next = immutableSetByPath(current, path, value);
       // A rejected path returns the identical snapshot; do not write it back or
       // bounce the underlying store.
@@ -175,7 +242,7 @@ export function createStoreAdapter(config: StoreAdapterConfig): StateStore {
       let next = config.getSnapshot();
       let changed = false;
       for (const [path, value] of Object.entries(updates)) {
-        if (getByPath(next, path) !== value) {
+        if (isArrayAppend(next, path) || getByPath(next, path) !== value) {
           const updated = immutableSetByPath(next, path, value);
           if (updated !== next) {
             next = updated;

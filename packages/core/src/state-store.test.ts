@@ -203,15 +203,22 @@ describe("state-store array paths", () => {
     },
   );
 
-  it("set ignores the append token and does not disturb nested values", () => {
+  it("set appends on the append token and ignores malformed nested indexes", () => {
     const store = createStateStore({ items: [{ value: "a" }, { value: "b" }] });
     const before = store.getSnapshot();
 
-    store.set("/items/-", { value: "c" });
     store.set("/items/01/value", "changed");
     store.set("/items/1foo/value", "changed");
 
     expect(store.getSnapshot()).toBe(before);
+
+    store.set("/items/-", { value: "c" });
+
+    expect(store.getSnapshot().items).toEqual([
+      { value: "a" },
+      { value: "b" },
+      { value: "c" },
+    ]);
   });
 
   it("set writes canonical indexes including multi-digit indexes", () => {
@@ -244,6 +251,14 @@ describe("state-store array paths", () => {
     expect(store.getSnapshot().items).toEqual(["A", "b", "C"]);
   });
 
+  it("appends to an empty array on the append token", () => {
+    const store = createStateStore({ items: [] as string[] });
+
+    store.set("/items/-", "a");
+
+    expect(store.getSnapshot().items).toEqual(["a"]);
+  });
+
   it("keeps object member names unrestricted", () => {
     const store = createStateStore({
       obj: { "01": "one", "1.5": "fraction" },
@@ -272,8 +287,18 @@ describe("state-store array paths", () => {
       },
     );
 
-    it("returns the original root for the append token", () => {
-      expect(immutableSetByPath(root, "/items/-", "x")).toBe(root);
+    it("appends on the append token without mutating the input", () => {
+      const next = immutableSetByPath(root, "/items/-", "x");
+
+      expect(next).not.toBe(root);
+      expect(next.items).toEqual(["a", "b", "c", "x"]);
+      expect(root.items).toEqual(["a", "b", "c"]);
+    });
+
+    it("creates a missing array for the append token", () => {
+      expect(immutableSetByPath({}, "/items/-", "a")).toEqual({
+        items: ["a"],
+      });
     });
 
     it("sets canonical indexes without mutating the input", () => {
@@ -304,7 +329,7 @@ describe("state-store array paths", () => {
 });
 
 describe("rejected array index writes are no-ops", () => {
-  const rejectedPaths = ["/items/01", "/items/1foo", "/items/-"];
+  const rejectedPaths = ["/items/01", "/items/1foo"];
 
   describe("createStateStore", () => {
     it.each(rejectedPaths)("set(%s) does not notify subscribers", (path) => {
@@ -340,6 +365,30 @@ describe("rejected array index writes are no-ops", () => {
 
       expect(listener).toHaveBeenCalledTimes(1);
       expect(store.getSnapshot().items).toEqual(["a", "B", "c"]);
+    });
+
+    it("set appends on the append token and notifies once", () => {
+      const store = createStateStore({ items: ["a", "b", "c"] });
+      const listener = vi.fn();
+      store.subscribe(listener);
+      const before = store.getSnapshot();
+
+      store.set("/items/-", "d");
+
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect(store.getSnapshot()).not.toBe(before);
+      expect(store.getSnapshot().items).toEqual(["a", "b", "c", "d"]);
+    });
+
+    it("update appends on the append token and notifies once", () => {
+      const store = createStateStore({ items: ["a", "b", "c"] });
+      const listener = vi.fn();
+      store.subscribe(listener);
+
+      store.update({ "/items/-": "d" });
+
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect(store.getSnapshot().items).toEqual(["a", "b", "c", "d"]);
     });
   });
 
@@ -387,6 +436,126 @@ describe("rejected array index writes are no-ops", () => {
       adapter.update({ "/items/0": "A", "/items/2": "C" });
       expect(setSnapshot).toHaveBeenCalledTimes(2);
       expect(adapter.getSnapshot().items).toEqual(["A", "B", "C"]);
+    });
+
+    it("appends on the append token through setSnapshot", () => {
+      const { adapter, setSnapshot } = createAdapter();
+
+      adapter.set("/items/-", "d");
+      expect(setSnapshot).toHaveBeenCalledTimes(1);
+      expect(adapter.getSnapshot().items).toEqual(["a", "b", "c", "d"]);
+
+      adapter.update({ "/items/-": "e" });
+      expect(setSnapshot).toHaveBeenCalledTimes(2);
+      expect(adapter.getSnapshot().items).toEqual(["a", "b", "c", "d", "e"]);
+    });
+  });
+});
+
+describe("append token writes accept undefined", () => {
+  describe("createStateStore", () => {
+    it("set appends undefined and notifies once", () => {
+      const store = createStateStore({ items: ["a", "b", "c"] });
+      const listener = vi.fn();
+      store.subscribe(listener);
+      const before = store.getSnapshot();
+
+      store.set("/items/-", undefined);
+
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect(store.getSnapshot()).not.toBe(before);
+      const items = store.getSnapshot().items as unknown[];
+      expect(items).toHaveLength(4);
+      expect(items[3]).toBeUndefined();
+    });
+
+    it("update appends undefined and notifies once", () => {
+      const store = createStateStore({ items: ["a", "b", "c"], x: 1 });
+      const listener = vi.fn();
+      store.subscribe(listener);
+
+      store.update({ "/items/-": undefined, "/x": 1 });
+
+      expect(listener).toHaveBeenCalledTimes(1);
+      const items = store.getSnapshot().items as unknown[];
+      expect(items).toHaveLength(4);
+      expect(items[3]).toBeUndefined();
+    });
+
+    it("set appends undefined to an inferred array", () => {
+      const store = createStateStore({});
+
+      store.set("/items/-", undefined);
+
+      const items = store.getSnapshot().items as unknown[];
+      expect(items).toHaveLength(1);
+      expect(items[0]).toBeUndefined();
+    });
+
+    it("keeps an unchanged object member named - as a no-op", () => {
+      const store = createStateStore({ obj: { "-": 1 } });
+      const listener = vi.fn();
+      store.subscribe(listener);
+      const before = store.getSnapshot();
+
+      store.set("/obj/-", 1);
+      store.update({ "/obj/-": 1 });
+
+      expect(listener).not.toHaveBeenCalled();
+      expect(store.getSnapshot()).toBe(before);
+    });
+  });
+
+  describe("createStoreAdapter", () => {
+    function createAdapter(initial: Record<string, unknown>) {
+      let snapshot = initial;
+      const setSnapshot = vi.fn((next: Record<string, unknown>) => {
+        snapshot = next;
+      });
+      const adapter = createStoreAdapter({
+        getSnapshot: () => snapshot,
+        setSnapshot,
+        subscribe: () => () => {},
+      });
+      return { adapter, setSnapshot };
+    }
+
+    it("set appends undefined with a single commit", () => {
+      const { adapter, setSnapshot } = createAdapter({
+        items: ["a", "b", "c"],
+      });
+      const before = adapter.getSnapshot();
+
+      adapter.set("/items/-", undefined);
+
+      expect(setSnapshot).toHaveBeenCalledTimes(1);
+      expect(adapter.getSnapshot()).not.toBe(before);
+      const items = adapter.getSnapshot().items as unknown[];
+      expect(items).toHaveLength(4);
+      expect(items[3]).toBeUndefined();
+    });
+
+    it("update appends undefined with a single commit", () => {
+      const { adapter, setSnapshot } = createAdapter({
+        items: ["a", "b", "c"],
+      });
+
+      adapter.update({ "/items/-": undefined });
+
+      expect(setSnapshot).toHaveBeenCalledTimes(1);
+      const items = adapter.getSnapshot().items as unknown[];
+      expect(items).toHaveLength(4);
+      expect(items[3]).toBeUndefined();
+    });
+
+    it("keeps an unchanged object member named - as a no-op", () => {
+      const { adapter, setSnapshot } = createAdapter({ obj: { "-": 1 } });
+      const before = adapter.getSnapshot();
+
+      adapter.set("/obj/-", 1);
+
+      expect(setSnapshot).not.toHaveBeenCalled();
+      expect(adapter.getSnapshot()).toBe(before);
     });
   });
 });
