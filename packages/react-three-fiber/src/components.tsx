@@ -37,6 +37,9 @@ import type { ThreeProps } from "./catalog";
 // Helpers
 // =============================================================================
 
+export const DEFAULT_EXTRUDED_TEXT_FONT =
+  "https://cdn.jsdelivr.net/npm/three/examples/fonts/helvetiker_regular.typeface.json";
+
 type Vec3 = [number, number, number];
 
 const DEFAULT_POS: Vec3 = [0, 0, 0];
@@ -360,9 +363,7 @@ export const threeComponents = {
   ),
 
   ExtrudedText: ({ props }: BaseComponentProps<ThreeProps<"ExtrudedText">>) => {
-    const font =
-      props.font ??
-      "https://cdn.jsdelivr.net/npm/three/examples/fonts/helvetiker_regular.typeface.json";
+    const font = sanitizeUrl(props.font) ?? DEFAULT_EXTRUDED_TEXT_FONT;
     const inner = (
       <DreiText3D
         font={font}

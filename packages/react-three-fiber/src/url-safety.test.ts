@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { threeComponents } from "./components";
+import { DEFAULT_EXTRUDED_TEXT_FONT, threeComponents } from "./components";
 
 const blocked = [
   "javascript:alert(1)",
@@ -38,6 +38,14 @@ function renderModel(prop: "url" | "src", value: string) {
   });
 }
 
+function renderExtrudedText(font: string) {
+  const props = { text: "Hello", font };
+  return (threeComponents.ExtrudedText as any)({
+    props,
+    element: { type: "ExtrudedText", props, children: [] },
+  });
+}
+
 describe("@json-render/react-three-fiber URL props", () => {
   it("rejects unsafe Model and GaussianSplat sources", () => {
     for (const value of blocked) {
@@ -54,6 +62,22 @@ describe("@json-render/react-three-fiber URL props", () => {
           (node) => typeof node.type !== "string" && "src" in node.props,
         ),
       ).toBe(false);
+    }
+  });
+
+  it("falls back to the default typeface for unsafe fonts", () => {
+    for (const value of blocked) {
+      const tree = renderExtrudedText(value);
+      const node = collect(tree).find((node) => "font" in node.props);
+      expect(node?.props.font).toBe(DEFAULT_EXTRUDED_TEXT_FONT);
+    }
+  });
+
+  it("keeps allowed ExtrudedText fonts", () => {
+    for (const value of allowed) {
+      const tree = renderExtrudedText(value);
+      const node = collect(tree).find((node) => "font" in node.props);
+      expect(node?.props.font).toBe(value);
     }
   });
 

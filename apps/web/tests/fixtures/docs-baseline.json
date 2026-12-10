@@ -3395,9 +3395,9 @@
       "title": "Renderers",
       "metadataTitle": "Renderers | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/renderers\")\n\n# Renderers\n",
-      "sourceSha256": "1f86a5d7c28aada98851e6ed9fe5552277bf32b9a0694feda6e348d9339ddb62",
-      "bodySha256": "e3e8ffe8dc5ba44c34315320cfd83c7d256818361c2cc01ec9c2d412b7fd42f4",
-      "markdownSha256": "46124fe86fd74c597e2d07d82d7486688b699b75f5c5e2a07d47a983b07ddbc9",
+      "sourceSha256": "d9ec84306b6081d8035a7187a674d3c91d57703c3dd39e4e269d3d37b37104b8",
+      "bodySha256": "45f2e49348e12829eba43d63f8aad135ab1c8ff97b2ff7827bce01a55dfb4c3b",
+      "markdownSha256": "7eec3c7d17e9ddbca505190642c18997aa6a6be0e76c3f2d6ca7ffdd313fa340",
       "headings": [
         {
           "title": "React",
