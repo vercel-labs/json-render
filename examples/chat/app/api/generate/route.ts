@@ -7,6 +7,7 @@ import {
   type UIMessage,
 } from "ai";
 import { pipeJsonRender } from "@json-render/core";
+import { explorerCatalog } from "@/lib/render/catalog";
 import { headers } from "next/headers";
 
 export const maxDuration = 60;
@@ -54,7 +55,7 @@ export async function POST(req: Request) {
 
   const stream = createUIMessageStream({
     execute: async ({ writer }) => {
-      writer.merge(pipeJsonRender(result.toUIMessageStream()));
+      writer.merge(pipeJsonRender(result.toUIMessageStream(), explorerCatalog));
     },
   });
 

@@ -44,7 +44,13 @@ export async function POST(req: Request) {
     });
 
     console.log("[API] returning text stream response");
-    return result.toTextStreamResponse();
+    const stream = result.textStream
+      .pipeThrough(catalog.createStreamTransform(context?.previousSpec))
+      .pipeThrough(new TextEncoderStream());
+
+    return new Response(stream, {
+      headers: { "Content-Type": "text/plain; charset=utf-8" },
+    });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";
     console.error("API generate error:", message);
