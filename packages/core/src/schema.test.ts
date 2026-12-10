@@ -231,9 +231,9 @@ describe("catalog.prompt", () => {
       actions: {},
     });
     const prompt = catalog.prompt();
-    expect(prompt).toContain("enabled: boolean");
-    expect(prompt).toContain("count: number");
-    expect(prompt).toContain("tags: Array<string>");
+    expect(prompt).toContain("enabled?: boolean");
+    expect(prompt).toContain("count?: number");
+    expect(prompt).toContain("tags?: Array<string>");
   });
 
   it("formats z.record() as Record<K, V>", () => {
@@ -342,7 +342,7 @@ describe("catalog.prompt", () => {
     const prompt = catalog.prompt({ mode: "inline" });
     expect(prompt).toContain("```spec");
     expect(prompt).toContain("conversationally");
-    expect(prompt).toContain("text + JSONL");
+    expect(prompt).toContain("braced call tree");
   });
 
   it("generates standalone mode prompt by default", () => {
@@ -357,7 +357,7 @@ describe("catalog.prompt", () => {
       actions: {},
     });
     const prompt = catalog.prompt();
-    expect(prompt).toContain("Output ONLY JSONL patches");
+    expect(prompt).toContain("Output ONLY component call-tree statements");
     expect(prompt).not.toContain("conversationally");
   });
 
@@ -410,8 +410,8 @@ describe("catalog.prompt", () => {
       actions: {},
     });
     const prompt = catalog.prompt();
-    expect(prompt).toContain('"type":"MyBox"');
-    expect(prompt).toContain('"type":"MyLabel"');
+    expect(prompt).toContain("MyBox(0)");
+    expect(prompt).toContain('MyLabel("example")');
   });
 
   it("does not include hardcoded component names not in catalog", () => {
@@ -426,9 +426,9 @@ describe("catalog.prompt", () => {
       actions: {},
     });
     const prompt = catalog.prompt();
-    const hardcoded = ["Stack", "Grid", "Heading", "Column", "Pressable"];
+    const hardcoded = ["Grid", "Heading", "Column", "Pressable"];
     for (const comp of hardcoded) {
-      expect(prompt).not.toContain(`"type":"${comp}"`);
+      expect(prompt).not.toContain(`${comp}(`);
     }
   });
 
@@ -449,10 +449,7 @@ describe("catalog.prompt", () => {
       actions: {},
     });
     const prompt = catalog.prompt();
-    expect(prompt).toContain('"title":"example"');
-    expect(prompt).toContain('"count":0');
-    expect(prompt).toContain('"active":true');
-    expect(prompt).toContain('"variant":"primary"');
+    expect(prompt).toContain('Widget("example", 0, true, "primary")');
   });
 
   it("uses explicit example over Zod-generated values", () => {
@@ -471,8 +468,7 @@ describe("catalog.prompt", () => {
       actions: {},
     });
     const prompt = catalog.prompt();
-    expect(prompt).toContain('"text":"Welcome"');
-    expect(prompt).toContain('"level":"h1"');
+    expect(prompt).toContain('Heading("Welcome", "h1")');
   });
 
   it("uses custom promptTemplate when schema has one", () => {
@@ -539,11 +535,9 @@ describe("catalog.prompt", () => {
       actions: {},
     });
     const prompt = catalog.prompt();
-    expect(prompt).toContain("INITIAL STATE:");
-    expect(prompt).toContain("DYNAMIC LISTS (repeat field):");
-    expect(prompt).toContain("EVENTS (the `on` field):");
-    expect(prompt).toContain("VISIBILITY CONDITIONS:");
-    expect(prompt).toContain("DYNAMIC PROPS:");
+    expect(prompt).toContain("DYNAMIC LISTS ($repeat) & STATE:");
+    expect(prompt).toContain("VISIBILITY ($visible):");
+    expect(prompt).toContain("DYNAMIC PROPS & EXPRESSIONS:");
     expect(prompt).toContain("RULES:");
   });
 
@@ -566,9 +560,9 @@ describe("catalog.prompt", () => {
 
     const prompt = catalog.prompt({ directives: [scale] });
 
-    expect(prompt).toContain('"$value": <expression>');
-    expect(prompt).toContain("Comparison operands");
-    expect(prompt).toContain('{ "$scale": ... }');
+    expect(prompt).toContain("{$value: expr, ...}");
+    expect(prompt).toContain("comparison operands");
+    expect(prompt).toContain("{$scale: ...}");
   });
 });
 

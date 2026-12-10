@@ -30,6 +30,7 @@ function jsonPatchInstructions(): string {
     '- Add: {"op":"add","path":"/elements/new-key","value":{...}}',
     '- Replace: {"op":"replace","path":"/elements/existing-key","value":{...}}',
     '- Remove: {"op":"remove","path":"/elements/old-key"}',
+    "- Insert subtree: @existing-id + { Component(...){ ... } }",
     "Only output patches for what needs to change.",
   ].join("\n");
 }
