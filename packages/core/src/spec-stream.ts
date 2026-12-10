@@ -410,14 +410,52 @@ function pointerOf(segments: ReadonlyArray<string | number>): string {
   return segments.map((segment) => `/${escapeToken(String(segment))}`).join("");
 }
 
-function cloneValue(value: unknown): unknown {
+const MAX_CLONE_DEPTH = 64;
+const MAX_CLONE_NODES = 100_000;
+
+function cloneValue(
+  value: unknown,
+  seen = new Map<object, unknown>(),
+  active = new Set<object>(),
+  budget = { nodes: 0 },
+  depth = 0,
+): unknown {
   if (value === null || typeof value !== "object") return value;
-  if (Array.isArray(value)) return value.map(cloneValue);
-  const out: Record<string, unknown> = {};
-  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-    if (!FORBIDDEN_KEYS.has(key)) out[key] = cloneValue(item);
+  if (active.has(value)) {
+    throw new Error("Circular reference is not supported");
   }
-  return out;
+  const cached = seen.get(value);
+  if (cached !== undefined) return cached;
+  if (depth >= MAX_CLONE_DEPTH) {
+    throw new Error("Clone nesting depth exceeded");
+  }
+  budget.nodes += 1;
+  if (budget.nodes > MAX_CLONE_NODES) {
+    throw new Error("Clone node budget exceeded");
+  }
+  active.add(value);
+  try {
+    if (Array.isArray(value)) {
+      const out: unknown[] = [];
+      seen.set(value, out);
+      for (let i = 0; i < value.length; i += 1) {
+        out[i] = cloneValue(value[i], seen, active, budget, depth + 1);
+      }
+      return out;
+    }
+    const out: Record<string, unknown> = {};
+    seen.set(value, out);
+    for (const [key, item] of Object.entries(
+      value as Record<string, unknown>,
+    )) {
+      if (!FORBIDDEN_KEYS.has(key)) {
+        out[key] = cloneValue(item, seen, active, budget, depth + 1);
+      }
+    }
+    return out;
+  } finally {
+    active.delete(value);
+  }
 }
 
 function clonePatch(patch: SpecStreamLine): SpecStreamLine {

@@ -1616,4 +1616,27 @@ describe("compiler initial spec isolation", () => {
 
     expect(previousSpec).toEqual(snapshot);
   });
+
+  it("clones shared copy-DAG graphs in linear time and rejects circular references", () => {
+    let shared: Record<string, unknown> = { leaf: 1 };
+    for (let i = 0; i < 40; i += 1) {
+      shared = { left: shared, right: shared };
+    }
+    const previous = {
+      root: "e1",
+      elements: { e1: { type: "Card", props: {}, children: [] } },
+      state: { graph: shared },
+    };
+    const compiler = createSpecStreamCompiler(previous);
+    const cloned = compiler.getResult();
+    const graph = cloned.state?.graph as Record<string, unknown>;
+    expect(graph !== shared).toBe(true);
+    expect(graph.left === graph.right).toBe(true);
+
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+    expect(() => createSpecStreamCompiler(cyclic)).toThrow(
+      "Circular reference",
+    );
+  });
 });
