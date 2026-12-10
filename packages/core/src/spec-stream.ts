@@ -177,6 +177,10 @@ const EMPTY_PROP_ORDER: ComponentPropOrder = {
 };
 
 const propOrderCache = new WeakMap<object, ComponentPropOrder>();
+const nullableMaterialize = new WeakMap<
+  ComponentPropOrder,
+  ReadonlySet<string>
+>();
 
 /**
  * Read the prop order of a props schema: required props first, then optional, nullable and defaulted ones, each in declaration order.
@@ -226,19 +230,23 @@ function buildPropOrder(schema: Record<string, unknown>): ComponentPropOrder {
   const required: string[] = [];
   const optional: string[] = [];
   const nullable = new Set<string>();
+  const materialize = new Set<string>();
   for (const [name, field] of Object.entries(
     shape as Record<string, unknown>,
   )) {
     const flags = fieldFlags(field);
     if (flags.nullable) nullable.add(name);
+    if (flags.nullable && !flags.acceptsUndefined) materialize.add(name);
     if (flags.optional) optional.push(name);
     else required.push(name);
   }
-  return {
+  const order: ComponentPropOrder = {
     ordered: [...required, ...optional],
     required: new Set(required),
     nullable,
   };
+  if (materialize.size > 0) nullableMaterialize.set(order, materialize);
+  return order;
 }
 
 function zodDefinition(node: unknown): Record<string, unknown> | null {
@@ -256,9 +264,14 @@ function zodKind(def: Record<string, unknown>): string {
   return typeof type === "string" ? type.replace(/^Zod/, "").toLowerCase() : "";
 }
 
-function fieldFlags(field: unknown): { optional: boolean; nullable: boolean } {
+function fieldFlags(field: unknown): {
+  optional: boolean;
+  nullable: boolean;
+  acceptsUndefined: boolean;
+} {
   let optional = false;
   let nullable = false;
+  let acceptsUndefined = false;
   let node: unknown = field;
 
   for (let depth = 0; depth < 8; depth += 1) {
@@ -273,6 +286,7 @@ function fieldFlags(field: unknown): { optional: boolean; nullable: boolean } {
     const optin = (node as { _zod?: { optin?: unknown } })._zod?.optin;
     if (kind === "optional" || kind === "default" || optin === "optional") {
       optional = true;
+      acceptsUndefined = true;
     }
     if (kind === "nullable") {
       optional = true;
@@ -282,7 +296,7 @@ function fieldFlags(field: unknown): { optional: boolean; nullable: boolean } {
     node = def.innerType ?? def.in ?? def.wrapped ?? def.schema;
   }
 
-  return { optional, nullable };
+  return { optional, nullable, acceptsUndefined };
 }
 
 function deepEqual(a: unknown, b: unknown): boolean {
@@ -916,7 +930,6 @@ function mapCallArgs(
     const key = i < ordered.length ? ordered[i]! : `_${i}`;
     if (!FORBIDDEN_KEYS.has(key)) props[key] = args.positional[i];
   }
-  if (args.keywords.length === 0) return { props, meta: null };
   let meta: ElementMeta | null = null;
   for (const [key, value] of args.keywords) {
     if (key === "$visible") {
@@ -933,6 +946,14 @@ function mapCallArgs(
       meta.repeat = expandRepeat(value);
     } else if (!FORBIDDEN_KEYS.has(key)) {
       props[key] = value;
+    }
+  }
+  const materialize = plan ? nullableMaterialize.get(plan) : undefined;
+  if (materialize) {
+    for (const key of materialize) {
+      if (!Object.hasOwn(props, key) && !FORBIDDEN_KEYS.has(key)) {
+        props[key] = null;
+      }
     }
   }
   return { props, meta };
@@ -1028,7 +1049,7 @@ function createCompiledStream<T>(
   catalog?: StreamCatalogLike,
 ): SpecStreamCompiler<T> {
   const plans = createCatalogPlans(catalog);
-  let result = { ...initial } as T;
+  let result = cloneValue(initial) as T;
   let applied: SpecStreamLine[] = [];
   let errors: string[] = [];
   let buffer = "";
@@ -1108,7 +1129,7 @@ function createCompiledStream<T>(
     }
     const id = nextId();
     const base = `/elements/${escapeToken(id)}`;
-    const element: Record<string, unknown> = { type, props };
+    const element: Record<string, unknown> = { type, props, children: [] };
     if (meta) {
       if (meta.visible !== undefined) element.visible = meta.visible;
       if (meta.on !== undefined) element.on = meta.on;
@@ -1349,7 +1370,11 @@ function createCompiledStream<T>(
           : { kind: "body", owner: name },
       );
       if (buffer.charCodeAt(reader.pos) === CH_LBRACE) return reader.pos + 1;
-      return parseNode(final, reader.pos);
+      try {
+        return parseNode(final, reader.pos);
+      } finally {
+        frames.pop();
+      }
     }
     const frame = frames[frames.length - 1];
     if (!frame) throw new Error("Slot outside a container");
@@ -1523,7 +1548,7 @@ function createCompiledStream<T>(
     },
 
     reset(newInitial: Partial<T> = {}) {
-      result = { ...newInitial } as T;
+      result = cloneValue(newInitial) as T;
       applied = [];
       errors = [];
       buffer = "";
@@ -1640,11 +1665,6 @@ function createStreamScanner(
       return;
     }
     if (trimmed) {
-      const patch = parseSpecStreamLine(trimmed);
-      if (patch) {
-        emitPatches([patch]);
-        return;
-      }
       if (inSpecFence) {
         const compiler = ensureFence();
         const before = compiler.getErrors().length;
@@ -1652,6 +1672,11 @@ function createStreamScanner(
         if (compiler.getErrors().length > before) {
           handlers.onInvalidLine?.(raw);
         }
+        return;
+      }
+      const patch = parseSpecStreamLine(trimmed);
+      if (patch) {
+        emitPatches([patch]);
         return;
       }
     }

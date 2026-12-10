@@ -15,7 +15,12 @@ import {
   splitSpecText,
   SPEC_DATA_PART_TYPE,
 } from "./types";
-import type { SpecStreamLine, StreamCatalogLike, StreamChunk } from "./types";
+import type {
+  Spec,
+  SpecStreamLine,
+  StreamCatalogLike,
+  StreamChunk,
+} from "./types";
 import { splitSpecText as splitSpecTextFromIndex } from "./index";
 
 const PATCH: SpecStreamLine = { op: "add", path: "/root", value: "report" };
@@ -693,14 +698,22 @@ describe("braced call tree", () => {
           children: ["e2", "e5"],
         },
         e2: { type: "Card", props: { padding: "lg" }, children: ["e3", "e4"] },
-        e3: { type: "Text", props: { content: "Hello", weight: "bold" } },
-        e4: { type: "Divider", props: {} },
+        e3: {
+          type: "Text",
+          props: { content: "Hello", weight: "bold" },
+          children: [],
+        },
+        e4: { type: "Divider", props: {}, children: [] },
         e5: {
           type: "List",
           props: { items: { $state: "/items" } },
           children: ["e6"],
         },
-        e6: { type: "Text", props: { content: { $item: "/title" } } },
+        e6: {
+          type: "Text",
+          props: { content: { $item: "/title" } },
+          children: [],
+        },
       },
     });
   });
@@ -714,8 +727,8 @@ describe("braced call tree", () => {
       root: "e1",
       elements: {
         e1: { type: "Stack", props: {}, children: ["e2", "e3"] },
-        e2: { type: "Text", props: { content: "a" } },
-        e3: { type: "Divider", props: {} },
+        e2: { type: "Text", props: { content: "a" }, children: [] },
+        e3: { type: "Divider", props: {}, children: [] },
       },
     });
   });
@@ -742,9 +755,13 @@ describe("braced call tree", () => {
           slots: { header: ["e2"], "heading / title": ["e3"] },
           children: ["e4"],
         },
-        e2: { type: "Text", props: { content: "Title", weight: "bold" } },
-        e3: { type: "Text", props: { content: "Second" } },
-        e4: { type: "Text", props: { content: "Body" } },
+        e2: {
+          type: "Text",
+          props: { content: "Title", weight: "bold" },
+          children: [],
+        },
+        e3: { type: "Text", props: { content: "Second" }, children: [] },
+        e4: { type: "Text", props: { content: "Body" }, children: [] },
       },
     });
   });
@@ -760,7 +777,7 @@ describe("braced call tree", () => {
       root: "e1",
       elements: {
         e1: { type: "Reading / value", props: { _0: 42 }, children: ["e2"] },
-        e2: { type: "Text", props: { content: "inner" } },
+        e2: { type: "Text", props: { content: "inner" }, children: [] },
       },
     });
   });
@@ -793,8 +810,12 @@ describe("streaming chunk boundaries", () => {
         visible: { $cond: { when: "/a", then: true } },
         children: ["e3", "e4"],
       },
-      e3: { type: "Text", props: { content: "Hi", weight: "bold" } },
-      e4: { type: "Chart", props: { min: 6.5, max: 1000 } },
+      e3: {
+        type: "Text",
+        props: { content: "Hi", weight: "bold" },
+        children: [],
+      },
+      e4: { type: "Chart", props: { min: 6.5, max: 1000 }, children: [] },
     },
   };
 
@@ -821,7 +842,7 @@ describe("streaming chunk boundaries", () => {
     const completed = compiler.push("5)");
     expect(completed.result).toEqual({
       root: "e1",
-      elements: { e1: { type: "Chart", props: { min: 6.5 } } },
+      elements: { e1: { type: "Chart", props: { min: 6.5 }, children: [] } },
     });
 
     compiler.flush();
@@ -837,7 +858,9 @@ describe("streaming chunk boundaries", () => {
     compiler.push('Text("hi")');
     expect(compiler.getResult()).toEqual({
       root: "e1",
-      elements: { e1: { type: "Text", props: { content: "hi" } } },
+      elements: {
+        e1: { type: "Text", props: { content: "hi" }, children: [] },
+      },
     });
 
     compiler.push("{");
@@ -854,7 +877,7 @@ describe("streaming chunk boundaries", () => {
           props: { content: "hi" },
           children: ["e2"],
         },
-        e2: { type: "Text", props: { content: "child" } },
+        e2: { type: "Text", props: { content: "child" }, children: [] },
       },
     });
   });
@@ -868,12 +891,16 @@ describe("streaming chunk boundaries", () => {
     const { result, newPatches } = compiler.push("Stack{\n");
 
     expect(newPatches).toEqual([
-      { op: "add", path: "/elements/e1", value: { type: "Stack", props: {} } },
+      {
+        op: "add",
+        path: "/elements/e1",
+        value: { type: "Stack", props: {}, children: [] },
+      },
       { op: "add", path: "/root", value: "e1" },
     ]);
     expect(result).toEqual({
       root: "e1",
-      elements: { e1: { type: "Stack", props: {} } },
+      elements: { e1: { type: "Stack", props: {}, children: [] } },
     });
   });
 });
@@ -985,6 +1012,7 @@ describe("expression sugar", () => {
           title: { $template: "greeting" },
           formatted: { $format: "percent" },
         },
+        children: [],
       },
     });
   });
@@ -1005,6 +1033,7 @@ describe("expression sugar", () => {
       e1: {
         type: "Card",
         props: {},
+        children: [],
         visible: { $cond: { when: "/x", then: true } },
         on: { press: { $computed: { fn: "sum", args: [] } } },
       },
@@ -1029,6 +1058,7 @@ describe("expression sugar", () => {
       e1: {
         type: "Card",
         props: {},
+        children: [],
         visible: "/show",
         on: { press: { action: "save" } },
         watch: { "/name": { action: "reset" } },
@@ -1043,7 +1073,12 @@ describe("expression sugar", () => {
     });
 
     expect(spec.elements).toEqual({
-      e1: { type: "Card", props: {}, repeat: { statePath: "/items" } },
+      e1: {
+        type: "Card",
+        props: {},
+        children: [],
+        repeat: { statePath: "/items" },
+      },
     });
   });
 });
@@ -1087,8 +1122,8 @@ describe("turn-2 edits", () => {
           children: ["e4"],
         },
         e3: { type: "Card", props: {} },
-        e4: { type: "Text", props: { _0: "b" } },
-        e5: { type: "Divider", props: {} },
+        e4: { type: "Text", props: { _0: "b" }, children: [] },
+        e5: { type: "Divider", props: {}, children: [] },
       },
     });
   });
@@ -1106,7 +1141,11 @@ describe("turn-2 edits", () => {
     expect(compiler.getErrors()).toEqual([]);
     expect(elements.e1.children).toEqual(["e2", "e4"]);
     expect(elements.e4).toEqual({ type: "Card", props: {}, children: ["e5"] });
-    expect(elements.e5).toEqual({ type: "Text", props: { _0: "c" } });
+    expect(elements.e5).toEqual({
+      type: "Text",
+      props: { _0: "c" },
+      children: [],
+    });
   });
 
   it("reports an anchor that does not exist", () => {
@@ -1128,7 +1167,11 @@ describe("catalog stream helpers", () => {
     compiler.flush();
 
     expect(compiler.getResult().elements).toEqual({
-      e1: { type: "Text", props: { content: "Hello", weight: "bold" } },
+      e1: {
+        type: "Text",
+        props: { content: "Hello", weight: "bold" },
+        children: [],
+      },
     });
   });
 
@@ -1139,7 +1182,7 @@ describe("catalog stream helpers", () => {
       {
         op: "add",
         path: "/elements/e1",
-        value: { type: "Text", props: { content: "Hi" } },
+        value: { type: "Text", props: { content: "Hi" }, children: [] },
       },
       { op: "add", path: "/root", value: "e1" },
     ]);
@@ -1208,12 +1251,12 @@ describe("inline chat mixed stream", () => {
       "/elements/e1",
       "/root",
       "/elements/e2",
-      "/elements/e1/children",
+      "/elements/e1/children/-",
     ]);
     expect(patchList[0]).toEqual({
       op: "add",
       path: "/elements/e1",
-      value: { type: "Card", props: { padding: "lg" } },
+      value: { type: "Card", props: { padding: "lg" }, children: [] },
     });
   });
 
@@ -1244,7 +1287,7 @@ describe("inline chat mixed stream", () => {
       "/elements/e1",
       "/root",
       "/elements/e2",
-      "/elements/e1/children",
+      "/elements/e1/children/-",
     ]);
   });
 });
@@ -1266,6 +1309,7 @@ describe("string escapes in call args", () => {
           _3: "g\\h",
           _4: "i\tb",
         },
+        children: [],
       },
     });
   });
@@ -1299,6 +1343,7 @@ describe("compiler security bounds", () => {
     expect(result.elements.e1).toEqual({
       type: "Text",
       props: { text: "Safe" },
+      children: [],
     });
     expect(result.elements.e9007199254740992?.children).toEqual(["e1"]);
   });
@@ -1343,5 +1388,232 @@ describe("compiler security bounds", () => {
     expect(
       compiler.getErrors().some((e) => e.includes("nesting depth exceeded")),
     ).toBe(true);
+  });
+});
+
+const conformanceSchema = defineSchema((s) => ({
+  spec: s.object({
+    root: s.string(),
+    elements: s.record(
+      s.object({
+        type: s.ref("catalog.components"),
+        props: s.propsOf("catalog.components"),
+        children: s.array(s.string()),
+        slots: { ...s.record(s.array(s.string())), ...s.optional() },
+        on: { ...s.eventsOf("catalog.components"), ...s.optional() },
+        visible: { ...s.any(), ...s.optional() },
+      }),
+    ),
+  }),
+  catalog: s.object({
+    components: s.map({
+      props: s.zod(),
+      slots: s.array(s.string()),
+      events: s.array(s.string()),
+      description: s.string(),
+    }),
+    actions: s.map({ description: s.string() }),
+  }),
+}));
+
+const conformanceCatalog = defineCatalog(conformanceSchema, {
+  components: {
+    Stack: {
+      props: z.object({ direction: z.string().optional() }),
+      slots: [],
+      events: [],
+      description: "Stack",
+    },
+    Label: {
+      props: z.object({
+        text: z.string(),
+        hint: z.string().nullable(),
+        tone: z.string().optional(),
+        note: z.string().nullish(),
+      }),
+      slots: [],
+      events: [],
+      description: "Label",
+    },
+  },
+  actions: {},
+});
+
+describe("call tree against the flat-tree schema", () => {
+  it("keeps leaves valid and materializes only required nullable props", () => {
+    const compiler = conformanceCatalog.createStreamCompiler();
+    compiler.push('Stack{ Label("hello") }');
+    compiler.flush();
+
+    const spec = compiler.getResult() as Record<string, unknown>;
+    const elements = spec.elements as Record<string, Record<string, unknown>>;
+
+    expect(compiler.getErrors()).toEqual([]);
+    expect(compiler.getPatches().map((patch) => patch.path)).toEqual([
+      "/elements/e1",
+      "/root",
+      "/elements/e2",
+      "/elements/e1/children/-",
+    ]);
+    expect(elements.e1).toEqual({
+      type: "Stack",
+      props: {},
+      children: ["e2"],
+    });
+    expect(elements.e2).toEqual({
+      type: "Label",
+      props: { text: "hello", hint: null },
+      children: [],
+    });
+    expect(conformanceCatalog.validate(spec).success).toBe(true);
+  });
+});
+
+describe("fenced patch followed by an anchored insert", () => {
+  it("routes fenced JSON patches through the call-tree compiler", () => {
+    const stream = [
+      "```spec",
+      '{"op":"add","path":"/elements/e1","value":{"type":"Stack","props":{},"children":[]}}',
+      '{"op":"add","path":"/root","value":"e1"}',
+      '@e1 + Text("Anchored")',
+      'Text("Next")',
+      "```",
+    ].join("\n");
+
+    const spec: Record<string, unknown> = {};
+    const patches: SpecStreamLine[] = [];
+    const parser = createMixedStreamParser(
+      {
+        onText: () => {},
+        onPatch: (patch) => {
+          patches.push(patch);
+          applySpecStreamPatch(spec, patch);
+        },
+      },
+      streamCatalog,
+    );
+
+    for (const char of stream) parser.push(char);
+    parser.flush();
+
+    const elements = spec.elements as Record<string, Record<string, unknown>>;
+
+    expect(elements.e1).toEqual({
+      type: "Stack",
+      props: {},
+      children: ["e2"],
+    });
+    expect(elements.e2).toEqual({
+      type: "Text",
+      props: { content: "Anchored" },
+      children: [],
+    });
+    expect(elements.e3).toEqual({
+      type: "Text",
+      props: { content: "Next" },
+      children: [],
+    });
+    expect(
+      patches
+        .filter((patch) => /^\/elements\/[^/]+$/.test(patch.path))
+        .map((patch) => patch.path),
+    ).toEqual(["/elements/e1", "/elements/e2", "/elements/e3"]);
+  });
+});
+
+describe("unbraced anchored inserts", () => {
+  function stackSpec(): Record<string, unknown> {
+    return {
+      root: "e1",
+      elements: { e1: { type: "Stack", props: {}, children: [] } },
+    };
+  }
+
+  it("attaches 70 sibling inserts without leaking the anchor frame", () => {
+    const compiler = createSpecStreamCompiler<Record<string, unknown>>(
+      stackSpec(),
+      streamCatalog,
+    );
+
+    for (let index = 0; index < 70; index += 1) {
+      compiler.push('@e1 + Text("item")\n');
+    }
+    compiler.flush();
+
+    const elements = compiler.getResult().elements as Record<
+      string,
+      Record<string, unknown>
+    >;
+    const children = elements.e1?.children as string[];
+
+    expect(compiler.getErrors()).toEqual([]);
+    expect(children).toEqual(
+      Array.from({ length: 70 }, (_, index) => `e${index + 2}`),
+    );
+    expect(children.map((id) => elements[id]?.props)).toEqual(
+      Array.from({ length: 70 }, () => ({ content: "item" })),
+    );
+  });
+
+  it("attaches a one-character-chunked insert and returns to the root frame", () => {
+    const compiler = createSpecStreamCompiler<Record<string, unknown>>(
+      stackSpec(),
+      streamCatalog,
+    );
+
+    for (const char of '@e1 + Text("split")') compiler.push(char);
+    compiler.push("\nDivider()\n");
+    compiler.flush();
+
+    const spec = compiler.getResult();
+    const elements = spec.elements as Record<string, Record<string, unknown>>;
+
+    expect(compiler.getErrors()).toEqual([]);
+    expect(elements.e1?.children).toEqual(["e2"]);
+    expect(elements.e2).toEqual({
+      type: "Text",
+      props: { content: "split" },
+      children: [],
+    });
+    expect(elements.e3).toEqual({
+      type: "Divider",
+      props: {},
+      children: [],
+    });
+    expect(spec.root).toBe("e3");
+  });
+});
+
+describe("compiler initial spec isolation", () => {
+  it("does not mutate the previous spec passed as the initial state", () => {
+    const previousSpec = {
+      root: "e1",
+      elements: {
+        e1: { type: "Stack", props: {}, children: ["e2"] },
+        e2: { type: "Text", props: { _0: "a" }, children: [] as string[] },
+      },
+      state: { form: { fields: { name: "old" } } },
+    };
+    const snapshot = structuredClone(previousSpec);
+    const compiler = createSpecStreamCompiler(previousSpec, streamCatalog);
+
+    compiler.push('@e2 + Text("b")\n');
+    compiler.push(
+      '{"op":"replace","path":"/elements/e2/props/_0","value":"A"}\n',
+    );
+    compiler.push('$ /form/fields/name = "new"\n');
+    compiler.flush();
+
+    expect(compiler.getErrors()).toEqual([]);
+    expect(previousSpec).toEqual(snapshot);
+    expect(previousSpec.elements.e1.children).toEqual(["e2"]);
+    expect(previousSpec.elements.e2.children).toEqual([]);
+    expect(previousSpec.state.form.fields.name).toBe("old");
+
+    compiler.reset(previousSpec);
+    compiler.push("@e1 + Divider()\n");
+    compiler.flush();
+
+    expect(previousSpec).toEqual(snapshot);
   });
 });
