@@ -956,15 +956,52 @@ function createCatalogPlans(
   return plans;
 }
 
+const MAX_ELEMENT_ID_SEED = 1_000_000;
+const MAX_STATE_PATH_DEPTH = 32;
+const MAX_STATE_PATH_BYTES = 1024;
+const MAX_STREAM_DEPTH = 64;
+const MAX_STREAM_PATCHES = 20_000;
+const MAX_STREAM_PATH_BYTES = 2 * 1024 * 1024;
+const MAX_STREAM_BUFFER_BYTES = 2 * 1024 * 1024;
+
 function highestElementId(value: unknown): number {
   const elements = getByPath(value, "/elements");
   if (!isPlainObject(elements)) return 0;
   let highest = 0;
   for (const key of Object.keys(elements)) {
     const match = /^e(\d+)$/.exec(key);
-    if (match && Number(match[1]) > highest) highest = Number(match[1]);
+    if (!match) continue;
+    const parsed = Number(match[1]);
+    if (
+      Number.isSafeInteger(parsed) &&
+      parsed > highest &&
+      parsed <= MAX_ELEMENT_ID_SEED
+    ) {
+      highest = parsed;
+    }
   }
   return highest;
+}
+
+function buildStateSubtree(
+  segments: string[],
+  from: number,
+  leaf: unknown,
+): unknown {
+  let node: unknown = leaf;
+  for (let i = segments.length - 1; i >= from; i -= 1) {
+    const segment = segments[i]!;
+    if (segment === "0" || segment === "-") {
+      node = [node];
+    } else if (/^\d+$/.test(segment)) {
+      throw new Error("Sparse state array index is not allowed");
+    } else {
+      const obj: Record<string, unknown> = {};
+      obj[segment] = node;
+      node = obj;
+    }
+  }
+  return node;
 }
 
 function createCompiledStream<T>(
@@ -980,10 +1017,21 @@ function createCompiledStream<T>(
   let frames: Frame[] = [];
   let pending: string | null = null;
   let scanState: ScanState | null = null;
+  let idPrefix = "e";
+  let prefixIndex = 0;
   let counter = highestElementId(result);
+  let recordedPathBytes = 0;
 
   function record(patch: SpecStreamLine): void {
+    if (applied.length >= MAX_STREAM_PATCHES) {
+      throw new Error("Stream patch limit exceeded");
+    }
+    const nextPathBytes = recordedPathBytes + patch.path.length;
+    if (nextPathBytes > MAX_STREAM_PATH_BYTES) {
+      throw new Error("Stream path budget exceeded");
+    }
     applySpecStreamPatch(result as unknown as Record<string, unknown>, patch);
+    recordedPathBytes = nextPathBytes;
     applied.push(clonePatch(patch));
   }
 
@@ -993,11 +1041,31 @@ function createCompiledStream<T>(
   }
 
   function nextId(): string {
-    for (;;) {
+    const elements = getByPath(result, "/elements");
+    const limit = isPlainObject(elements)
+      ? Object.keys(elements).length + 2
+      : 2;
+    for (let step = 0; step < limit; step += 1) {
+      if (counter >= Number.MAX_SAFE_INTEGER - 1) {
+        prefixIndex += 1;
+        idPrefix = `e_${prefixIndex}_`;
+        counter = 0;
+      }
       counter += 1;
-      const id = `e${counter}`;
+      const id = `${idPrefix}${counter}`;
       if (!hasElement(id)) return id;
     }
+    prefixIndex += 1;
+    idPrefix = `e_${prefixIndex}_`;
+    counter = 1;
+    return `${idPrefix}1`;
+  }
+
+  function pushFrame(frame: Frame): void {
+    if (frames.length >= MAX_STREAM_DEPTH) {
+      throw new Error("Stream nesting depth exceeded");
+    }
+    frames.push(frame);
   }
 
   function addElement(
@@ -1048,10 +1116,16 @@ function createCompiledStream<T>(
   }
 
   function setStatePath(path: string, value: unknown): void {
+    if (path.length > MAX_STATE_PATH_BYTES) {
+      throw new Error("State path exceeds maximum byte length");
+    }
     const segments = parseJsonPointer(path);
     if (segments.length === 0) {
       replaceState(value);
       return;
+    }
+    if (segments.length > MAX_STATE_PATH_DEPTH) {
+      throw new Error("State path exceeds maximum depth");
     }
     if (segments.some((segment) => FORBIDDEN_KEYS.has(segment))) {
       throw new Error("Invalid state path");
@@ -1068,17 +1142,25 @@ function createCompiledStream<T>(
       const segment = segments[i]!;
       const array = Array.isArray(container) ? container : null;
       const object = array ? null : (container as Record<string, unknown>);
-      const index = array
-        ? segment === "-"
-          ? array.length
-          : Number(segment)
-        : -1;
+      let index = -1;
+      if (array !== null) {
+        if (segment === "-") {
+          index = array.length;
+        } else if (/^\d+$/.test(segment)) {
+          index = Number(segment);
+          if (!Number.isSafeInteger(index) || index > array.length) {
+            throw new Error("Sparse state array index is not allowed");
+          }
+        } else {
+          throw new Error("Invalid state array index");
+        }
+      }
       const present = array
-        ? Number.isInteger(index) && index < array.length
+        ? index < array.length
         : Object.hasOwn(object!, segment);
+      const at = array ? String(present ? index : array.length) : segment;
 
       if (i === segments.length - 1) {
-        const at = array ? String(present ? index : array.length) : segment;
         record({
           op: present ? "replace" : "add",
           path: pointerOf([...pointer, at]),
@@ -1087,24 +1169,18 @@ function createCompiledStream<T>(
         return;
       }
 
-      let child: unknown = array ? array[index] : object![segment];
+      const child: unknown = array ? array[index] : object![segment];
       if (!isPlainObject(child) && !Array.isArray(child)) {
-        const next = segments[i + 1]!;
-        const replacement: Record<string, unknown> | unknown[] =
-          /^\d+$/.test(next) || next === "-" ? [] : {};
-        const append = array !== null && Number(segment) >= array.length;
+        const subtree = buildStateSubtree(segments, i + 1, value);
         record({
-          op: present && !append ? "replace" : "add",
-          path: pointerOf([
-            ...pointer,
-            append ? String(array.length) : segment,
-          ]),
-          value: replacement,
+          op: present ? "replace" : "add",
+          path: pointerOf([...pointer, at]),
+          value: subtree,
         });
-        child = replacement;
+        return;
       }
       container = child as Record<string, unknown> | unknown[];
-      pointer.push(segment);
+      pointer.push(at);
     }
   }
 
@@ -1234,7 +1310,7 @@ function createCompiledStream<T>(
         reader.needMore("Anchored edit needs a body");
       }
       if (!hasElement(name)) throw new Error(`Unknown anchor ${name}`);
-      frames.push(
+      pushFrame(
         slot
           ? { kind: "slot", owner: name, slot }
           : { kind: "body", owner: name },
@@ -1247,7 +1323,7 @@ function createCompiledStream<T>(
     if (buffer.charCodeAt(reader.pos) !== CH_LBRACE) {
       reader.needMore("Slot needs a body");
     }
-    frames.push({ kind: "slot", owner: frame.owner, slot: name });
+    pushFrame({ kind: "slot", owner: frame.owner, slot: name });
     return reader.pos + 1;
   }
 
@@ -1286,7 +1362,7 @@ function createCompiledStream<T>(
         if (index >= buffer.length) break;
         if (pending !== null) {
           if (buffer.charCodeAt(index) === CH_LBRACE) {
-            frames.push({ kind: "body", owner: pending });
+            pushFrame({ kind: "body", owner: pending });
             pending = null;
             position = index + 1;
             continue;
@@ -1373,6 +1449,13 @@ function createCompiledStream<T>(
   return {
     push(chunk: string) {
       const before = applied.length;
+      if (buffer.length + chunk.length > MAX_STREAM_BUFFER_BYTES) {
+        errors.push("Stream buffer limit exceeded");
+        buffer = "";
+        position = 0;
+        scanState = null;
+        return collect(before);
+      }
       buffer += chunk;
       if (STATEMENT_TRIGGER.test(chunk)) pump(false);
       return collect(before);
@@ -1406,7 +1489,10 @@ function createCompiledStream<T>(
       frames = [];
       pending = null;
       scanState = null;
+      idPrefix = "e";
+      prefixIndex = 0;
       counter = highestElementId(result);
+      recordedPathBytes = 0;
     },
   };
 }

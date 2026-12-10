@@ -1270,3 +1270,78 @@ describe("string escapes in call args", () => {
     });
   });
 });
+
+describe("compiler security bounds", () => {
+  const securityCatalog = {
+    components: {
+      Stack: { props: z.object({}) },
+      Text: { props: z.object({ text: z.string() }) },
+    },
+  };
+
+  it("allocates safely when initial elements contain IDs at or above MAX_SAFE_INTEGER", () => {
+    const initial: Spec = {
+      root: "e9007199254740992",
+      elements: {
+        e9007199254740991: { type: "Text", props: { text: "max" } },
+        e9007199254740992: { type: "Stack", props: {}, children: [] },
+        e99999999999999999999: { type: "Text", props: { text: "huge" } },
+      },
+    };
+    const compiler = createSpecStreamCompiler<Spec>(initial, securityCatalog);
+    const { result, newPatches } = compiler.push(
+      '@e9007199254740992 + { Text("Safe") }\n',
+    );
+    compiler.flush();
+
+    expect(compiler.getErrors()).toEqual([]);
+    expect(newPatches.length).toBeGreaterThan(0);
+    expect(result.elements.e1).toEqual({
+      type: "Text",
+      props: { text: "Safe" },
+    });
+    expect(result.elements.e9007199254740992?.children).toEqual(["e1"]);
+  });
+
+  it("collapses absent nested state paths into one subtree patch and rejects excessive depth or byte length", () => {
+    const compiler = createSpecStreamCompiler<Spec>({}, securityCatalog);
+    compiler.push("$ /a/b/c/d = 42\n");
+    compiler.flush();
+
+    expect(compiler.getErrors()).toEqual([]);
+    expect(compiler.getResult().state).toEqual({ a: { b: { c: { d: 42 } } } });
+    const statePatches = compiler
+      .getPatches()
+      .filter((p) => p.path.startsWith("/state"));
+    expect(statePatches).toEqual([
+      { op: "add", path: "/state", value: {} },
+      { op: "add", path: "/state/a", value: { b: { c: { d: 42 } } } },
+    ]);
+
+    const deepPath = "/" + Array.from({ length: 40 }, () => "x").join("/");
+    const deepCompiler = createSpecStreamCompiler<Spec>({}, securityCatalog);
+    deepCompiler.push(`$ ${deepPath} = 1\n`);
+    deepCompiler.flush();
+    expect(deepCompiler.getPatches()).toEqual([]);
+    expect(deepCompiler.getErrors()[0]).toContain("maximum depth");
+
+    const longPath = "/" + "a".repeat(1100);
+    const longCompiler = createSpecStreamCompiler<Spec>({}, securityCatalog);
+    longCompiler.push(`$ ${longPath} = 1\n`);
+    longCompiler.flush();
+    expect(longCompiler.getPatches()).toEqual([]);
+    expect(longCompiler.getErrors()[0]).toContain("maximum byte length");
+  });
+
+  it("bounds container nesting depth", () => {
+    const open = Array.from({ length: 70 }, () => "Stack{").join("");
+    const close = "}".repeat(70);
+    const compiler = createSpecStreamCompiler<Spec>({}, securityCatalog);
+    compiler.push(open + close);
+    compiler.flush();
+
+    expect(
+      compiler.getErrors().some((e) => e.includes("nesting depth exceeded")),
+    ).toBe(true);
+  });
+});
