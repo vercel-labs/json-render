@@ -1,9 +1,15 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/svelte";
 import ButtonHarness from "./test-fixtures/ButtonHarness.test.svelte";
 import InputStateHarness from "./test-fixtures/InputStateHarness.test.svelte";
 import InputValidationHarness from "./test-fixtures/InputValidationHarness.test.svelte";
 import DialogHarness from "./test-fixtures/DialogHarness.test.svelte";
+
+// bits-ui schedules a 24ms body-scroll-lock cleanup when a Dialog unmounts.
+// Let it run while jsdom still exists instead of after the environment teardown.
+afterAll(async () => {
+  await new Promise((resolve) => setTimeout(resolve, 100));
+});
 
 describe("shadcn-svelte component behavior", () => {
   it("emits press for Button", async () => {
