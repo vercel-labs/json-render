@@ -94,6 +94,29 @@ describe("renderToSvg", () => {
     await expect(renderToSvg(spec)).rejects.toThrow(/character budget/);
   });
 
+  it("shares one resolved-entry budget across repeated references", async () => {
+    const container = Array.from({ length: 5000 }, () => ({}));
+    const spec: Spec = {
+      root: "frame",
+      elements: {
+        frame: {
+          type: "Frame",
+          props: { width: 400, height: 200, backgroundColor: "#ffffff" },
+          children: Array.from({ length: 12 }, () => "text"),
+        },
+        text: {
+          type: "Text",
+          props: {
+            text: { $cond: true, $then: container, $else: "" },
+          },
+          children: [],
+        },
+      },
+    };
+
+    await expect(renderToSvg(spec)).rejects.toThrow(/entry budget/);
+  });
+
   it("resolves dynamic Frame dimensions from state", async () => {
     const spec: Spec = {
       root: "frame",

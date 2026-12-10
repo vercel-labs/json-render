@@ -8,6 +8,7 @@ import {
   evaluateVisibility,
   getByPath,
   TextBudget,
+  chargeResolvedValue,
   type PropResolutionContext,
 } from "@json-render/core";
 import { standardComponents } from "./components/standard";
@@ -72,6 +73,7 @@ function renderElement(
     }
   }
 
+  chargeResolvedValue(element.props as Record<string, unknown>, textBudget);
   const resolvedProps = resolveElementProps(
     element.props as Record<string, unknown>,
     ctx,
@@ -226,7 +228,7 @@ export async function renderToSvg(
   options: RenderOptions = {},
 ): Promise<string> {
   const state = resolveState(spec, options);
-  const textBudget = new TextBudget();
+  const textBudget = new TextBudget({ maxResolvedEntries: 50_000 });
   const tree = buildTree(spec, options, state, textBudget);
   const { width, height } = getDimensions(spec, options, state, textBudget);
 
