@@ -3,10 +3,10 @@ import type {
   Spec,
   UIElement,
   FlatElement,
-  SpecStreamLine,
+  StreamCatalogLike,
 } from "@json-render/core";
 import {
-  applySpecPatch,
+  createSpecStreamCompiler,
   validateSpec,
   autoFixSpec,
   formatSpecIssues,
@@ -42,97 +42,15 @@ export function useBoundProp<T>(
   return [propValue, setValue];
 }
 
-/**
- * Result of attempting to parse a JSONL line.
- * - `patch`: successfully parsed patch (or null)
- * - `malformed`: true only if the line looked like JSON (starts with `{`)
- *   but could not be parsed. Plain text commentary is NOT malformed.
- */
-interface ParseResult {
-  patch: SpecStreamLine | null;
-  malformed: boolean;
-}
-
-/**
- * Check if a line looks like it's attempting to be JSON.
- * LLMs often output commentary text before/between patches — those
- * lines should be skipped, not treated as malformed.
- */
-function looksLikeJson(line: string): boolean {
-  return line.startsWith("{") || line.startsWith("[");
-}
-
-/**
- * Parse a single JSON patch line with LLM-specific recovery.
- * Wraps core's parseSpecStreamLine with recovery for common LLM errors
- * like trailing extra braces.
- *
- * Returns a ParseResult so the caller can distinguish between:
- * - Successfully parsed patch
- * - Commentary text (skip silently)
- * - Genuinely malformed JSON (trigger retry)
- */
-function parsePatchLine(line: string): ParseResult {
-  const trimmed = line.trim();
-  if (!trimmed || trimmed.startsWith("//")) {
-    return { patch: null, malformed: false };
-  }
-
-  // If it doesn't look like JSON at all, it's commentary — skip it
-  if (!looksLikeJson(trimmed)) {
-    return { patch: null, malformed: false };
-  }
-
-  // Try parsing as-is first
+function isNonPatchJson(line: string): boolean {
+  if (!line.startsWith("{")) return false;
   try {
-    const parsed = JSON.parse(trimmed);
-    // Validate it's a patch operation (must have `op` field)
-    if (parsed && typeof parsed === "object" && typeof parsed.op === "string") {
-      return { patch: parsed as SpecStreamLine, malformed: false };
-    }
-    // Valid JSON but not a patch — skip (could be metadata)
-    return { patch: null, malformed: false };
+    const parsed = JSON.parse(line);
+    return typeof parsed?.op !== "string";
   } catch {
-    // Fall through to recovery
+    return false;
   }
-
-  // Recovery: strip trailing extra braces/brackets one at a time
-  // LLMs commonly generate extra closing characters in nested JSON
-  let attempt = trimmed;
-  for (let i = 0; i < 8; i++) {
-    const last = attempt[attempt.length - 1];
-    if (last === "}" || last === "]") {
-      attempt = attempt.slice(0, -1);
-      try {
-        const result = JSON.parse(attempt);
-        // Validate that the parsed result is actually a patch operation
-        if (
-          result &&
-          typeof result === "object" &&
-          typeof result.op === "string"
-        ) {
-          console.warn(
-            `[json-render] Recovered malformed JSONL line by removing ${i + 1} trailing '${last}'`,
-          );
-          return { patch: result as SpecStreamLine, malformed: false };
-        }
-        // Valid JSON but not a patch — treat as malformed
-        return { patch: null, malformed: true };
-      } catch {
-        // Keep stripping
-      }
-    } else {
-      break;
-    }
-  }
-
-  // Looks like JSON but couldn't parse — genuinely malformed
-  return { patch: null, malformed: true };
 }
-
-// =============================================================================
-// Stream result types
-// =============================================================================
 
 /** Result of a single stream request */
 interface StreamResult {
@@ -150,6 +68,8 @@ interface StreamResult {
 export interface UseUIStreamOptions {
   /** API endpoint */
   api: string;
+  /** Catalog used to order props and resolve slots while streaming */
+  catalog?: StreamCatalogLike;
   /** Callback when complete */
   onComplete?: (spec: Spec) => void;
   /** Callback on error */
@@ -218,6 +138,7 @@ export interface UseUIStreamReturn {
  */
 export function useUIStream({
   api,
+  catalog,
   onComplete,
   onError,
   fetch: fetchFn = globalThis.fetch,
@@ -299,8 +220,35 @@ export function useUIStream({
       }
 
       const decoder = new TextDecoder();
+      const compiler = createSpecStreamCompiler<Spec>(currentSpec, catalog);
       let buffer = "";
       let aborted = false;
+
+      const consume = async (line: string): Promise<boolean> => {
+        const trimmed = line.trim();
+        if (!trimmed || isNonPatchJson(trimmed)) return false;
+
+        const errorsBefore = compiler.getErrors().length;
+        const { result, newPatches } = compiler.push(`${line}\n`);
+
+        if (newPatches.length > 0) {
+          currentSpec = result;
+          setSpec(structuredClone(currentSpec));
+          return false;
+        }
+
+        if (
+          !trimmed.startsWith("{") ||
+          compiler.getErrors().length === errorsBefore
+        ) {
+          return false;
+        }
+
+        malformedLines.push(trimmed);
+        if (!abortOnMalformed) return false;
+        await reader.cancel();
+        return true;
+      };
 
       while (true) {
         const { done, value } = await reader.read();
@@ -308,50 +256,36 @@ export function useUIStream({
           break;
         }
 
-        const decoded = decoder.decode(value, { stream: true });
-        buffer += decoded;
+        buffer += decoder.decode(value, { stream: true });
 
-        // Process complete lines
         const lines = buffer.split("\n");
         buffer = lines.pop() ?? "";
 
         for (const line of lines) {
-          const { patch, malformed } = parsePatchLine(line);
-          if (patch) {
-            // applySpecPatch mutates in place — deep-clone so React
-            // never sees mutated objects from a previous render.
-            currentSpec = applySpecPatch(structuredClone(currentSpec), patch);
-            setSpec(currentSpec);
-          } else if (malformed) {
-            // Genuinely malformed JSON (started with { but couldn't parse)
-            malformedLines.push(line.trim());
-
-            if (abortOnMalformed) {
-              await reader.cancel();
-              aborted = true;
-              break;
-            }
+          if (await consume(line)) {
+            aborted = true;
+            break;
           }
-          // else: commentary text — skip silently
         }
 
         if (aborted) break;
       }
 
-      // Process any remaining buffer (only if stream completed naturally)
-      if (!aborted && buffer.trim()) {
-        const { patch, malformed } = parsePatchLine(buffer);
-        if (patch) {
-          currentSpec = applySpecPatch(structuredClone(currentSpec), patch);
-          setSpec(currentSpec);
-        } else if (malformed) {
+      if (!aborted) {
+        if (buffer.trim()) {
+          compiler.push(`${buffer}\n`);
+        }
+        const errorsBefore = compiler.getErrors().length;
+        currentSpec = compiler.getResult();
+        setSpec(structuredClone(currentSpec));
+        if (compiler.getErrors().length > errorsBefore && buffer.trim()) {
           malformedLines.push(buffer.trim());
         }
       }
 
       return { spec: currentSpec, completed: !aborted, malformedLines };
     },
-    [api, fetchFn],
+    [api, fetchFn, catalog],
   );
 
   const send = useCallback(

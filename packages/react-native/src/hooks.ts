@@ -3,12 +3,10 @@ import type {
   Spec,
   UIElement,
   FlatElement,
-  JsonPatch,
+  StreamCatalogLike,
 } from "@json-render/core";
 import {
-  setByPath,
-  getByPath,
-  removeByPath,
+  createSpecStreamCompiler,
   validateSpec,
   autoFixSpec,
   formatSpecIssues,
@@ -16,210 +14,15 @@ import {
 
 export { useBoundProp } from "./contexts/state";
 
-/**
- * Result of attempting to parse a JSONL line.
- * - `patch`: successfully parsed patch (or null)
- * - `malformed`: true only if the line looked like JSON (starts with `{`)
- *   but could not be parsed. Plain text commentary is NOT malformed.
- */
-interface ParseResult {
-  patch: JsonPatch | null;
-  malformed: boolean;
-}
-
-/**
- * Check if a line looks like it's attempting to be JSON.
- * LLMs often output commentary text before/between patches — those
- * lines should be skipped, not treated as malformed.
- */
-function looksLikeJson(line: string): boolean {
-  return line.startsWith("{") || line.startsWith("[");
-}
-
-/**
- * Parse a single JSON patch line.
- * Includes recovery for common LLM JSON errors like trailing extra braces.
- *
- * Returns a ParseResult so the caller can distinguish between:
- * - Successfully parsed patch
- * - Commentary text (skip silently)
- * - Genuinely malformed JSON (trigger retry)
- */
-function parsePatchLine(line: string): ParseResult {
-  const trimmed = line.trim();
-  if (!trimmed || trimmed.startsWith("//")) {
-    return { patch: null, malformed: false };
-  }
-
-  // If it doesn't look like JSON at all, it's commentary — skip it
-  if (!looksLikeJson(trimmed)) {
-    return { patch: null, malformed: false };
-  }
-
-  // Try parsing as-is first
+function isNonPatchJson(line: string): boolean {
+  if (!line.startsWith("{")) return false;
   try {
-    return { patch: JSON.parse(trimmed) as JsonPatch, malformed: false };
+    const parsed = JSON.parse(line);
+    return typeof parsed?.op !== "string";
   } catch {
-    // Fall through to recovery
-  }
-
-  // Recovery: strip trailing extra braces/brackets one at a time
-  // LLMs commonly generate extra closing characters in nested JSON
-  let attempt = trimmed;
-  for (let i = 0; i < 3; i++) {
-    const last = attempt[attempt.length - 1];
-    if (last === "}" || last === "]") {
-      attempt = attempt.slice(0, -1);
-      try {
-        const result = JSON.parse(attempt) as JsonPatch;
-        console.warn(
-          `[json-render] Recovered malformed JSONL line by removing ${i + 1} trailing '${last}'`,
-        );
-        return { patch: result, malformed: false };
-      } catch {
-        // Keep stripping
-      }
-    } else {
-      break;
-    }
-  }
-
-  // Looks like JSON but couldn't parse — genuinely malformed
-  return { patch: null, malformed: true };
-}
-
-/**
- * Set a value at a spec path (for add/replace operations).
- */
-function setSpecValue(newSpec: Spec, path: string, value: unknown): void {
-  if (path === "/root") {
-    newSpec.root = value as string;
-    return;
-  }
-
-  if (path === "/state") {
-    newSpec.state = value as Record<string, unknown>;
-    return;
-  }
-
-  if (path.startsWith("/state/")) {
-    if (!newSpec.state) newSpec.state = {};
-    const statePath = path.slice("/state".length);
-    setByPath(newSpec.state as Record<string, unknown>, statePath, value);
-    return;
-  }
-
-  if (path.startsWith("/elements/")) {
-    const pathParts = path.slice("/elements/".length).split("/");
-    const elementKey = pathParts[0];
-    if (!elementKey) return;
-
-    if (pathParts.length === 1) {
-      newSpec.elements[elementKey] = value as UIElement;
-    } else {
-      const element = newSpec.elements[elementKey];
-      if (element) {
-        const propPath = "/" + pathParts.slice(1).join("/");
-        const newElement = { ...element };
-        setByPath(
-          newElement as unknown as Record<string, unknown>,
-          propPath,
-          value,
-        );
-        newSpec.elements[elementKey] = newElement;
-      }
-    }
+    return false;
   }
 }
-
-/**
- * Remove a value at a spec path.
- */
-function removeSpecValue(newSpec: Spec, path: string): void {
-  if (path === "/state") {
-    newSpec.state = undefined;
-    return;
-  }
-
-  if (path.startsWith("/state/") && newSpec.state) {
-    const statePath = path.slice("/state".length);
-    removeByPath(newSpec.state as Record<string, unknown>, statePath);
-    return;
-  }
-
-  if (path.startsWith("/elements/")) {
-    const pathParts = path.slice("/elements/".length).split("/");
-    const elementKey = pathParts[0];
-    if (!elementKey) return;
-
-    if (pathParts.length === 1) {
-      const { [elementKey]: _, ...rest } = newSpec.elements;
-      newSpec.elements = rest;
-    } else {
-      const element = newSpec.elements[elementKey];
-      if (element) {
-        const propPath = "/" + pathParts.slice(1).join("/");
-        const newElement = { ...element };
-        removeByPath(
-          newElement as unknown as Record<string, unknown>,
-          propPath,
-        );
-        newSpec.elements[elementKey] = newElement;
-      }
-    }
-  }
-}
-
-/**
- * Get a value at a spec path.
- */
-function getSpecValue(spec: Spec, path: string): unknown {
-  if (path === "/root") return spec.root;
-  return getByPath(spec as unknown as Record<string, unknown>, path);
-}
-
-/**
- * Apply an RFC 6902 JSON patch to the current spec.
- * Supports add, remove, replace, move, copy, and test operations.
- */
-function applyPatch(spec: Spec, patch: JsonPatch): Spec {
-  const newSpec = { ...spec, elements: { ...spec.elements } };
-
-  switch (patch.op) {
-    case "add":
-    case "replace": {
-      setSpecValue(newSpec, patch.path, patch.value);
-      break;
-    }
-    case "remove": {
-      removeSpecValue(newSpec, patch.path);
-      break;
-    }
-    case "move": {
-      if (!patch.from) break;
-      const moveValue = getSpecValue(newSpec, patch.from);
-      removeSpecValue(newSpec, patch.from);
-      setSpecValue(newSpec, patch.path, moveValue);
-      break;
-    }
-    case "copy": {
-      if (!patch.from) break;
-      const copyValue = getSpecValue(newSpec, patch.from);
-      setSpecValue(newSpec, patch.path, copyValue);
-      break;
-    }
-    case "test": {
-      // test is a no-op for rendering purposes (validation only)
-      break;
-    }
-  }
-
-  return newSpec;
-}
-
-// =============================================================================
-// Stream result types
-// =============================================================================
 
 /** Result of a single stream request */
 interface StreamResult {
@@ -237,6 +40,8 @@ interface StreamResult {
 export interface UseUIStreamOptions {
   /** API endpoint */
   api: string;
+  /** Catalog used to order props and resolve slots while streaming */
+  catalog?: StreamCatalogLike;
   /** Callback when complete */
   onComplete?: (spec: Spec) => void;
   /** Callback on error */
@@ -298,6 +103,7 @@ export interface UseUIStreamReturn {
  */
 export function useUIStream({
   api,
+  catalog,
   onComplete,
   onError,
   fetch: fetchFn = globalThis.fetch,
@@ -372,8 +178,35 @@ export function useUIStream({
       }
 
       const decoder = new TextDecoder();
+      const compiler = createSpecStreamCompiler<Spec>(currentSpec, catalog);
       let buffer = "";
       let aborted = false;
+
+      const consume = async (line: string): Promise<boolean> => {
+        const trimmed = line.trim();
+        if (!trimmed || isNonPatchJson(trimmed)) return false;
+
+        const errorsBefore = compiler.getErrors().length;
+        const { result, newPatches } = compiler.push(`${line}\n`);
+
+        if (newPatches.length > 0) {
+          currentSpec = result;
+          setSpec({ ...currentSpec });
+          return false;
+        }
+
+        if (
+          !trimmed.startsWith("{") ||
+          compiler.getErrors().length === errorsBefore
+        ) {
+          return false;
+        }
+
+        malformedLines.push(trimmed);
+        if (!abortOnMalformed) return false;
+        await reader.cancel();
+        return true;
+      };
 
       while (true) {
         const { done, value } = await reader.read();
@@ -381,33 +214,19 @@ export function useUIStream({
           break;
         }
 
-        const decoded = decoder.decode(value, { stream: true });
-        buffer += decoded;
+        buffer += decoder.decode(value, { stream: true });
 
-        // Process complete lines
         const lines = buffer.split("\n");
         buffer = lines.pop() ?? "";
 
         const newLines: string[] = [];
         for (const line of lines) {
-          if (line.trim()) {
-            newLines.push(line);
+          if (!line.trim()) continue;
+          newLines.push(line);
+          if (await consume(line)) {
+            aborted = true;
+            break;
           }
-          const { patch, malformed } = parsePatchLine(line);
-          if (patch) {
-            currentSpec = applyPatch(currentSpec, patch);
-            setSpec({ ...currentSpec });
-          } else if (malformed) {
-            // Genuinely malformed JSON (started with { but couldn't parse)
-            malformedLines.push(line.trim());
-
-            if (abortOnMalformed) {
-              await reader.cancel();
-              aborted = true;
-              break;
-            }
-          }
-          // else: commentary text — skip silently
         }
 
         if (aborted) break;
@@ -417,21 +236,22 @@ export function useUIStream({
         }
       }
 
-      // Process any remaining buffer (only if stream completed naturally)
-      if (!aborted && buffer.trim()) {
-        setRawLines((prev) => [...prev, buffer]);
-        const { patch, malformed } = parsePatchLine(buffer);
-        if (patch) {
-          currentSpec = applyPatch(currentSpec, patch);
-          setSpec({ ...currentSpec });
-        } else if (malformed) {
+      if (!aborted) {
+        if (buffer.trim()) {
+          setRawLines((prev) => [...prev, buffer]);
+          compiler.push(`${buffer}\n`);
+        }
+        const errorsBefore = compiler.getErrors().length;
+        currentSpec = compiler.getResult();
+        setSpec({ ...currentSpec });
+        if (compiler.getErrors().length > errorsBefore && buffer.trim()) {
           malformedLines.push(buffer.trim());
         }
       }
 
       return { spec: currentSpec, completed: !aborted, malformedLines };
     },
-    [api, fetchFn],
+    [api, fetchFn, catalog],
   );
 
   const send = useCallback(
