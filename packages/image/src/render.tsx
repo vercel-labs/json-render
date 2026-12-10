@@ -7,6 +7,7 @@ import {
   resolveRepeatStatePath,
   evaluateVisibility,
   getByPath,
+  TextBudget,
   type PropResolutionContext,
 } from "@json-render/core";
 import { standardComponents } from "./components/standard";
@@ -47,6 +48,7 @@ function renderElement(
   spec: Spec,
   registry: ComponentRegistry,
   stateModel: Record<string, unknown>,
+  textBudget: TextBudget,
   repeatItem?: unknown,
   repeatIndex?: number,
   repeatBasePath?: string,
@@ -61,6 +63,7 @@ function renderElement(
     repeatItem,
     repeatIndex,
     repeatBasePath,
+    textBudget,
   };
 
   if (element.visible !== undefined) {
@@ -105,6 +108,7 @@ function renderElement(
           spec,
           registry,
           stateModel,
+          textBudget,
           item,
           index,
           childPath,
@@ -128,6 +132,7 @@ function renderElement(
       spec,
       registry,
       stateModel,
+      textBudget,
       repeatItem,
       repeatIndex,
       repeatBasePath,
@@ -161,6 +166,7 @@ function getDimensions(
   spec: Spec,
   options: RenderOptions = {},
   state: Record<string, unknown> = resolveState(spec, options),
+  textBudget: TextBudget = new TextBudget(),
 ): ImageDimensions {
   if (options.width && options.height) {
     return { width: options.width, height: options.height };
@@ -169,7 +175,7 @@ function getDimensions(
   const rootElement = spec.elements[spec.root];
   const props = resolveElementProps(
     (rootElement?.props as Record<string, unknown> | undefined) ?? {},
-    { stateModel: state },
+    { stateModel: state, textBudget },
   );
 
   return {
@@ -182,6 +188,7 @@ function buildTree(
   spec: Spec,
   options: RenderOptions = {},
   state: Record<string, unknown> = resolveState(spec, options),
+  textBudget: TextBudget = new TextBudget(),
 ): React.ReactElement {
   const { registry: customRegistry, includeStandard = true } = options;
 
@@ -199,6 +206,7 @@ function buildTree(
     spec,
     registry,
     state,
+    textBudget,
     undefined,
     undefined,
     undefined,
@@ -218,8 +226,9 @@ export async function renderToSvg(
   options: RenderOptions = {},
 ): Promise<string> {
   const state = resolveState(spec, options);
-  const tree = buildTree(spec, options, state);
-  const { width, height } = getDimensions(spec, options, state);
+  const textBudget = new TextBudget();
+  const tree = buildTree(spec, options, state, textBudget);
+  const { width, height } = getDimensions(spec, options, state, textBudget);
 
   return satori(tree as React.ReactNode, {
     width,

@@ -72,6 +72,28 @@ describe("renderToSvg", () => {
     );
   });
 
+  it("shares one text budget across repeated references", async () => {
+    const template = Array.from({ length: 1000 }, () => "${/big}").join(" ");
+    const spec: Spec = {
+      root: "frame",
+      state: { big: "x".repeat(1024) },
+      elements: {
+        frame: {
+          type: "Frame",
+          props: { width: 400, height: 200, backgroundColor: "#ffffff" },
+          children: Array.from({ length: 9 }, () => "text"),
+        },
+        text: {
+          type: "Text",
+          props: { text: { $template: template } },
+          children: [],
+        },
+      },
+    };
+
+    await expect(renderToSvg(spec)).rejects.toThrow(/character budget/);
+  });
+
   it("resolves dynamic Frame dimensions from state", async () => {
     const spec: Spec = {
       root: "frame",
