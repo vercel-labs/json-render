@@ -3,10 +3,10 @@ import {
   TextBudget,
   applySpecPatch,
   chargeResolvedValue,
+  createSpecStreamCompiler,
   createStateStore,
   executeAction,
   getByPath,
-  parseSpecStreamLine,
   resolveAction,
   resolveActionParam,
   resolvePropValue,
@@ -15,8 +15,11 @@ import {
   type PropResolutionContext,
   type ResolvedAction,
   type Spec,
+  type SpecStreamCompiler,
+  type SpecStreamLine,
   type StateModel,
   type StateStore,
+  type StreamCatalogLike,
   type UIElement,
 } from "@json-render/core";
 /** Explicit session lifecycle state. */
@@ -78,6 +81,7 @@ export interface SessionOptions {
   readonly state?: StateModel;
   readonly store?: StateStore;
   readonly actions?: Record<string, TuiActionHandler>;
+  readonly catalog?: StreamCatalogLike;
   readonly onError?: (error: Error) => void;
 }
 /** Optional repeat context passed when triggering an action. */
@@ -633,7 +637,7 @@ export function createSession(options: SessionOptions = {}): TuiSession {
   let prevSnapshot = store.getSnapshot();
   let isSeeding = false;
   let streamGen = 0;
-  let lineBuffer = "";
+  let streamCompiler: SpecStreamCompiler<Spec> | null = null;
   let processingWatches = false;
   let cancelActiveStream: (() => void) | null = null;
   function notify(): void {
@@ -698,19 +702,28 @@ export function createSession(options: SessionOptions = {}): TuiSession {
     }
     if (wrote) notify();
   }
-  function applyLine(line: string): number {
-    const patch = parseSpecStreamLine(line);
-    if (!patch) return 0;
-    const nextSpec = safeApplyPatch(currentSpec ?? emptySpec(), patch);
-    if (!nextSpec) return 0;
-    currentSpec = nextSpec;
-    seedState(currentSpec.state);
-    return 1;
+  function ensureCompiler(): SpecStreamCompiler<Spec> {
+    streamCompiler =
+      streamCompiler ?? createSpecStreamCompiler<Spec>({}, options.catalog);
+    return streamCompiler;
   }
-  function flushLine(): number {
-    const line = lineBuffer;
-    lineBuffer = "";
-    return applyLine(line);
+  function applyPatches(patches: readonly SpecStreamLine[]): number {
+    let applied = 0;
+    for (const patch of patches) {
+      const nextSpec = safeApplyPatch(currentSpec ?? emptySpec(), patch);
+      if (!nextSpec) continue;
+      currentSpec = nextSpec;
+      applied += 1;
+    }
+    if (applied > 0) seedState(currentSpec?.state);
+    return applied;
+  }
+  function pushChunk(chunk: string): number {
+    return applyPatches(ensureCompiler().push(chunk).newPatches);
+  }
+  function flushStream(): number {
+    if (!streamCompiler) return 0;
+    return applyPatches(streamCompiler.flush().newPatches);
   }
   function handleStoreChange(): void {
     const next = store.getSnapshot();
@@ -1004,27 +1017,20 @@ export function createSession(options: SessionOptions = {}): TuiSession {
       case "spec.set":
         cancelStream();
         streamGen += 1;
-        lineBuffer = "";
+        streamCompiler = null;
         currentSpec = cloneSpec(event.spec);
         seedState(currentSpec.state);
         return commitStatus(reduceStatus(currentStatus, event), true);
       case "stream.start":
         cancelStream();
         streamGen += 1;
-        lineBuffer = "";
+        streamCompiler = null;
         currentSpec = null;
         return commitStatus(reduceStatus(currentStatus, event), true);
-      case "stream.chunk": {
-        lineBuffer += event.chunk;
-        let applied = 0;
-        let index = lineBuffer.indexOf("\n");
-        while (index !== -1) {
-          applied += applyLine(lineBuffer.slice(0, index));
-          lineBuffer = lineBuffer.slice(index + 1);
-          index = lineBuffer.indexOf("\n");
-        }
-        return commitStatus(reduceStatus(currentStatus, event, applied));
-      }
+      case "stream.chunk":
+        return commitStatus(
+          reduceStatus(currentStatus, event, pushChunk(event.chunk)),
+        );
       case "stream.patch": {
         const nextSpec = safeApplyPatch(
           cloneSpec(currentSpec ?? emptySpec()),
@@ -1039,7 +1045,7 @@ export function createSession(options: SessionOptions = {}): TuiSession {
       }
       case "stream.end":
         return currentStatus.phase === "streaming"
-          ? commitStatus(reduceStatus(currentStatus, event, flushLine()))
+          ? commitStatus(reduceStatus(currentStatus, event, flushStream()))
           : currentStatus;
       case "stream.error":
         reportError(event.error);
@@ -1060,7 +1066,7 @@ export function createSession(options: SessionOptions = {}): TuiSession {
     cancelStream();
     streamGen += 1;
     const myGen = streamGen;
-    lineBuffer = "";
+    streamCompiler = null;
     currentSpec = null;
     commitStatus(reduceStatus(currentStatus, { type: "stream.start" }), true);
     const stale = (): boolean => myGen !== streamGen || isClosed();

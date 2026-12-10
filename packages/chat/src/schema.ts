@@ -11,6 +11,7 @@ export const schema = defineSchema(
   (s) => ({
     spec: s.object({
       root: s.string(),
+      state: { ...s.record(s.any()), ...s.optional() },
       elements: s.record(
         s.object({
           type: s.ref("catalog.components"),

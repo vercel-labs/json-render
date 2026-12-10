@@ -5,15 +5,12 @@ import type {
   Spec,
   UIElement,
   FlatElement,
-  JsonPatch,
   SpecDataPart,
+  StreamCatalogLike,
 } from "@json-render/core";
 import {
-  setByPath,
-  getByPath,
-  addByPath,
-  removeByPath,
   createMixedStreamParser,
+  createSpecStreamCompiler,
   applySpecPatch,
   nestedToFlat,
   SPEC_DATA_PART_TYPE,
@@ -28,179 +25,24 @@ export interface TokenUsage {
   totalTokens: number;
 }
 
-/**
- * Parse result for a single line -- either a patch or usage metadata
- */
-type ParsedLine =
-  | { type: "patch"; patch: JsonPatch }
-  | { type: "usage"; usage: TokenUsage }
-  | null;
-
-/**
- * Parse a single JSON line (patch or metadata)
- */
-function parseLine(line: string): ParsedLine {
+function parseUsageMeta(line: string): TokenUsage | null {
+  if (!line.startsWith("{")) return null;
   try {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("//")) {
-      return null;
-    }
-    const parsed = JSON.parse(trimmed);
-
-    // Check for usage metadata
-    if (parsed.__meta === "usage") {
-      return {
-        type: "usage",
-        usage: {
-          promptTokens: parsed.promptTokens ?? 0,
-          completionTokens: parsed.completionTokens ?? 0,
-          totalTokens: parsed.totalTokens ?? 0,
-        },
-      };
-    }
-
-    return { type: "patch", patch: parsed as JsonPatch };
+    const parsed = JSON.parse(line) as {
+      __meta?: string;
+      promptTokens?: number;
+      completionTokens?: number;
+      totalTokens?: number;
+    };
+    if (parsed.__meta !== "usage") return null;
+    return {
+      promptTokens: parsed.promptTokens ?? 0,
+      completionTokens: parsed.completionTokens ?? 0,
+      totalTokens: parsed.totalTokens ?? 0,
+    };
   } catch {
     return null;
   }
-}
-
-/**
- * Set a value at a spec path (for add/replace operations).
- */
-function setSpecValue(newSpec: Spec, path: string, value: unknown): void {
-  if (path === "/root") {
-    newSpec.root = value as string;
-    return;
-  }
-
-  if (path === "/state") {
-    newSpec.state = value as Record<string, unknown>;
-    return;
-  }
-
-  if (path.startsWith("/state/")) {
-    if (!newSpec.state) newSpec.state = {};
-    const statePath = path.slice("/state".length); // e.g. "/posts"
-    setByPath(newSpec.state as Record<string, unknown>, statePath, value);
-    return;
-  }
-
-  if (path.startsWith("/elements/")) {
-    const pathParts = path.slice("/elements/".length).split("/");
-    const elementKey = pathParts[0];
-    if (!elementKey) return;
-
-    if (pathParts.length === 1) {
-      newSpec.elements[elementKey] = value as UIElement;
-    } else {
-      const element = newSpec.elements[elementKey];
-      if (element) {
-        const propPath = "/" + pathParts.slice(1).join("/");
-        const newElement = { ...element };
-        setByPath(
-          newElement as unknown as Record<string, unknown>,
-          propPath,
-          value,
-        );
-        newSpec.elements[elementKey] = newElement;
-      }
-    }
-  }
-}
-
-/**
- * Remove a value at a spec path.
- */
-function removeSpecValue(newSpec: Spec, path: string): void {
-  if (path === "/state") {
-    delete newSpec.state;
-    return;
-  }
-
-  if (path.startsWith("/state/") && newSpec.state) {
-    const statePath = path.slice("/state".length);
-    removeByPath(newSpec.state as Record<string, unknown>, statePath);
-    return;
-  }
-
-  if (path.startsWith("/elements/")) {
-    const pathParts = path.slice("/elements/".length).split("/");
-    const elementKey = pathParts[0];
-    if (!elementKey) return;
-
-    if (pathParts.length === 1) {
-      const { [elementKey]: _, ...rest } = newSpec.elements;
-      newSpec.elements = rest;
-    } else {
-      const element = newSpec.elements[elementKey];
-      if (element) {
-        const propPath = "/" + pathParts.slice(1).join("/");
-        const newElement = { ...element };
-        removeByPath(
-          newElement as unknown as Record<string, unknown>,
-          propPath,
-        );
-        newSpec.elements[elementKey] = newElement;
-      }
-    }
-  }
-}
-
-/**
- * Get a value at a spec path.
- */
-function getSpecValue(spec: Spec, path: string): unknown {
-  if (path === "/root") return spec.root;
-  if (path === "/state") return spec.state;
-  if (path.startsWith("/state/") && spec.state) {
-    const statePath = path.slice("/state".length);
-    return getByPath(spec.state as Record<string, unknown>, statePath);
-  }
-  return getByPath(spec as unknown as Record<string, unknown>, path);
-}
-
-/**
- * Apply an RFC 6902 JSON patch to the current spec.
- * Supports add, remove, replace, move, copy, and test operations.
- */
-function applyPatch(spec: Spec, patch: JsonPatch): Spec {
-  const newSpec = {
-    ...spec,
-    elements: { ...spec.elements },
-    ...(spec.state ? { state: { ...spec.state } } : {}),
-  };
-
-  switch (patch.op) {
-    case "add":
-    case "replace": {
-      setSpecValue(newSpec, patch.path, patch.value);
-      break;
-    }
-    case "remove": {
-      removeSpecValue(newSpec, patch.path);
-      break;
-    }
-    case "move": {
-      if (!patch.from) break;
-      const moveValue = getSpecValue(newSpec, patch.from);
-      removeSpecValue(newSpec, patch.from);
-      setSpecValue(newSpec, patch.path, moveValue);
-      break;
-    }
-    case "copy": {
-      if (!patch.from) break;
-      const copyValue = getSpecValue(newSpec, patch.from);
-      setSpecValue(newSpec, patch.path, copyValue);
-      break;
-    }
-    case "test": {
-      // test is a no-op for rendering purposes (validation only)
-      break;
-    }
-  }
-
-  return newSpec;
 }
 
 /**
@@ -209,6 +51,7 @@ function applyPatch(spec: Spec, patch: JsonPatch): Spec {
 export interface UseUIStreamOptions {
   /** API endpoint */
   api: string;
+  catalog?: StreamCatalogLike;
   /** Callback when complete */
   onComplete?: (spec: Spec) => void;
   /** Callback on error */
@@ -240,6 +83,7 @@ export interface UseUIStreamReturn {
  */
 export function useUIStream({
   api,
+  catalog,
   onComplete,
   onError,
 }: UseUIStreamOptions): UseUIStreamReturn {
@@ -318,6 +162,23 @@ export function useUIStream({
 
         const decoder = new TextDecoder();
         let buffer = "";
+        const compiler = createSpecStreamCompiler<Spec>(currentSpec, catalog);
+
+        const consume = (line: string) => {
+          const trimmed = line.trim();
+          if (!trimmed) return;
+          const usageMeta = parseUsageMeta(trimmed);
+          if (usageMeta) {
+            setUsage(usageMeta);
+            return;
+          }
+          setRawLines((prev) => [...prev, trimmed]);
+          const { result, newPatches } = compiler.push(`${line}\n`);
+          if (newPatches.length > 0) {
+            currentSpec = result;
+            setSpec({ ...currentSpec });
+          }
+        };
 
         while (true) {
           const { done, value } = await reader.read();
@@ -325,36 +186,21 @@ export function useUIStream({
           if (done) break;
 
           buffer += decoder.decode(value, { stream: true });
-
-          // Process complete lines
           const lines = buffer.split("\n");
           buffer = lines.pop() ?? "";
-
-          for (const line of lines) {
-            const trimmed = line.trim();
-            if (!trimmed) continue;
-            const result = parseLine(trimmed);
-            if (!result) continue;
-            if (result.type === "usage") {
-              setUsage(result.usage);
-            } else {
-              setRawLines((prev) => [...prev, trimmed]);
-              currentSpec = applyPatch(currentSpec, result.patch);
-              setSpec({ ...currentSpec });
-            }
-          }
+          for (const line of lines) consume(line);
         }
 
-        // Process any remaining buffer
         if (buffer.trim()) {
-          const trimmed = buffer.trim();
-          const result = parseLine(trimmed);
-          if (result) {
-            if (result.type === "usage") {
-              setUsage(result.usage);
-            } else {
-              setRawLines((prev) => [...prev, trimmed]);
-              currentSpec = applyPatch(currentSpec, result.patch);
+          const usageMeta = parseUsageMeta(buffer.trim());
+          if (usageMeta) {
+            setUsage(usageMeta);
+          } else {
+            const before = compiler.getPatches().length;
+            compiler.push(buffer);
+            const result = compiler.getResult();
+            if (compiler.getPatches().length > before) {
+              currentSpec = result;
               setSpec({ ...currentSpec });
             }
           }
@@ -651,6 +497,7 @@ export interface ChatMessage {
 export interface UseChatUIOptions {
   /** API endpoint that accepts `{ messages: Array<{ role, content }> }` and returns a text stream */
   api: string;
+  catalog?: StreamCatalogLike;
   /** Callback when streaming completes for a message */
   onComplete?: (message: ChatMessage) => void;
   /** Callback on error */
@@ -713,6 +560,7 @@ function generateChatId(): string {
  */
 export function useChatUI({
   api,
+  catalog,
   onComplete,
   onError,
 }: UseChatUIOptions): UseChatUIReturn {
@@ -812,36 +660,39 @@ export function useChatUI({
         const decoder = new TextDecoder();
 
         // Use createMixedStreamParser to classify lines
-        const parser = createMixedStreamParser({
-          onPatch(patch) {
-            hasSpec = true;
-            applySpecPatch(currentSpec, patch);
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantId
-                  ? {
-                      ...m,
-                      spec: {
-                        root: currentSpec.root,
-                        elements: { ...currentSpec.elements },
-                        ...(currentSpec.state
-                          ? { state: { ...currentSpec.state } }
-                          : {}),
-                      },
-                    }
-                  : m,
-              ),
-            );
+        const parser = createMixedStreamParser(
+          {
+            onPatch(patch) {
+              hasSpec = true;
+              applySpecPatch(currentSpec, patch);
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantId
+                    ? {
+                        ...m,
+                        spec: {
+                          root: currentSpec.root,
+                          elements: { ...currentSpec.elements },
+                          ...(currentSpec.state
+                            ? { state: { ...currentSpec.state } }
+                            : {}),
+                        },
+                      }
+                    : m,
+                ),
+              );
+            },
+            onText(text) {
+              accumulatedText += text;
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantId ? { ...m, text: accumulatedText } : m,
+                ),
+              );
+            },
           },
-          onText(text) {
-            accumulatedText += text;
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantId ? { ...m, text: accumulatedText } : m,
-              ),
-            );
-          },
-        });
+          catalog,
+        );
 
         while (true) {
           const { done, value } = await reader.read();
