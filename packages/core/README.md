@@ -63,8 +63,8 @@ See the [Jev guide](https://json-render.dev/docs/jev) for complete catalog/candi
 
 - **Schema**: Defines the structure of specs and catalogs
 - **Catalog**: Maps component/action names to their definitions with Zod props
-- **Spec**: JSON output from AI that conforms to the schema
-- **SpecStream**: JSONL streaming format for progressive spec building
+- **Spec**: JSON tree that conforms to the schema and feeds the renderer
+- **SpecStream**: RFC 6902 patch stream that builds a spec progressively
 
 ## Quick Start
 
@@ -140,42 +140,57 @@ const systemPrompt = catalog.prompt({
     "Use Card components for grouping",
   ],
 });
+
+// Inline mode: a short reply followed by a spec fence
+const chatPrompt = catalog.prompt({ mode: "inline" });
 ```
+
+The prompt lists each component as a call signature, required props first, such as `Card(title: string, padding?: string)`. It then asks the model to stream a braced call tree (`Card("Title"){ Text("Hello") }`) and `$ /path = value` state lines. Inline mode wraps the same statements in a `spec` code fence.
 
 ### Stream AI Responses (SpecStream)
 
-The SpecStream format uses JSONL patches to progressively build specs:
+The model writes call-tree statements, and the catalog compiles them into SpecStream, the JSONL patch format that renderers consume:
+
+```typescript
+const stream = result.textStream
+  .pipeThrough(catalog.createStreamTransform())
+  .pipeThrough(new TextEncoderStream());
+```
+
+Each line the client receives is a patch operation for the spec:
+
+```jsonl
+{"op":"add","path":"/elements/e1","value":{"type":"Card","props":{"padding":"lg"}}}
+{"op":"add","path":"/root","value":"e1"}
+```
+
+All six RFC 6902 operations are supported: `add`, `remove`, `replace`, `move`, `copy`, `test`.
+
+To compile the text yourself, use the low-level compiler with the catalog:
 
 ```typescript
 import { createSpecStreamCompiler } from "@json-render/core";
 
-// Create a compiler for your spec type
-const compiler = createSpecStreamCompiler<MySpec>();
+// Pass the catalog so positional arguments map onto component props
+const compiler = createSpecStreamCompiler<MySpec>({}, catalog);
 
 // Process streaming chunks from AI
 while (streaming) {
   const chunk = await reader.read();
   const { result, newPatches } = compiler.push(chunk);
-  
+
   if (newPatches.length > 0) {
     // Update UI with partial result
     setSpec(result);
   }
 }
 
-// Get final compiled result
+// Finish buffered text and read the final result
+compiler.flush();
 const finalSpec = compiler.getResult();
 ```
 
-SpecStream format uses [RFC 6902 JSON Patch](https://datatracker.ietf.org/doc/html/rfc6902) operations (each line is a patch):
-
-```jsonl
-{"op":"add","path":"/root","value":"card-1"}
-{"op":"add","path":"/elements/card-1","value":{"type":"Card","props":{"title":"Hello"},"children":["btn-1"]}}
-{"op":"add","path":"/elements/btn-1","value":{"type":"Button","props":{"label":"Click"},"children":[]}}
-```
-
-All six RFC 6902 operations are supported: `add`, `remove`, `replace`, `move`, `copy`, `test`.
+The compiler accepts braced call-tree statements, `$` state lines, and RFC 6902 patch lines in one stream. Without a catalog it still parses the call tree, but keeps positional arguments as `_0`, `_1`, and so on because it has no prop order to map them onto. `compiler.getErrors()` reports statements that did not parse.
 
 ### Low-Level Utilities
 
@@ -221,13 +236,18 @@ Schema options:
 | Export | Purpose |
 |--------|---------|
 | `defineCatalog(schema, data)` | Create a type-safe catalog from schema |
-| `catalog.prompt(options?)` | Generate AI system prompt |
+| `catalog.prompt(options?)` | Generate AI system prompt with call signatures and stream rules |
+| `catalog.createStreamCompiler(initial?)` | Compile call-tree text with the catalog's prop order |
+| `catalog.createStreamTransform(initial?)` | TransformStream from call-tree text to RFC 6902 patch lines |
 
 ### SpecStream
 
 | Export | Purpose |
 |--------|---------|
-| `createSpecStreamCompiler<T>()` | Create streaming compiler |
+| `createSpecStreamCompiler<T>(initial?, catalog?)` | Create streaming compiler |
+| `createSpecStreamTransform(catalog?, initial?)` | Create a string to patch-lines transform |
+| `splitSpecText(text, catalog?)` | Split a message into prose and patch segments |
+| `getComponentPropOrder(propsSchema)` | Read prop order, required props first |
 | `parseSpecStreamLine(line)` | Parse single JSONL line |
 | `applySpecStreamPatch(obj, patch)` | Apply patch to object |
 | `compileSpecStream<T>(jsonl)` | Compile entire JSONL string |
@@ -297,11 +317,12 @@ Use `findFormValue("email", params, state)` in action handlers to look up a defi
 
 | Export | Purpose |
 |--------|---------|
-| `createJsonRenderTransform()` | TransformStream that separates text from JSONL patches in a mixed stream |
-| `pipeJsonRender()` | Server-side helper to pipe a mixed stream through the transform |
+| `createJsonRenderTransform(catalog?)` | TransformStream that separates text from spec parts in a mixed stream |
+| `createMixedStreamParser(callbacks, catalog?)` | Parse prose and spec statements from a mixed stream |
+| `pipeJsonRender(stream, catalog?)` | Server-side helper to pipe a mixed stream through the transform |
 | `SPEC_DATA_PART` / `SPEC_DATA_PART_TYPE` | Constants for filtering spec data parts |
 
-The transform splits text blocks around spec data by emitting `text-end`/`text-start` pairs, ensuring the AI SDK creates separate text parts and preserving correct interleaving of prose and UI in `message.parts`.
+The transform splits text blocks around spec data by emitting `text-end`/`text-start` pairs, ensuring the AI SDK creates separate text parts and preserving correct interleaving of prose and UI in `message.parts`. With the catalog, fenced call-tree statements and `$` state lines compile into the same patch parts that RFC 6902 input produces.
 
 ### State Store
 

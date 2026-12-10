@@ -19,8 +19,8 @@ Requires: AI_GATEWAY_API_KEY for the Gateway evaluator.
 
 - **Schema**: Defines the structure of specs and catalogs (use `defineSchema`)
 - **Catalog**: Maps component/action names to their definitions (use `defineCatalog`)
-- **Spec**: JSON output from AI that conforms to the schema
-- **SpecStream**: JSONL streaming format for progressive spec building
+- **Spec**: JSON tree from AI that conforms to the schema and feeds the renderer
+- **SpecStream**: RFC 6902 patch stream compiled from the model's braced call tree
 
 ## Defining a Schema
 
@@ -65,25 +65,42 @@ export const catalog = defineCatalog(schema, {
 ## Generating AI Prompts
 
 ```typescript
-const systemPrompt = catalog.prompt(); // Uses schema's promptTemplate
+const systemPrompt = catalog.prompt(); // Call signatures plus stream rules
 const systemPrompt = catalog.prompt({ customRules: ["Rule 1", "Rule 2"] });
+const chatPrompt = catalog.prompt({ mode: "inline" }); // Reply plus a spec fence
 ```
+
+The default prompt describes each component as a call signature, required props first, and asks the model to stream a braced call tree (`Card("Title"){ Text("Hello") }`) plus `$ /path = value` state lines. Standalone mode accepts only those statements. Inline mode wraps them in a `spec` code fence after a short conversational reply and allows text-only answers.
 
 ## SpecStream Utilities
 
-For streaming AI responses (JSONL patches):
+Compile the model's call tree on the server so clients keep receiving standard spec updates:
+
+```typescript
+// Standalone: string stream to patch-line stream
+const stream = result.textStream.pipeThrough(catalog.createStreamTransform());
+
+// Inline: prose plus spec data parts in an AI SDK UI message stream
+writer.merge(pipeJsonRender(result.toUIMessageStream(), catalog));
+```
+
+For direct compilation, create a compiler with the catalog:
 
 ```typescript
 import { createSpecStreamCompiler } from "@json-render/core";
 
-const compiler = createSpecStreamCompiler<MySpec>();
+// Pass the catalog so positional args map onto component props
+const compiler = createSpecStreamCompiler<MySpec>({}, catalog);
 
 // Process streaming chunks
 const { result, newPatches } = compiler.push(chunk);
 
-// Get final result
+// Finish buffered text and read the final result
+compiler.flush();
 const finalSpec = compiler.getResult();
 ```
+
+The compiler reads braced call-tree statements, `$` state lines, and RFC 6902 patch lines in the same stream. Without a catalog it still parses the call tree, but keeps positional args as `_0`, `_1`, and so on. `compiler.getErrors()` lists statements that did not parse. Use `catalog.createStreamCompiler(initial?)` for the catalog-bound compiler, `createSpecStreamTransform(catalog?, initial?)` for the standalone transform factory, and `splitSpecText(text, catalog?)` to split a completed message into prose and patch segments.
 
 ## Form Values in Action Handlers
 
@@ -288,8 +305,15 @@ The `StateStore` interface: `get(path)`, `set(path, value)`, `update(updates)`, 
 | `EditMode` | Type: `"patch" \| "merge" \| "diff"` |
 | `validateSpec` | Validate spec structure |
 | `autoFixSpec` | Auto-fix common spec issues; classifies fixes lossy/lossless, `{ lossy: false }` withholds pruning |
-| `createSpecStreamCompiler` | Stream JSONL patches into spec |
-| `createJsonRenderTransform` | TransformStream separating text from JSONL in mixed streams |
+| `createSpecStreamCompiler` | Stream call-tree or JSONL input into a spec |
+| `catalog.createStreamCompiler` | Catalog-bound `SpecStreamCompiler` factory |
+| `catalog.createStreamTransform` | Catalog-bound transform from model text to patch lines |
+| `createSpecStreamTransform` | Standalone factory for the model text to patch lines transform |
+| `createJsonRenderTransform` | TransformStream separating text from spec parts in mixed streams |
+| `createMixedStreamParser` | Parse prose and spec statements from a mixed stream |
+| `pipeJsonRender` | Emit `data-spec` parts from an AI SDK UI message stream |
+| `splitSpecText` | Split a message into prose and patch segments |
+| `getComponentPropOrder` | Read a props schema's prop order, required props first |
 | `parseSpecStreamLine` | Parse single JSONL line |
 | `applySpecStreamPatch` | Apply patch to object |
 | `StateStore` | Interface for plugging in external state management |

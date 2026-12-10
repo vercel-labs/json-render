@@ -4,9 +4,29 @@ title: "Streaming"
 
 Progressively render UI as AI generates it.
 
+## Model Output Format
+
+`catalog.prompt()` describes every component with a compact call signature, required props first. By default the model streams a braced call tree built from those signatures, so each statement adds a node to the UI:
+
+```
+Stack(direction:"column", gap:"md"){
+  Card(padding:"lg"){
+    Text("Revenue", weight:"bold")
+    Metric(label:"This month", value:"$12,480")
+  }
+}
+$ /periods = []
+$ /periods/0 = {label:"Jan", value:12480}
+$ /periods/1 = {label:"Feb", value:13960}
+```
+
+A call is `Type(args){ children }`. Positional arguments follow the component signature, `key:value` skips earlier optional props, a prop-less container omits `()`, and a leaf omits `{}`. State lines start with `$` and a JSON Pointer path, and `$ = {...}` replaces the whole state. State lines arrive after the tree so the UI paints before the data. The prompt also allows `$visible`, `$on`, `$watch`, and `$repeat` metadata as `$`-prefixed keyword arguments.
+
+Standalone mode streams these statements only. Inline mode wraps the same statements in a `spec` code fence after a short reply, which is covered in [Generation Modes](/docs/generation-modes).
+
 ## SpecStream Format
 
-json-render uses **SpecStream**, a JSONL-based streaming format where each line is a JSON patch operation that progressively builds your spec:
+In the default pipeline, clients do not parse the call tree. The server compiles it into **SpecStream**, a JSONL-based streaming format where each line is a JSON patch operation that progressively builds your spec:
 
 ```json
 {"op":"add","path":"/root","value":"root"}
@@ -14,6 +34,8 @@ json-render uses **SpecStream**, a JSONL-based streaming format where each line 
 {"op":"add","path":"/elements/metric-1","value":{"type":"Metric","props":{"label":"Revenue"}}}
 {"op":"add","path":"/elements/metric-2","value":{"type":"Metric","props":{"label":"Users"}}}
 ```
+
+The built-in renderers and streaming hooks consume this patch stream, so the compact model format does not change how clients apply updates. Patches apply by JSON Pointer, so a spec schema that is not the standard flat element map still receives the same incremental edits.
 
 ## Patch Operations (RFC 6902)
 
@@ -39,25 +61,34 @@ Paths follow JSON Pointer (RFC 6901) into the spec object:
 
 ## Server-Side Setup
 
-Ensure your API route streams properly:
+Compile the model stream with the catalog that produced the prompt:
 
 ```typescript
 import { streamText } from 'ai';
 import { catalog } from '@/lib/catalog';
 
 export async function POST(req: Request) {
-  const { prompt } = await req.json();
-  
+  const { prompt, currentSpec } = await req.json();
+
   const result = streamText({
     model: 'anthropic/claude-haiku-4.5',
     system: catalog.prompt(),
     prompt,
   });
 
-  // Return as a streaming response
-  return result.toTextStreamResponse();
+  const stream = result.textStream
+    .pipeThrough(catalog.createStreamTransform(currentSpec))
+    .pipeThrough(new TextEncoderStream());
+
+  return new Response(stream, {
+    headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+  });
 }
 ```
+
+`createStreamTransform()` reads the model output line by line and emits RFC 6902 patch lines as it compiles each statement. Pass the current spec when refining existing UI: anchored edits such as `@e2 + { Text("Added") }` resolve against it, and new element ids continue after the highest existing id. Input that is already a patch line, a fenced diff block, or a `__meta` or `__json_edit` object passes through unchanged.
+
+For chat responses that mix prose with UI, pass the same catalog to `pipeJsonRender` in the UI message stream instead. See [Inline mode](/docs/ai-sdk#inline-mode).
 
 ## Low-Level SpecStream API
 
@@ -66,8 +97,8 @@ For custom or framework-agnostic streaming implementations, use the SpecStream c
 ```typescript
 import { createSpecStreamCompiler } from '@json-render/core';
 
-// Create a compiler for your spec type
-const compiler = createSpecStreamCompiler<MySpec>();
+// Pass the catalog to map positional arguments onto component props
+const compiler = createSpecStreamCompiler<MySpec>({}, catalog);
 const decoder = new TextDecoder();
 
 // Process streaming chunks from AI
@@ -79,16 +110,27 @@ async function processStream(reader: ReadableStreamDefaultReader<Uint8Array>) {
     // Decode the Uint8Array chunk to a string
     const chunk = decoder.decode(value, { stream: true });
     const { result, newPatches } = compiler.push(chunk);
-    
+
     if (newPatches.length > 0) {
       // Update UI with partial result
       setSpec(result);
     }
   }
-  
-  // Get final compiled result
+
+  // Finish buffered text and get the final compiled result
+  compiler.flush();
   return compiler.getResult();
 }
+```
+
+The compiler accepts braced call-tree statements, `$` state lines, and RFC 6902 patch lines in the same stream. Without a catalog it still parses the call tree, but positional arguments stay as `_0`, `_1`, and so on because it has no prop order to map them onto.
+
+To inspect a complete assistant message without streaming it, call `splitSpecText(text, catalog)`. It returns the prose and patch segments in document order, plus any fenced lines that did not parse:
+
+```typescript
+import { splitSpecText } from '@json-render/core';
+
+const { segments, invalid } = splitSpecText(message, catalog);
 ```
 
 ### One-Shot Compilation

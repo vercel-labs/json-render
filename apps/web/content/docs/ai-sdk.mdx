@@ -2,7 +2,7 @@
 title: "AI SDK Integration"
 ---
 
-Use json-render with the [Vercel AI SDK](https://sdk.vercel.ai) for seamless streaming. json-render supports two modes: **Standalone** (standalone UI) and **Inline** (UI embedded in conversation). See [Generation Modes](/docs/generation-modes) for a detailed comparison.
+Use json-render with the [Vercel AI SDK](https://sdk.vercel.ai) to stream generated UI. The model writes a compact braced call tree, and the catalog compiles it into RFC 6902 patch lines that the client applies. json-render supports two modes: **Standalone** (standalone UI) and **Inline** (UI embedded in conversation). See [Generation Modes](/docs/generation-modes) for a detailed comparison.
 
 ## Installation
 
@@ -12,7 +12,7 @@ npm install ai @ai-sdk/react
 
 ## Standalone Mode
 
-In standalone mode, the AI outputs only JSONL patches. The entire response is a UI spec with no prose. This is the default mode and is ideal for playgrounds, builders, and dashboard generators.
+In standalone mode, the AI outputs only component call-tree statements and `$` state lines. The entire response is a UI spec with no prose, and the catalog compiles it into patch lines before the client reads it. This is the default mode and is ideal for playgrounds, builders, and dashboard generators.
 
 ### API Route
 
@@ -37,13 +37,21 @@ export async function POST(req: Request) {
     prompt,
   });
 
-  return result.toTextStreamResponse();
+  const stream = result.textStream
+    .pipeThrough(catalog.createStreamTransform())
+    .pipeThrough(new TextEncoderStream());
+
+  return new Response(stream, {
+    headers: { "Content-Type": "text/plain; charset=utf-8" },
+  });
 }
 ```
 
+`createStreamTransform()` compiles each call-tree statement and `$` state line into RFC 6902 patch lines, so `useUIStream` on the client keeps receiving the standard patch stream. When the request refines existing UI, pass the current spec to `createStreamTransform(existingSpec)` as well, so anchored statements resolve and new element ids continue after the existing ones.
+
 ### Client
 
-Use `useUIStream` on the client to compile the JSONL stream into a spec:
+Use `useUIStream` on the client to apply the patch stream to a spec:
 
 ```tsx
 "use client";
@@ -74,11 +82,11 @@ function GenerativeUI() {
 
 ## Inline Mode
 
-In inline mode, the AI responds conversationally and includes JSONL patches inline. Text-only replies are allowed when no UI is needed. This is ideal for chatbots, copilots, and educational assistants.
+In inline mode, the AI responds conversationally and includes its call tree in a `spec` code fence. The catalog compiles the fence into patch parts for the client. Text-only replies are allowed when no UI is needed. This is ideal for chatbots, copilots, and educational assistants.
 
 ### API Route
 
-Use `pipeJsonRender` to separate text from JSONL patches in the stream. Patches are emitted as data parts that the client can pick up.
+Pass the catalog to `pipeJsonRender` so fenced call-tree statements and `$` state lines are compiled into patch parts. Patches are emitted as data parts that the client can pick up.
 
 ```typescript
 // app/api/chat/route.ts
@@ -101,7 +109,7 @@ export async function POST(req: Request) {
 
   const stream = createUIMessageStream({
     execute: async ({ writer }) => {
-      writer.merge(pipeJsonRender(result.toUIMessageStream()));
+      writer.merge(pipeJsonRender(result.toUIMessageStream(), catalog));
     },
   });
 
@@ -207,10 +215,10 @@ During streaming, `hasSpec` can be false while the initial patches have not adde
 
 The `catalog.prompt()` method creates an optimized system prompt that:
 
-- Lists all available components and their props
-- Describes available actions
-- Specifies the expected output format (JSONL-only or text + JSONL depending on mode)
-- Includes examples for better generation
+- Lists every component with a compact call signature, required props first
+- Describes available actions, dynamic expressions, visibility, repeat, and events
+- Specifies the output format: call tree only, or a short reply followed by a `spec` fence in inline mode
+- Includes a worked example of the call tree and `$` state lines
 
 ### Custom Rules
 
@@ -232,7 +240,7 @@ const systemPrompt = catalog.prompt({
 const inlinePrompt = catalog.prompt({ mode: "inline" });
 ```
 
-In inline mode, the prompt instructs the AI to respond conversationally first, then include JSONL patches on their own lines when UI is needed. Text-only replies are allowed.
+In inline mode, the prompt instructs the AI to respond conversationally first, then wrap the call tree and `$` state lines in a `spec` fence when UI is needed. Text-only replies are allowed.
 
 ## Which Mode?
 
@@ -248,8 +256,8 @@ In inline mode, the prompt instructs the AI to respond conversationally first, t
     <tbody>
       <tr>
         <td>Output</td>
-        <td>JSONL only</td>
-        <td>Text + JSONL</td>
+        <td>Call tree only</td>
+        <td>Text + <code>spec</code> fence</td>
       </tr>
       <tr>
         <td>Text-only replies</td>
