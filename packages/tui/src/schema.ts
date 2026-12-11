@@ -38,18 +38,17 @@ export const schema = defineSchema(
     builtInActions: [
       {
         name: "setState",
-        description:
-          "Update a value in state at the given path. Params: { statePath: string, value: any }",
+        description: "Set state at statePath. Params: { statePath, value }",
       },
       {
         name: "pushState",
         description:
-          'Append a value to an array in state. Params: { statePath: string, value: any, clearStatePath?: string }. Value can contain {"$state":"/path"} refs and "$id" tokens.',
+          'Append to state array. Params: { statePath, value, clearStatePath? } (supports $state and "$id")',
       },
       {
         name: "removeState",
         description:
-          "Remove an item from an array in state by index. Params: { statePath: string, index: number }",
+          "Remove from state array by index. Params: { statePath, index }",
       },
       {
         name: "exit",
@@ -58,8 +57,6 @@ export const schema = defineSchema(
       },
     ],
     defaultRules: [
-      "Keep element trees intact: every child key must exist, and every element includes children (use [] for leaves).",
-      "Put visible, on, repeat, and watch on the element object, not inside props.",
       "Use Stack for layout, borders, padding, and gap; render content in children.",
       "Use semantic tones for emphasis: primary, success, destructive, muted, code, heading, link.",
       "Use Dialog for modals, Button for approval triggers, and Table for tabular inspection.",
