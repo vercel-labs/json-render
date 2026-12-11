@@ -1043,7 +1043,7 @@ function generatePrompt<TDef extends SchemaDefinition, TCatalog>(
       ? "Reply conversationally in 1-3 sentences, then wrap component call-tree statements (and optional `$` state lines) in a ```spec fence. Reply with text only if no UI is needed."
       : "Output ONLY component call-tree statements (and optional `$` state lines). No markdown, prose, code fences, or leading indentation.",
     'Syntax: `Type(arg1,arg2){children}`. Omit `()` on prop-less containers (`Container{...}`) and `{}` on leaves (`Leaf("Hi")`); prop-less leaf is `Leaf()`.',
-    "Pass args positionally in signature order, omit trailing optional args, and only use `key:val` to skip earlier optional args. Omit spaces after commas and colons.",
+    'Pass args positionally in signature order, omit trailing optional args, or name a prop directly (e.g. `gap:"md"` — never write literal `key:`) to skip earlier optional args. Put `$visible`, `$on`, `$repeat`, and `$watch` INSIDE `(...)` as named args, never after `)`. Never use JS ternaries (`a?b:c`); use `{$cond:a,$then:b,$else:c}`.',
     "Start with the root container on line 1 so the UI paints immediately. Pass static read-only data (metrics, tables, charts, fixed lists) directly inline; only use `$` state for interactive inputs (`$bindState`), actions, `$visible`, or `$repeat`.",
     ...(supportsNamedSlots && hasNamedSlots
       ? ["Named slots: `@slotName{...}` inside the parent `{...}`."]
@@ -1108,10 +1108,10 @@ function generatePrompt<TDef extends SchemaDefinition, TCatalog>(
 
   lines.push(
     "VISIBILITY ($visible):",
-    '`$visible:$state("/p")`, `{$state:"/p",eq:"v"}` (`eq|neq|gt|gte|lt|lte`, `not:true`), `{$value: expr, ...}` (comparison operands accept expressions), `{$item:"f",...}` (filters repeats), `[a,b]` (AND), `{$and:[...]}`, `{$or:[...]}`, `true|false`. A visible condition object must use exactly one of $state, $item, $index, or $value.',
+    'Put `$visible` inside `(...)`: `Container($visible:{$state:"/tab",eq:"a"}){...}`. Supports `$state("/p")`, `{$state:"/p",eq:"v"}` (`eq|neq|gt|gte|lt|lte`, `not:true`), `{$value: expr, ...}` (comparison operands accept expressions), `{$item:"f",...}` (filters repeats), `[a,b]` (AND), `{$and:[...]}`, `{$or:[...]}`, `true|false`. A visible condition object must use exactly one of $state, $item, $index, or $value.',
     "",
     "DYNAMIC LISTS ($repeat) & STATE:",
-    '`$repeat:["/items","id"]` (nested: `{statePath:{$item:"sub"},key:"id"}`). Emit `$` state AFTER the tree only when needed: `$ = {k:v}` for scalars; `$ /items = []` then `$ /items/0 = {...}` per item. Use JSON Pointers (`/a/0/b`).',
+    'Put `$repeat` on the parent container call and `$bindState("/p")` / `$bindItem("f")` directly as prop args inside `(...)`: `Container($repeat:["/items","id"]){ Leaf($bindItem("title")) }`. Nested repeat: `{statePath:{$item:"sub"},key:"id"}`. Emit `$` state AFTER the tree only when needed: `$ = {k:v}` for scalars; `$ /items = []` then `$ /items/0 = {...}` per item. Use JSON Pointers (`/a/0/b`).',
   );
 
   const listHints = [
@@ -1132,7 +1132,7 @@ function generatePrompt<TDef extends SchemaDefinition, TCatalog>(
   if (supportsEvents && (hasEvents || hasActions)) {
     lines.push(
       "EVENTS ($on):",
-      '`$on:{press:"save"}` or `$on:{press:{action:"setState",params:{statePath:"/k",value:true}}}`.',
+      'Always wire interactive buttons/controls with `$on` inside `(...)`: `Control("Submit",$on:{press:"submit"})` or `Control("General",$on:{press:{action:"setState",params:{statePath:"/tab",value:"general"}}})`.',
       "",
     );
   }

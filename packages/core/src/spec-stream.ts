@@ -176,10 +176,20 @@ const EMPTY_PROP_ORDER: ComponentPropOrder = {
   nullable: new Set<string>(),
 };
 
+type PropCoercion =
+  | { kind: "enum"; values: ReadonlySet<string> }
+  | { kind: "string" }
+  | { kind: "number" }
+  | { kind: "boolean" };
+
 const propOrderCache = new WeakMap<object, ComponentPropOrder>();
 const nullableMaterialize = new WeakMap<
   ComponentPropOrder,
   ReadonlySet<string>
+>();
+const propCoercions = new WeakMap<
+  ComponentPropOrder,
+  ReadonlyMap<string, PropCoercion>
 >();
 
 /**
@@ -231,12 +241,14 @@ function buildPropOrder(schema: Record<string, unknown>): ComponentPropOrder {
   const optional: string[] = [];
   const nullable = new Set<string>();
   const materialize = new Set<string>();
+  const coercions = new Map<string, PropCoercion>();
   for (const [name, field] of Object.entries(
     shape as Record<string, unknown>,
   )) {
     const flags = fieldFlags(field);
     if (flags.nullable) nullable.add(name);
     if (flags.nullable && !flags.acceptsUndefined) materialize.add(name);
+    if (flags.coercion) coercions.set(name, flags.coercion);
     if (flags.optional) optional.push(name);
     else required.push(name);
   }
@@ -246,6 +258,7 @@ function buildPropOrder(schema: Record<string, unknown>): ComponentPropOrder {
     nullable,
   };
   if (materialize.size > 0) nullableMaterialize.set(order, materialize);
+  if (coercions.size > 0) propCoercions.set(order, coercions);
   return order;
 }
 
@@ -264,14 +277,98 @@ function zodKind(def: Record<string, unknown>): string {
   return typeof type === "string" ? type.replace(/^Zod/, "").toLowerCase() : "";
 }
 
+function inferPropCoercion(def: Record<string, unknown>): PropCoercion | null {
+  const kind = zodKind(def);
+  if (kind === "string") return { kind: "string" };
+  if (kind === "number") return { kind: "number" };
+  if (kind === "boolean") return { kind: "boolean" };
+  if (kind === "enum") {
+    const raw =
+      def.entries && typeof def.entries === "object"
+        ? Object.values(def.entries as Record<string, unknown>)
+        : Array.isArray(def.values)
+          ? def.values
+          : [];
+    const strings = raw.filter((v): v is string => typeof v === "string");
+    if (strings.length > 0 && strings.length === raw.length) {
+      return { kind: "enum", values: new Set(strings) };
+    }
+  }
+  if (kind === "literal") {
+    const raw = Array.isArray(def.values)
+      ? def.values
+      : def.value !== undefined
+        ? [def.value]
+        : [];
+    const strings = raw.filter((v): v is string => typeof v === "string");
+    if (strings.length > 0 && strings.length === raw.length) {
+      return { kind: "enum", values: new Set(strings) };
+    }
+  }
+  if (
+    kind === "union" &&
+    Array.isArray(def.options) &&
+    def.options.length > 0
+  ) {
+    const values = new Set<string>();
+    for (const option of def.options) {
+      const optDef = zodDefinition(option);
+      if (!optDef) return null;
+      const sub = inferPropCoercion(optDef);
+      if (!sub || sub.kind !== "enum") return null;
+      for (const value of sub.values) values.add(value);
+    }
+    if (values.size > 0) return { kind: "enum", values };
+  }
+  return null;
+}
+
+function coercePropValue(
+  value: unknown,
+  coercion: PropCoercion | undefined,
+): unknown {
+  if (!coercion || value === null || value === undefined) return value;
+  if (typeof value === "object") return value;
+  if (coercion.kind === "string") {
+    if (typeof value === "number" || typeof value === "boolean") {
+      return String(value);
+    }
+    return value;
+  }
+  if (coercion.kind === "enum") {
+    if (typeof value === "number" || typeof value === "boolean") {
+      const asString = String(value);
+      if (coercion.values.has(asString)) return asString;
+    }
+    return value;
+  }
+  if (coercion.kind === "number") {
+    if (typeof value === "string") {
+      const trimmed = value.trim();
+      if (trimmed !== "" && /^-?\d+(?:\.\d+)?$/.test(trimmed)) {
+        const parsed = Number(trimmed);
+        if (Number.isFinite(parsed)) return parsed;
+      }
+    }
+    return value;
+  }
+  if (coercion.kind === "boolean") {
+    if (value === "true") return true;
+    if (value === "false") return false;
+  }
+  return value;
+}
+
 function fieldFlags(field: unknown): {
   optional: boolean;
   nullable: boolean;
   acceptsUndefined: boolean;
+  coercion: PropCoercion | null;
 } {
   let optional = false;
   let nullable = false;
   let acceptsUndefined = false;
+  let coercion: PropCoercion | null = null;
   let node: unknown = field;
 
   for (let depth = 0; depth < 8; depth += 1) {
@@ -292,11 +389,14 @@ function fieldFlags(field: unknown): {
       optional = true;
       nullable = true;
     }
-    if (!wrapped) break;
+    if (!wrapped) {
+      coercion = inferPropCoercion(def);
+      break;
+    }
     node = def.innerType ?? def.in ?? def.wrapped ?? def.schema;
   }
 
-  return { optional, nullable, acceptsUndefined };
+  return { optional, nullable, acceptsUndefined, coercion };
 }
 
 function deepEqual(a: unknown, b: unknown): boolean {
@@ -615,6 +715,17 @@ function readCallKey(reader: CallReader): string {
   return text.slice(start, index);
 }
 
+function finalizeCallObject(
+  out: Record<string, unknown>,
+): Record<string, unknown> {
+  const keys = Object.keys(out);
+  if (keys.length === 1) {
+    const alias = OBJECT_KEY_ALIASES[keys[0]!];
+    if (alias) return { [alias]: out[keys[0]!] };
+  }
+  return out;
+}
+
 function readCallObject(reader: CallReader): Record<string, unknown> {
   const text = reader.text;
   reader.pos += 1;
@@ -624,7 +735,7 @@ function readCallObject(reader: CallReader): Record<string, unknown> {
     if (reader.pos >= text.length) reader.needMore("Unterminated object");
     if (text.charCodeAt(reader.pos) === CH_RBRACE) {
       reader.pos += 1;
-      return out;
+      return finalizeCallObject(out);
     }
     const key = readCallKey(reader);
     reader.skipWhitespace();
@@ -643,12 +754,7 @@ function readCallObject(reader: CallReader): Record<string, unknown> {
     }
     reader.pos += 1;
     if (code === CH_RBRACE) {
-      const keys = Object.keys(out);
-      if (keys.length === 1) {
-        const alias = OBJECT_KEY_ALIASES[keys[0]!];
-        if (alias) return { [alias]: out[keys[0]!] };
-      }
-      return out;
+      return finalizeCallObject(out);
     }
   }
 }
@@ -694,6 +800,13 @@ function readCallSugar(reader: CallReader): unknown {
   const name = ident[0]!;
   const after = start + 1 + name.length;
   if (after >= text.length && !reader.final) throw NEED_MORE;
+  const sugarKey = SUGAR_KEYS[name];
+  if (sugarKey && text.charCodeAt(after) === CH_COLON) {
+    reader.pos = after + 1;
+    reader.skipWhitespace();
+    const argument = readCallValue(reader);
+    return { [sugarKey]: argument };
+  }
   if (text.charCodeAt(after) !== CH_LPAREN) {
     reader.pos = after;
     return name === "index" ? { $index: true } : `$${name}`;
@@ -781,6 +894,7 @@ function tryReadKeyword(reader: CallReader): string | null {
   if (index >= text.length) reader.needMore("Unterminated argument");
   if (text.charCodeAt(index) !== CH_COLON) return null;
   if (text.charCodeAt(index + 1) === CH_COLON) return null;
+  if (key.startsWith("$") && SUGAR_KEYS[key.slice(1)]) return null;
   reader.pos = index + 1;
   return key;
 }
@@ -971,10 +1085,13 @@ function mapCallArgs(
   plan: ComponentPropOrder | undefined,
 ): { props: Record<string, unknown>; meta: ElementMeta | null } {
   const ordered = plan ? plan.ordered : EMPTY_PROP_ORDER.ordered;
+  const coercions = plan ? propCoercions.get(plan) : undefined;
   const props: Record<string, unknown> = {};
   for (let i = 0; i < args.positional.length; i += 1) {
     const key = i < ordered.length ? ordered[i]! : `_${i}`;
-    if (!FORBIDDEN_KEYS.has(key)) props[key] = args.positional[i];
+    if (!FORBIDDEN_KEYS.has(key)) {
+      props[key] = coercePropValue(args.positional[i], coercions?.get(key));
+    }
   }
   let meta: ElementMeta | null = null;
   for (const [key, value] of args.keywords) {
@@ -991,7 +1108,7 @@ function mapCallArgs(
       meta = meta ?? {};
       meta.repeat = expandRepeat(value);
     } else if (!FORBIDDEN_KEYS.has(key)) {
-      props[key] = value;
+      props[key] = coercePropValue(value, coercions?.get(key));
     }
   }
   const materialize = plan ? nullableMaterialize.get(plan) : undefined;
@@ -1513,6 +1630,19 @@ function createCompiledStream<T>(
             position = end + 1;
           }
           continue;
+        }
+        if (code === 47) {
+          if (position + 1 >= buffer.length && !final) throw NEED_MORE;
+          if (buffer.charCodeAt(position + 1) === 47) {
+            const end = buffer.indexOf("\n", position);
+            if (end < 0) {
+              if (!final) throw NEED_MORE;
+              position = buffer.length;
+            } else {
+              position = end + 1;
+            }
+            continue;
+          }
         }
         position = parseNode(final);
       } catch (error) {

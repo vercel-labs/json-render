@@ -1686,4 +1686,106 @@ describe("bare literal values and expression aliases", () => {
       f: { $template: "Hey ${/c}" },
     });
   });
+
+  it("accepts colon shorthand for expression values inside objects, positional args, and comments", () => {
+    const { spec, errors } = buildSpec(
+      '// Add button and input\nStack{\nInput("New task", $bindState:"/newTask",)\nButton("Add",$on:{press:{action:"pushState",params:{statePath:"/tasks",value:{id:"$id",title:$state:"/newTask"}}}})\n}',
+    );
+
+    expect(errors).toEqual([]);
+    expect(spec.elements.e2?.props).toEqual({
+      _0: "New task",
+      _1: { $bindState: "/newTask" },
+    });
+    expect(spec.elements.e3?.on).toEqual({
+      press: {
+        action: "pushState",
+        params: {
+          statePath: "/tasks",
+          value: {
+            id: "$id",
+            title: { $state: "/newTask" },
+          },
+        },
+      },
+    });
+  });
+
+  it("coerces primitive literals to matching Zod prop types while leaving expressions untouched", () => {
+    const flatSchema = defineSchema((s) => ({
+      spec: s.object({
+        root: s.string(),
+        elements: s.record(
+          s.object({
+            type: s.ref("catalog.components"),
+            props: s.propsOf("catalog.components"),
+            children: s.array(s.string()),
+          }),
+        ),
+      }),
+      catalog: s.object({
+        components: s.map({
+          props: s.zod(),
+          slots: s.array(s.string()),
+          description: s.string(),
+        }),
+      }),
+    }));
+    const cat = defineCatalog(flatSchema, {
+      components: {
+        Box: { props: z.object({}), slots: ["default"], description: "Box" },
+        Heading: {
+          props: z.object({
+            text: z.string(),
+            level: z.enum(["1", "2", "3"]).nullable(),
+          }),
+          slots: [],
+          description: "Heading",
+        },
+        Metric: {
+          props: z.object({
+            label: z.string(),
+            value: z.string(),
+            size: z.union([z.literal("1"), z.literal("2")]).nullable(),
+          }),
+          slots: [],
+          description: "Metric",
+        },
+        Meter: {
+          props: z.object({
+            value: z.number(),
+            max: z.number().nullable(),
+            active: z.boolean().nullable(),
+          }),
+          slots: [],
+          description: "Meter",
+        },
+      },
+    });
+
+    const compiler = cat.createStreamCompiler();
+    compiler.push(
+      'Box{ Heading("Title", 1); Metric("Users", 12480, 2); Meter("75", "100", "true"); Meter($state("/v"), max:"200", active:"false") }\n',
+    );
+    const { result: spec } = compiler.flush();
+
+    expect(compiler.getErrors()).toEqual([]);
+    expect(spec.elements.e2?.props).toEqual({ text: "Title", level: "1" });
+    expect(spec.elements.e3?.props).toEqual({
+      label: "Users",
+      value: "12480",
+      size: "2",
+    });
+    expect(spec.elements.e4?.props).toEqual({
+      value: 75,
+      max: 100,
+      active: true,
+    });
+    expect(spec.elements.e5?.props).toEqual({
+      value: { $state: "/v" },
+      max: 200,
+      active: false,
+    });
+    expect(cat.validate(spec).success).toBe(true);
+  });
 });
