@@ -1683,4 +1683,109 @@ describe("choice options", () => {
       dispatchAction: true,
     });
   });
+
+  it("accepts Select and RadioSelect option values of exactly 150 characters", () => {
+    const value = "a".repeat(150);
+    const spec = clone();
+    spec.elements.actions.children = ["env", "priority"];
+    spec.elements.env = {
+      type: "Select",
+      props: {
+        id: "environment",
+        label: "Env",
+        options: [{ label: "Long", value }],
+        initialOption: value,
+      },
+      children: [],
+    };
+    spec.elements.priority = {
+      type: "RadioSelect",
+      props: {
+        id: "priority",
+        label: "Priority",
+        options: [{ label: "Long", value }],
+        initialOption: value,
+      },
+      children: [],
+    };
+    const blocks = cardToSlackBlocks(toCard(spec) as never);
+    const actionsBlock = blocks.find(
+      (b) => b.type === "actions",
+    ) as unknown as {
+      elements: Array<{
+        options: Array<{ value: string }>;
+        initial_option?: { value: string };
+      }>;
+    };
+    expect(actionsBlock.elements[0]?.options[0]?.value).toBe(value);
+    expect(actionsBlock.elements[0]?.initial_option?.value).toBe(value);
+    expect(actionsBlock.elements[1]?.options[0]?.value).toBe(value);
+    expect(actionsBlock.elements[1]?.initial_option?.value).toBe(value);
+  });
+
+  it("rejects Select and RadioSelect option values longer than 150 characters", () => {
+    const prefix = "a".repeat(150);
+    const first = `${prefix}1`;
+    const second = `${prefix}2`;
+
+    const selectSpec = clone();
+    selectSpec.elements.actions.children = ["env"];
+    selectSpec.elements.env = {
+      type: "Select",
+      props: {
+        id: "environment",
+        label: "Env",
+        options: [
+          { label: "First", value: first },
+          { label: "Second", value: second },
+        ],
+        initialOption: second,
+      },
+      children: [],
+    };
+    expect(() => toCard(selectSpec)).toThrow(
+      /option value allows at most 150 characters/,
+    );
+    expect(slackActionIds(toPartialCard(selectSpec))).toEqual([]);
+
+    const radioSpec = clone();
+    radioSpec.elements.actions.children = ["priority"];
+    radioSpec.elements.priority = {
+      type: "RadioSelect",
+      props: {
+        id: "priority",
+        label: "Priority",
+        options: [{ label: "First", value: first }],
+      },
+      children: [],
+    };
+    expect(() => toCard(radioSpec)).toThrow(
+      /option value allows at most 150 characters/,
+    );
+    expect(slackActionIds(toPartialCard(radioSpec))).toEqual([]);
+
+    const badInitial = clone();
+    badInitial.elements.actions.children = ["ack", "env"];
+    badInitial.elements.env = {
+      type: "Select",
+      props: {
+        id: "environment",
+        label: "Env",
+        options: [{ label: "Short", value: "short" }],
+        initialOption: first,
+      },
+      children: [],
+    };
+    expect(() => toCard(badInitial)).toThrow(/initialOption/);
+    expect(slackActionIds(toPartialCard(badInitial))).toEqual([["ack"]]);
+
+    const longButton = clone();
+    longButton.elements.ack.props.value = "v".repeat(2000);
+    expect(() => toCard(longButton)).not.toThrow();
+    longButton.elements.ack.props.value = `${"v".repeat(2000)}x`;
+    expect(() => toCard(longButton)).toThrow(
+      /button value allows at most 2000 characters/,
+    );
+    expect(slackActionIds(toPartialCard(longButton))).toEqual([]);
+  });
 });

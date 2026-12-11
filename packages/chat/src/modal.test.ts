@@ -771,4 +771,38 @@ describe("modal security and fidelity", () => {
       /at most 3 blocks/,
     );
   });
+
+  it("rejects Select and RadioSelect option values longer than 150 characters", () => {
+    const longValue = "a".repeat(151);
+
+    const selectSpec = clone();
+    selectSpec.elements.env.props.options = [
+      { label: "Long", value: longValue },
+    ];
+    selectSpec.elements.env.props.initialOption = longValue;
+    expect(() => toModal(selectSpec)).toThrow(
+      /option value allows at most 150 characters/,
+    );
+
+    const radioSpec = clone();
+    radioSpec.elements.priority.props.options = [
+      { label: "Long", value: longValue },
+    ];
+    radioSpec.elements.priority.props.initialOption = longValue;
+    expect(() => toModal(radioSpec)).toThrow(
+      /option value allows at most 150 characters/,
+    );
+  });
+
+  it("accepts a 255-character callbackId and rejects longer ones", () => {
+    const ok = clone();
+    ok.elements.modal.props.callbackId = "c".repeat(255);
+    expect(toModal(ok).callbackId).toBe("c".repeat(255));
+
+    const tooLong = clone();
+    tooLong.elements.modal.props.callbackId = "c".repeat(256);
+    expect(() => toModal(tooLong)).toThrow(
+      /callbackId allows at most 255 characters/,
+    );
+  });
 });

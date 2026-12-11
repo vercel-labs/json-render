@@ -61,12 +61,23 @@ export const isoDate = z
     );
   }, "must be a valid calendar date");
 
+const OPTION_VALUE_MAX = 150;
+const BUTTON_VALUE_MAX = 2000;
+const CALLBACK_ID_MAX = 255;
+
 // Chat SDK adapters treat a null option description as present, so drop it
-// instead of passing it through.
+// instead of passing it through. Slack truncates option values past 150
+// characters, which would collapse distinct values and break initialOption.
 const selectOption = z
   .object({
     label: z.string().min(1),
-    value: z.string().min(1),
+    value: z
+      .string()
+      .min(1)
+      .max(
+        OPTION_VALUE_MAX,
+        `option value allows at most ${OPTION_VALUE_MAX} characters`,
+      ),
     description: z.string().min(1).nullish(),
   })
   .transform(({ label, value, description }) => ({
@@ -106,7 +117,7 @@ const selectProps = z
     id: z.string().min(1),
     label: z.string().min(1),
     options: z.array(selectOption).min(1),
-    initialOption: z.string().min(1).nullish(),
+    initialOption: z.string().min(1).max(OPTION_VALUE_MAX).nullish(),
     placeholder: z.string().min(1).nullish(),
     optional: z.boolean().nullish(),
     dispatchAction: z.boolean().nullish(),
@@ -118,7 +129,7 @@ const radioSelectProps = z
     id: z.string().min(1),
     label: z.string().min(1),
     options: z.array(selectOption).min(1),
-    initialOption: z.string().min(1).nullish(),
+    initialOption: z.string().min(1).max(OPTION_VALUE_MAX).nullish(),
     optional: z.boolean().nullish(),
     dispatchAction: z.boolean().nullish(),
   })
@@ -279,7 +290,13 @@ export const standardComponentDefinitions = {
       id: z.string().min(1),
       label: z.string().min(1),
       style: z.enum(["primary", "danger", "default"]).nullish(),
-      value: z.string().nullish(),
+      value: z
+        .string()
+        .max(
+          BUTTON_VALUE_MAX,
+          `button value allows at most ${BUTTON_VALUE_MAX} characters`,
+        )
+        .nullish(),
       actionType: z.enum(["action", "modal"]).nullish(),
       disabled: z.boolean().nullish(),
       tooltip: z.string().min(1).nullish(),
@@ -346,7 +363,13 @@ export type StandardComponentDefinitions = typeof standardComponentDefinitions;
 export const modalComponentDefinitions = {
   Modal: {
     props: z.object({
-      callbackId: z.string().min(1),
+      callbackId: z
+        .string()
+        .min(1)
+        .max(
+          CALLBACK_ID_MAX,
+          `callbackId allows at most ${CALLBACK_ID_MAX} characters`,
+        ),
       title: z.string().min(1),
       submitLabel: z.string().min(1).nullish(),
       closeLabel: z.string().min(1).nullish(),
