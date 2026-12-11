@@ -360,9 +360,15 @@ const SUGAR_KEYS: Record<string, string> = {
   state: "$state",
   item: "$item",
   bind: "$bindState",
+  bindState: "$bindState",
   bindItem: "$bindItem",
   t: "$template",
   template: "$template",
+};
+
+const OBJECT_KEY_ALIASES: Record<string, string> = {
+  $bind: "$bindState",
+  $t: "$template",
 };
 
 const ESCAPES: Record<string, string> = {
@@ -636,7 +642,14 @@ function readCallObject(reader: CallReader): Record<string, unknown> {
       throw new Error("Expected ',' or '}' in an object");
     }
     reader.pos += 1;
-    if (code === CH_RBRACE) return out;
+    if (code === CH_RBRACE) {
+      const keys = Object.keys(out);
+      if (keys.length === 1) {
+        const alias = OBJECT_KEY_ALIASES[keys[0]!];
+        if (alias) return { [alias]: out[keys[0]!] };
+      }
+      return out;
+    }
   }
 }
 
@@ -737,20 +750,15 @@ function readCallValue(reader: CallReader): unknown {
     }
     return Number(match[0]);
   }
-  if (code === 116 || code === 102 || code === 110) {
-    const word = code === 116 ? "true" : code === 102 ? "false" : "null";
-    if (text.startsWith(word, start)) {
-      reader.pos = start + word.length;
-      return code === 116 ? true : code === 102 ? false : null;
-    }
-    if (!reader.final && word.startsWith(text.slice(start))) throw NEED_MORE;
-    throw new Error("Invalid literal");
-  }
   const match = stickyMatch(BARE_STICKY, text, start);
   if (!match) throw new Error("Unexpected character");
   reader.pos = start + match[0].length;
   if (reader.pos >= text.length && !reader.final) throw NEED_MORE;
-  return match[0];
+  const word = match[0];
+  if (word === "true") return true;
+  if (word === "false") return false;
+  if (word === "null") return null;
+  return word;
 }
 
 function tryReadKeyword(reader: CallReader): string | null {

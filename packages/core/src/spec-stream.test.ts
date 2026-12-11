@@ -1640,3 +1640,50 @@ describe("compiler initial spec isolation", () => {
     );
   });
 });
+
+describe("bare literal values and expression aliases", () => {
+  it("parses bare tokens starting with t, f, or n alongside booleans and null", () => {
+    const { spec, errors } = buildSpec(
+      "Frame(display:flex, overflow:none, position:top, width:full, visible:true, disabled:false, empty:null)",
+    );
+
+    expect(errors).toEqual([]);
+    expect(spec.elements.e1?.props).toEqual({
+      display: "flex",
+      overflow: "none",
+      position: "top",
+      width: "full",
+      visible: true,
+      disabled: false,
+      empty: null,
+    });
+
+    const chunked = createSpecStreamCompiler<Spec>();
+    for (const ch of "Frame(display:flex,overflow:none,flag:true)") {
+      chunked.push(ch);
+    }
+    chunked.flush();
+    expect(chunked.getErrors()).toEqual([]);
+    expect(chunked.getResult().elements.e1?.props).toEqual({
+      display: "flex",
+      overflow: "none",
+      flag: true,
+    });
+  });
+
+  it("normalizes $bind/$bindState and $t/$template in both call and object forms", () => {
+    const { spec, errors } = buildSpec(
+      'Form(a:$bind("/a"), b:$bindState("/b"), c:{"$bind":"/c"}, d:$t("Hi ${/a}"), e:$template("Bye ${/b}"), f:{"$t":"Hey ${/c}"})',
+    );
+
+    expect(errors).toEqual([]);
+    expect(spec.elements.e1?.props).toEqual({
+      a: { $bindState: "/a" },
+      b: { $bindState: "/b" },
+      c: { $bindState: "/c" },
+      d: { $template: "Hi ${/a}" },
+      e: { $template: "Bye ${/b}" },
+      f: { $template: "Hey ${/c}" },
+    });
+  });
+});

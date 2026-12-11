@@ -426,9 +426,17 @@ describe("catalog.prompt", () => {
       actions: {},
     });
     const prompt = catalog.prompt();
-    const hardcoded = ["Grid", "Heading", "Column", "Pressable"];
+    const hardcoded = [
+      "Grid",
+      "Heading",
+      "Column",
+      "Pressable",
+      "Divider",
+      "Stack",
+    ];
     for (const comp of hardcoded) {
       expect(prompt).not.toContain(`${comp}(`);
+      expect(prompt).not.toContain(`${comp}{`);
     }
   });
 

@@ -1042,9 +1042,9 @@ function generatePrompt<TDef extends SchemaDefinition, TCatalog>(
     mode === "inline"
       ? "Reply conversationally in 1-3 sentences, then wrap component call-tree statements (and optional `$` state lines) in a ```spec fence. Reply with text only if no UI is needed."
       : "Output ONLY component call-tree statements (and optional `$` state lines). No markdown, prose, code fences, or leading indentation.",
-    'Syntax: `Type(arg1,arg2){children}`. Omit `()` on prop-less containers (`Stack{...}`) and `{}` on leaves (`Text("Hi")`); prop-less leaf is `Divider()`.',
+    'Syntax: `Type(arg1,arg2){children}`. Omit `()` on prop-less containers (`Container{...}`) and `{}` on leaves (`Leaf("Hi")`); prop-less leaf is `Leaf()`.',
     "Pass args positionally in signature order, omit trailing optional args, and only use `key:val` to skip earlier optional args. Omit spaces after commas and colons.",
-    "Start with the root container on line 1 so the UI paints immediately. Pass static read-only data (metrics, tables, charts, fixed lists) directly inline; only use `$` state for interactive inputs (`$bind`), actions, `$visible`, or `$repeat`.",
+    "Start with the root container on line 1 so the UI paints immediately. Pass static read-only data (metrics, tables, charts, fixed lists) directly inline; only use `$` state for interactive inputs (`$bindState`), actions, `$visible`, or `$repeat`.",
     ...(supportsNamedSlots && hasNamedSlots
       ? ["Named slots: `@slotName{...}` inside the parent `{...}`."]
       : []),
@@ -1080,9 +1080,9 @@ function generatePrompt<TDef extends SchemaDefinition, TCatalog>(
 
   const exprParts = [
     '`$state("/p")` read',
-    '`$bind("/p")` two-way input bind',
+    '`$bindState("/p")` two-way input bind',
     '`$item("f")`/`$bindItem("f")`/`$index` in repeats',
-    '`$t("Hi ${/name}")` template',
+    '`$template("Hi ${/name}")` template',
     "`{$cond:c,$then:a,$else:b}`",
   ];
   if (functions && Object.keys(functions).length > 0) {
@@ -1151,7 +1151,7 @@ function generatePrompt<TDef extends SchemaDefinition, TCatalog>(
   if (hasChecks) {
     lines.push(
       "VALIDATION (checks):",
-      '`checks:[{type:"required",message:"..."}]` (required|email|url|numeric|minLength|maxLength|pattern|min|max|matches|equalTo|lessThan|greaterThan|requiredIf; optional `args`), paired with `$bind`/`$bindItem`.',
+      '`checks:[{type:"required",message:"..."}]` (required|email|url|numeric|minLength|maxLength|pattern|min|max|matches|equalTo|lessThan|greaterThan|requiredIf; optional `args`), paired with `$bindState`/`$bindItem`.',
       "",
     );
   }
