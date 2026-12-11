@@ -191,9 +191,9 @@
       "title": "@json-render/chat",
       "metadataTitle": "@json-render/chat API | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/api/chat\")\n\n# @json-render/chat\n",
-      "sourceSha256": "514da87b99ab2e148a574c48b99edf4f12dacd6f4b9ef125dcc50e528bc64715",
-      "bodySha256": "b1c05d97e0efdce5e913d6f8715058070cd0dc9123d76583f8a0f3b77347681f",
-      "markdownSha256": "0eb82977f407ca19ebdff6cc096419154fa3af028958eda8401b949621be0ca8",
+      "sourceSha256": "42e2e0b69e8c63cfa0bdb4d848fca2729274f0aed916586f7ad6a26f1a264a73",
+      "bodySha256": "9a082c91d6dd06b4862d89ff65cfd486eee2fd4301f8d0c6d8a1f7ac325dee2d",
+      "markdownSha256": "1d396370d94ff2e6f4df3694402066554c0c6223b1fb80f24f17dd3a4fa24590",
       "headings": [
         {
           "title": "Install",
@@ -218,6 +218,10 @@
         {
           "title": "toModal",
           "id": "tomodal"
+        },
+        {
+          "title": "MCP elicitation",
+          "id": "mcp-elicitation"
         },
         {
           "title": "State and repeat",
