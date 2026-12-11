@@ -37,18 +37,68 @@ chat.onNewMention(async (thread, message) => {
 
 ## Components
 
-`Card` is the root. Inside it you can use `Section`, `Text`, `Fields` and `Field`, `Table`, `Chart` (pie, bar, line, area), `Divider`, `Image`, and `Actions` with `Button` and `LinkButton`. Each one maps to a Chat SDK card element.
+`Card` is the root. Inside it you can use `Section`, `Text`, `Fields` and `Field`, `Table`, `Chart` (pie, bar, line, area), `Divider`, `Image`, and `Actions` with `Button`, `LinkButton`, `Select` and `RadioSelect`. Each one maps to a Chat SDK card element.
+
+`Button` also accepts `actionType`, `disabled`, `tooltip` and `visibleTo`; `LinkButton` accepts `style`, `tooltip` and `visibleTo`. `Select` and `RadioSelect` take `id`, `label`, `options`, `initialOption`, `optional` and `dispatchAction`, and `Select` also takes `placeholder`.
+
+`visibleTo` only hides a control from other people in Slack. It is not server-side authorization, and other adapters show the control to everyone. `actionType: "modal"` tells adapters that a click opens a dialog; your `onAction` handler still calls `openModal` with the modal spec.
+
+Specs never carry `callbackUrl`. Chat SDK would POST interaction and form payloads to that URL before your handlers run, so a model-authored URL is an SSRF and data-exfiltration risk. Attach trusted webhook URLs to the returned `CardElement` or `ModalElement` in application code after validation.
+
+## Modals
+
+A modal is a form dialog. Build it from `modalSchema` and `modalComponentDefinitions`, then open it from a slash command or an action:
+
+```ts
+import {
+  createSpecStreamCompiler,
+  defineCatalog,
+  type Spec,
+} from "@json-render/core";
+import {
+  modalSchema,
+  modalComponentDefinitions,
+  toModal,
+} from "@json-render/chat";
+
+const modalCatalog = defineCatalog(modalSchema, {
+  components: modalComponentDefinitions,
+});
+
+chat.onSlashCommand("/edit", async (event) => {
+  const result = streamText({
+    model: "anthropic/claude-haiku-4.5",
+    system: modalCatalog.prompt(),
+    prompt: event.text,
+  });
+  const compiler = createSpecStreamCompiler<Spec>();
+  for await (const chunk of result.textStream) compiler.push(chunk);
+  await event.openModal(toModal(compiler.getResult()));
+});
+```
+
+A `Modal` holds `TextInput`, `DateInput`, `NumberInput`, `Select`, `RadioSelect`, `Text` and `Fields`. `toModal` resolves the same state expressions as `toCard`, drops `Fields` left empty, and throws `ModalSpecError` with one issue per problem. Input ids must be unique across the modal and at most 255 characters, and `DateInput` values use `YYYY-MM-DD`.
+
+Pass `limits` to reject a modal that a platform would truncate:
+
+```ts
+toModal(spec, { limits: { title: 24, blocks: 100, inputs: 10 } });
+```
+
+Available limits: `title`, `submitLabel`, `closeLabel`, `privateMetadata`, `inputs` (text, date and number inputs), `fields`, `blocks` (top-level blocks, e.g. Slack's 100), `selectOptions`, `radioOptions`.
 
 ## State and repeat
 
-`toCard` resolves `$state`, `$item`, `$index`, and `$template` expressions against `spec.state`, honors `visible` conditions, and expands `repeat`. A posted message has no inputs, so `$bindState` and `$bindItem` have no effect. Expansion stops at `maxElements` (1000 elements and table rows by default).
+`toCard` and `toModal` resolve `$state`, `$item`, `$index`, and `$template` expressions against `spec.state`, honor `visible` conditions, and expand `repeat`. A posted message has no inputs, so `$bindState` and `$bindItem` have no effect. Expansion stops at `maxElements` (1000 elements and table rows by default).
 
 ## Validation and limits
 
-`toCard` validates the props of every element and the structure of the spec, and throws `CardSpecError` with one issue per problem, so you can send the issues back to the model. Button ids must be unique within one `Actions` group, because Slack rejects an `actions` block that repeats an `action_id`; a repeated `Actions` group therefore reports its duplicate ids as issues. `toPartialCard` keeps the first button of each id, so a card that is still streaming posts a valid `actions` block. When `streamCard` throws `CardSpecError` after it posted the card, the error's `postedMessage` is the message showing the partial card, so you can edit it. Other errors propagate unchanged.
+`toCard` validates the props of every element and the structure of the spec, and throws `CardSpecError` with one issue per problem, so you can send the issues back to the model. `Button` ids must be unique within one `Actions` group, because Slack rejects an `actions` block that repeats an `action_id`. `Select` and `RadioSelect` ids must be unique across the whole card, because Teams merges every card input into one payload, and they cannot use the ids Teams reserves (`actionId`, `msteams`, `value`). `toPartialCard` keeps the first control of each id and drops misplaced elements, so a card that is still streaming posts a valid message. When `streamCard` throws `CardSpecError` after it posted the card, the error's `postedMessage` is the message showing the partial card, so you can edit it. Other errors propagate unchanged.
 
 Platforms cap what a message can hold, and Chat SDK adapters degrade content past those caps. Pass `limits` to reject the spec instead:
 
 ```ts
 toCard(spec, { limits: { tables: 1, charts: 2 } });
 ```
+
+Available limits: `tables`, `charts`, `fields`, `tableRows`, `tableColumns`, `chartTitle`, `chartLabel`, `chartSeries`, `chartPoints`, `selectOptions`, `radioOptions`.

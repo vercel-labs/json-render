@@ -20,6 +20,160 @@ const seriesChart = z.object({
   yLabel: z.string().nullish(),
 });
 
+const protocolOf = (value: string) => {
+  try {
+    return new URL(value).protocol;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * A URL that points at a web resource. Message content only needs http and
+ * https, so anything a browser would treat specially (`javascript:`, `data:`
+ * and so on) is rejected.
+ */
+export const httpUrl = z
+  .string()
+  .url()
+  .refine(
+    (value) => ["http:", "https:"].includes(protocolOf(value) ?? ""),
+    "must be an http or https URL",
+  );
+
+/** A URL that opens a page or starts an email from a link button. */
+export const navUrl = z
+  .string()
+  .url()
+  .refine(
+    (value) => ["http:", "https:", "mailto:"].includes(protocolOf(value) ?? ""),
+    "must be an http, https or mailto URL",
+  );
+
+/** `YYYY-MM-DD` with a real calendar day behind it. */
+export const isoDate = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "must be a YYYY-MM-DD date")
+  .refine((value) => {
+    const date = new Date(`${value}T00:00:00Z`);
+    return (
+      !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
+    );
+  }, "must be a valid calendar date");
+
+// Chat SDK adapters treat a null option description as present, so drop it
+// instead of passing it through.
+const selectOption = z
+  .object({
+    label: z.string().min(1),
+    value: z.string().min(1),
+    description: z.string().min(1).nullish(),
+  })
+  .transform(({ label, value, description }) => ({
+    label,
+    value,
+    ...(description == null ? {} : { description }),
+  }));
+
+type SelectShape = {
+  options: { value: string }[];
+  initialOption?: string | null;
+};
+
+// A repeated or missing option value would make the selected value ambiguous,
+// and an initial option that is not in the list is dropped by every adapter.
+const refineSelect = (value: SelectShape, ctx: z.RefinementCtx) => {
+  const seen = new Set<string>();
+  for (const [index, option] of value.options.entries()) {
+    if (seen.has(option.value))
+      ctx.addIssue({
+        code: "custom",
+        message: `duplicates option value "${option.value}"`,
+        path: ["options", index, "value"],
+      });
+    seen.add(option.value);
+  }
+  if (value.initialOption != null && !seen.has(value.initialOption))
+    ctx.addIssue({
+      code: "custom",
+      message: "must match one of the option values",
+      path: ["initialOption"],
+    });
+};
+
+const selectProps = z
+  .object({
+    id: z.string().min(1),
+    label: z.string().min(1),
+    options: z.array(selectOption).min(1),
+    initialOption: z.string().min(1).nullish(),
+    placeholder: z.string().min(1).nullish(),
+    optional: z.boolean().nullish(),
+    dispatchAction: z.boolean().nullish(),
+  })
+  .superRefine(refineSelect);
+
+const radioSelectProps = z
+  .object({
+    id: z.string().min(1),
+    label: z.string().min(1),
+    options: z.array(selectOption).min(1),
+    initialOption: z.string().min(1).nullish(),
+    optional: z.boolean().nullish(),
+    dispatchAction: z.boolean().nullish(),
+  })
+  .superRefine(refineSelect);
+
+const numberInputProps = z
+  .object({
+    id: z.string().min(1),
+    label: z.string().min(1),
+    placeholder: z.string().min(1).nullish(),
+    initialValue: z.number().finite().nullish(),
+    min: z.number().finite().nullish(),
+    max: z.number().finite().nullish(),
+    decimal: z.boolean().nullish(),
+    optional: z.boolean().nullish(),
+  })
+  .superRefine((value, ctx) => {
+    const { initialValue, min, max, decimal } = value;
+    if (min != null && max != null && min > max)
+      ctx.addIssue({
+        code: "custom",
+        message: "must be less than or equal to max",
+        path: ["min"],
+      });
+    if (
+      !decimal &&
+      min != null &&
+      max != null &&
+      Math.ceil(min) > Math.floor(max)
+    )
+      ctx.addIssue({
+        code: "custom",
+        message: "leaves no integer between min and max",
+        path: ["min"],
+      });
+    if (initialValue != null && min != null && initialValue < min)
+      ctx.addIssue({
+        code: "custom",
+        message: `must be at least ${min}`,
+        path: ["initialValue"],
+      });
+    if (initialValue != null && max != null && initialValue > max)
+      ctx.addIssue({
+        code: "custom",
+        message: `must be at most ${max}`,
+        path: ["initialValue"],
+      });
+    if (initialValue != null && !decimal && !Number.isInteger(initialValue))
+      ctx.addIssue({
+        code: "custom",
+        message: "must be an integer unless decimal is true",
+        path: ["initialValue"],
+      });
+  });
+
 /**
  * Standard component definitions for Chat SDK catalogs.
  *
@@ -32,7 +186,7 @@ export const standardComponentDefinitions = {
     props: z.object({
       title: z.string().nullish(),
       subtitle: z.string().nullish(),
-      imageUrl: z.string().url().nullish(),
+      imageUrl: httpUrl.nullish(),
     }),
     slots: ["default"],
     description:
@@ -109,7 +263,7 @@ export const standardComponentDefinitions = {
     example: {},
   },
   Image: {
-    props: z.object({ url: z.string().url(), alt: z.string().min(1) }),
+    props: z.object({ url: httpUrl, alt: z.string().min(1) }),
     slots: [],
     description: "Image from a public https URL.",
     example: { url: "https://picsum.photos/600/300", alt: "Preview" },
@@ -117,7 +271,7 @@ export const standardComponentDefinitions = {
   Actions: {
     props: z.object({}),
     slots: ["default"],
-    description: "Row of Button and LinkButton elements.",
+    description: "Row of Button, LinkButton, Select and RadioSelect elements.",
     example: {},
   },
   Button: {
@@ -126,18 +280,136 @@ export const standardComponentDefinitions = {
       label: z.string().min(1),
       style: z.enum(["primary", "danger", "default"]).nullish(),
       value: z.string().nullish(),
+      actionType: z.enum(["action", "modal"]).nullish(),
+      disabled: z.boolean().nullish(),
+      tooltip: z.string().min(1).nullish(),
+      visibleTo: z.array(z.string().min(1)).min(1).nullish(),
     }),
     slots: [],
     description:
-      "Interactive button. id is the action id the bot handles with onAction.",
+      'Interactive button. id is the action id the bot handles with onAction. Set actionType to "modal" when the app opens a modal after the click. visibleTo hides the button from other people in Slack only; it is not authorization.',
     example: { id: "approve", label: "Approve", style: "primary" },
   },
   LinkButton: {
-    props: z.object({ label: z.string().min(1), url: z.string().url() }),
+    props: z.object({
+      label: z.string().min(1),
+      url: navUrl,
+      style: z.enum(["primary", "danger", "default"]).nullish(),
+      tooltip: z.string().min(1).nullish(),
+      visibleTo: z.array(z.string().min(1)).min(1).nullish(),
+    }),
     slots: [],
-    description: "Button that opens a URL.",
+    description:
+      "Button that opens a URL. visibleTo hides the button from other people in Slack only; it is not authorization.",
     example: { label: "Open dashboard", url: "https://vercel.com" },
+  },
+  Select: {
+    props: selectProps,
+    slots: [],
+    description:
+      "Dropdown inside Actions. id is the input id and the selected option value arrives as a form value. dispatchAction makes Slack report each change; other adapters ignore it.",
+    example: {
+      id: "environment",
+      label: "Environment",
+      options: [
+        { label: "Production", value: "production" },
+        { label: "Preview", value: "preview", description: "Branch deploy" },
+      ],
+      initialOption: "production",
+    },
+  },
+  RadioSelect: {
+    props: radioSelectProps,
+    slots: [],
+    description:
+      "Radio group inside Actions. Best for two to five visible choices. dispatchAction makes Slack report each change; other adapters ignore it.",
+    example: {
+      id: "priority",
+      label: "Priority",
+      options: [
+        { label: "Normal", value: "normal" },
+        { label: "Urgent", value: "urgent" },
+      ],
+    },
   },
 };
 
 export type StandardComponentDefinitions = typeof standardComponentDefinitions;
+
+/**
+ * Component definitions for modal specs.
+ *
+ * A modal is a form dialog: the root is a Modal, and its children are inputs,
+ * text and fields. Slack, Teams and the other adapters convert the same
+ * elements to their own dialog format.
+ */
+export const modalComponentDefinitions = {
+  Modal: {
+    props: z.object({
+      callbackId: z.string().min(1),
+      title: z.string().min(1),
+      submitLabel: z.string().min(1).nullish(),
+      closeLabel: z.string().min(1).nullish(),
+      notifyOnClose: z.boolean().nullish(),
+      privateMetadata: z.string().nullish(),
+    }),
+    slots: ["default"],
+    description:
+      "Root of a modal. callbackId identifies the submit, and title shows in the dialog header. Webhook URLs are attached by the app, not the spec.",
+    example: {
+      callbackId: "edit_deploy",
+      title: "Edit deploy",
+      submitLabel: "Save",
+    },
+  },
+  TextInput: {
+    props: z.object({
+      id: z.string().min(1),
+      label: z.string().min(1),
+      placeholder: z.string().min(1).nullish(),
+      initialValue: z.string().nullish(),
+      multiline: z.boolean().nullish(),
+      maxLength: z.number().int().positive().nullish(),
+      optional: z.boolean().nullish(),
+    }),
+    slots: [],
+    description: "Single-line or multiline text field.",
+    example: { id: "note", label: "Note", multiline: true, optional: true },
+  },
+  DateInput: {
+    props: z.object({
+      id: z.string().min(1),
+      label: z.string().min(1),
+      placeholder: z.string().min(1).nullish(),
+      initialValue: isoDate.nullish(),
+      optional: z.boolean().nullish(),
+    }),
+    slots: [],
+    description: "Date picker. initialValue uses YYYY-MM-DD.",
+    example: {
+      id: "ship_date",
+      label: "Ship date",
+      initialValue: "2026-01-15",
+    },
+  },
+  NumberInput: {
+    props: numberInputProps,
+    slots: [],
+    description:
+      "Number field. Integers unless decimal is true. min and max bound the value.",
+    example: {
+      id: "replicas",
+      label: "Replicas",
+      min: 1,
+      max: 10,
+      initialValue: 2,
+    },
+  },
+  Select: standardComponentDefinitions.Select,
+  RadioSelect: standardComponentDefinitions.RadioSelect,
+  Text: standardComponentDefinitions.Text,
+  Fields: standardComponentDefinitions.Fields,
+  Field: standardComponentDefinitions.Field,
+};
+
+export type ModalComponentDefinitions = typeof modalComponentDefinitions;

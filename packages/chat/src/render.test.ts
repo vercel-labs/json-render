@@ -932,3 +932,755 @@ describe("group pruning", () => {
     ).toThrow(/needs a title, an image or at least one child/);
   });
 });
+
+describe("selects in Actions", () => {
+  const withControls = () => {
+    const spec = clone();
+    spec.elements.card.props = { title: "Triage" };
+    spec.elements.card.children = ["actions"];
+    spec.elements.env = {
+      type: "Select",
+      props: {
+        id: "environment",
+        label: "Environment",
+        options: [
+          { label: "Production", value: "production" },
+          { label: "Preview", value: "preview", description: "Branch deploy" },
+        ],
+        initialOption: "preview",
+        placeholder: "Pick one",
+      },
+      children: [],
+    };
+    spec.elements.priority = {
+      type: "RadioSelect",
+      props: {
+        id: "priority",
+        label: "Priority",
+        options: [
+          { label: "Normal", value: "normal" },
+          { label: "Urgent", value: "urgent" },
+        ],
+        initialOption: "normal",
+      },
+      children: [],
+    };
+    spec.elements.actions.children = ["env", "priority"];
+    return spec;
+  };
+
+  const actionsNode = (card: CardElement) =>
+    card.children.find((c) => c.type === "actions") as unknown as {
+      children: Array<Record<string, unknown>>;
+    };
+
+  it("builds select and radio select elements with their options", () => {
+    const card = toCard(withControls());
+    expect(actionsNode(card).children).toEqual([
+      {
+        type: "select",
+        id: "environment",
+        label: "Environment",
+        options: [
+          { label: "Production", value: "production" },
+          { label: "Preview", value: "preview", description: "Branch deploy" },
+        ],
+        initialOption: "preview",
+        placeholder: "Pick one",
+      },
+      {
+        type: "radio_select",
+        id: "priority",
+        label: "Priority",
+        options: [
+          { label: "Normal", value: "normal" },
+          { label: "Urgent", value: "urgent" },
+        ],
+        initialOption: "normal",
+      },
+    ]);
+  });
+
+  it("renders them as native Slack controls", () => {
+    const card = toCard(withControls());
+    const blocks = cardToSlackBlocks(card as never);
+    const actions = blocks.find((b) => b.type === "actions") as unknown as {
+      elements: Array<Record<string, any>>;
+    };
+    expect(actions.elements.map((e) => e.type)).toEqual([
+      "static_select",
+      "radio_buttons",
+    ]);
+    expect(actions.elements[0]).toEqual({
+      type: "static_select",
+      action_id: "environment",
+      options: [
+        {
+          text: { type: "plain_text", text: "Production" },
+          value: "production",
+        },
+        {
+          text: { type: "plain_text", text: "Preview" },
+          value: "preview",
+          description: { type: "plain_text", text: "Branch deploy" },
+        },
+      ],
+      placeholder: { type: "plain_text", text: "Pick one", emoji: true },
+      initial_option: {
+        text: { type: "plain_text", text: "Preview" },
+        value: "preview",
+        description: { type: "plain_text", text: "Branch deploy" },
+      },
+    });
+    expect(actions.elements[1]).toEqual({
+      type: "radio_buttons",
+      action_id: "priority",
+      options: [
+        { text: { type: "mrkdwn", text: "Normal" }, value: "normal" },
+        { text: { type: "mrkdwn", text: "Urgent" }, value: "urgent" },
+      ],
+      initial_option: {
+        text: { type: "mrkdwn", text: "Normal" },
+        value: "normal",
+      },
+    });
+  });
+
+  it("renders them as Teams choice sets that submit themselves", () => {
+    const teams = cardToAdaptiveCard(toCard(withControls()) as never) as {
+      body: Array<Record<string, any>>;
+      actions: Array<Record<string, any>>;
+    };
+    expect(teams.body.slice(1)).toEqual([
+      {
+        type: "Input.ChoiceSet",
+        id: "environment",
+        label: "Environment",
+        style: "compact",
+        isRequired: true,
+        placeholder: "Pick one",
+        choices: [
+          { title: "Production", value: "production" },
+          { title: "Preview", value: "preview" },
+        ],
+      },
+      {
+        type: "Input.ChoiceSet",
+        id: "priority",
+        label: "Priority",
+        style: "expanded",
+        isRequired: true,
+        choices: [
+          { title: "Normal", value: "normal" },
+          { title: "Urgent", value: "urgent" },
+        ],
+      },
+    ]);
+    expect(teams.actions).toEqual([
+      {
+        data: { actionId: "__auto_submit" },
+        title: "Submit",
+        type: "Action.Submit",
+      },
+    ]);
+  });
+
+  it("rejects an id shared by a Button and a Select in one Actions", () => {
+    const spec = withControls();
+    spec.elements.ack.props.id = "environment";
+    spec.elements.actions.children = ["ack", "env"];
+    expect(() => toCard(spec)).toThrow(
+      /actions: control id "environment" is used 2 times in one Actions/,
+    );
+  });
+
+  it("rejects a Select id repeated by repeat in one Actions", () => {
+    const spec = withControls();
+    spec.state = { envs: [{ id: "environment" }, { id: "environment" }] };
+    spec.elements.actions.repeat = { statePath: "/envs" };
+    spec.elements.actions.children = ["env"];
+    expect(() => toCard(spec)).toThrow(
+      /actions: select id "environment" is used 2 times in one Actions/,
+    );
+  });
+
+  it("rejects a Button and a Select that collide after repeat", () => {
+    const spec = withControls();
+    spec.state = { envs: [{ id: "environment" }] };
+    spec.elements.actions.repeat = { statePath: "/envs" };
+    spec.elements.ack.props.id = "environment";
+    spec.elements.env.props.id = { $item: "id" };
+    spec.elements.actions.children = ["ack", "env"];
+    expect(() => toCard(spec)).toThrow(
+      /actions: control id "environment" is used 2 times in one Actions/,
+    );
+  });
+
+  it("keeps a derived link id clear of a Select id", () => {
+    const spec = withControls();
+    spec.elements.link = {
+      type: "LinkButton",
+      props: { label: "Docs", url: "https://example.com/docs" },
+      children: [],
+    };
+    spec.elements.env.props = {
+      id: "link-https://example.com/docs",
+      label: "Environment",
+      options: [{ label: "Production", value: "production" }],
+    };
+    spec.elements.actions.children = ["env", "link"];
+    expect(slackActionIds(toCard(spec))).toEqual([
+      ["link-https://example.com/docs", "link-https://example.com/docs-2"],
+    ]);
+  });
+
+  it("keeps a derived link id clear of a Select and a RadioSelect id", () => {
+    const spec = withControls();
+    spec.elements.link = {
+      type: "LinkButton",
+      props: { label: "Docs", url: "https://example.com/docs" },
+      children: [],
+    };
+    spec.elements.env.props = {
+      id: "link-https://example.com/docs",
+      label: "Environment",
+      options: [{ label: "Production", value: "production" }],
+    };
+    spec.elements.priority.props = {
+      id: "link-https://example.com/docs-2",
+      label: "Priority",
+      options: [{ label: "Normal", value: "normal" }],
+    };
+    spec.elements.actions.children = ["env", "priority", "link"];
+    expect(slackActionIds(toCard(spec))).toEqual([
+      [
+        "link-https://example.com/docs",
+        "link-https://example.com/docs-2",
+        "link-https://example.com/docs-3",
+      ],
+    ]);
+  });
+
+  it("keeps one select per id while streaming", () => {
+    const spec = withControls();
+    spec.state = { requests: [{}, {}] };
+    spec.elements.actions.repeat = { statePath: "/requests" };
+    expect(slackActionIds(toPartialCard(spec))).toEqual([
+      ["environment", "priority"],
+    ]);
+  });
+
+  it("drops select and radio select ids past Slack's limit while streaming", () => {
+    const spec = withControls();
+    spec.elements.env.props.id = "a".repeat(256);
+    spec.elements.priority.props.id = "b".repeat(256);
+    expect(() => toCard(spec)).toThrow(/select id is 256 characters/);
+    expect(slackActionIds(toPartialCard(spec))).toEqual([]);
+  });
+
+  it("enforces option limits per control", () => {
+    const spec = withControls();
+    expect(() => toCard(spec, { limits: { selectOptions: 1 } })).toThrow(
+      /env: at most 1 options/,
+    );
+    expect(() => toCard(spec, { limits: { radioOptions: 1 } })).toThrow(
+      /priority: at most 1 options/,
+    );
+  });
+});
+
+describe("optional button props", () => {
+  it("passes every ButtonElement option through and leaves the rest out", () => {
+    const spec = clone();
+    spec.elements.ack.props = {
+      id: "ack",
+      label: "Acknowledge",
+      style: "primary",
+      value: "weekly",
+      actionType: "modal",
+      callbackUrl: "https://example.com/callback",
+      disabled: true,
+      tooltip: "Open the dialog",
+      visibleTo: ["U1", "U2"],
+    };
+    const actions = toCard(spec).children.find(
+      (c) => c.type === "actions",
+    ) as unknown as { children: Array<Record<string, unknown>> };
+    expect(actions.children[0]).toEqual({
+      type: "button",
+      id: "ack",
+      label: "Acknowledge",
+      style: "primary",
+      value: "weekly",
+      actionType: "modal",
+      disabled: true,
+      tooltip: "Open the dialog",
+      visibleTo: ["U1", "U2"],
+    });
+    expect(actions.children[0]).not.toHaveProperty("callbackUrl");
+
+    const bare = clone();
+    delete bare.elements.ack.props.style;
+    const bareActions = toCard(bare).children.find(
+      (c) => c.type === "actions",
+    ) as unknown as { children: Array<Record<string, unknown>> };
+    expect(bareActions.children[0]).toEqual({
+      type: "button",
+      id: "ack",
+      label: "Acknowledge",
+    });
+  });
+
+  it("passes style, tooltip and visibleTo to LinkButtons", () => {
+    const spec = clone();
+    spec.elements.link = {
+      type: "LinkButton",
+      props: {
+        label: "Docs",
+        url: "https://example.com/docs",
+        style: "primary",
+        tooltip: "Open docs",
+        visibleTo: ["U1"],
+      },
+      children: [],
+    };
+    spec.elements.actions.children = ["ack", "link"];
+    const card = toCard(spec);
+    const actions = card.children.find(
+      (c) => c.type === "actions",
+    ) as unknown as {
+      children: Array<Record<string, unknown>>;
+    };
+    expect(actions.children[1]).toEqual({
+      type: "link-button",
+      id: "link-https://example.com/docs",
+      label: "Docs",
+      url: "https://example.com/docs",
+      style: "primary",
+      tooltip: "Open docs",
+      visibleTo: ["U1"],
+    });
+    const teams = cardToAdaptiveCard(card as never) as {
+      actions: Array<Record<string, unknown>>;
+    };
+    expect(teams.actions).toContainEqual(
+      expect.objectContaining({ type: "Action.OpenUrl", tooltip: "Open docs" }),
+    );
+  });
+});
+
+describe("URL safety", () => {
+  it("rejects javascript: URLs on Card.imageUrl and Image.url", () => {
+    const card = clone();
+    card.elements.card.props.imageUrl = "javascript:alert(1)";
+    expect(() => toCard(card)).toThrow(
+      /card\.props\.imageUrl: must be an http or https URL/,
+    );
+
+    const image = clone();
+    image.elements.img = {
+      type: "Image",
+      props: { url: "javascript:alert(1)", alt: "x" },
+      children: [],
+    };
+    image.elements.card.children.push("img");
+    expect(() => toCard(image)).toThrow(
+      /img\.props\.url: must be an http or https URL/,
+    );
+  });
+
+  it("rejects javascript: URLs on LinkButton.url", () => {
+    const link = clone();
+    link.elements.link = {
+      type: "LinkButton",
+      props: { label: "Docs", url: "javascript:alert(1)" },
+      children: [],
+    };
+    link.elements.actions.children.push("link");
+    expect(() => toCard(link)).toThrow(
+      /link\.props\.url: must be an http, https or mailto URL/,
+    );
+  });
+
+  it("allows mailto: on LinkButton.url but not on images", () => {
+    const link = clone();
+    link.elements.link = {
+      type: "LinkButton",
+      props: { label: "Email", url: "mailto:ops@example.com" },
+      children: [],
+    };
+    link.elements.actions.children.push("link");
+    expect(() => toCard(link)).not.toThrow();
+
+    const image = clone();
+    image.elements.img = {
+      type: "Image",
+      props: { url: "mailto:ops@example.com", alt: "x" },
+      children: [],
+    };
+    image.elements.card.children.push("img");
+    expect(() => toCard(image)).toThrow(/must be an http or https URL/);
+  });
+});
+
+describe("callbackUrl stays in application code", () => {
+  it("strips a Button callbackUrl from toCard and toPartialCard", () => {
+    const spec = clone();
+    spec.elements.ack.props.callbackUrl = "https://example.com/hook";
+
+    const card = toCard(spec);
+    const button = (
+      card.children.find((c) => c.type === "actions") as unknown as {
+        children: Array<Record<string, unknown>>;
+      }
+    ).children[0];
+    expect(button).not.toHaveProperty("callbackUrl");
+
+    const partial = toPartialCard(spec)!;
+    const partialButton = (
+      partial.children.find((c) => c.type === "actions") as unknown as {
+        children: Array<Record<string, unknown>>;
+      }
+    ).children[0];
+    expect(partialButton).not.toHaveProperty("callbackUrl");
+  });
+});
+
+describe("prototype-sensitive keys", () => {
+  it("treats Object.prototype names as unknown component types", () => {
+    for (const type of ["constructor", "toString", "__proto__"]) {
+      const spec = clone();
+      spec.elements.evil = { type, props: {}, children: [] };
+      spec.elements.card.children.push("evil");
+      expect(() => toCard(spec)).toThrow(
+        new RegExp(`evil: unknown component "${type}"`),
+      );
+    }
+  });
+
+  it("keeps valid siblings when dropping an unknown type while streaming", () => {
+    const spec = clone();
+    spec.elements.evil = { type: "toString", props: {}, children: [] };
+    spec.elements.card.children = ["kpis", "evil"];
+    const partial = toPartialCard(spec)!;
+    expect(partial.children.map((c) => c.type)).toEqual(["fields"]);
+  });
+
+  it("reports a __proto__ root as a missing element", () => {
+    const spec = JSON.parse(
+      '{"root":"__proto__","elements":{"card":{"type":"Card","props":{"title":"Hi"},"children":[]}}}',
+    );
+    expect(() => toCard(spec)).toThrow(/missing element "__proto__"/);
+  });
+
+  it("renders an own __proto__ element key without touching Object.prototype", () => {
+    const spec = JSON.parse(
+      '{"root":"card","elements":{"card":{"type":"Card","props":{"title":"Hi"},"children":["__proto__"]},"__proto__":{"type":"Text","props":{"content":"safe"},"children":[]}}}',
+    );
+    const card = toCard(spec);
+    expect(card.children[0]).toEqual({
+      type: "text",
+      content: "safe",
+      style: undefined,
+    });
+    expect(Object.hasOwn(Object.prototype, "type")).toBe(false);
+  });
+
+  it("reports malformed element shapes as validation issues", () => {
+    const nonObject = clone();
+    nonObject.elements.text = 42;
+    nonObject.elements.card.children.push("text");
+    expect(() => toCard(nonObject)).toThrow(/text: must be an object/);
+
+    const badProps = clone();
+    badProps.elements.text = { type: "Text", props: [], children: [] };
+    badProps.elements.card.children.push("text");
+    expect(() => toCard(badProps)).toThrow(/text: "props" must be an object/);
+
+    const badChildren = clone();
+    badChildren.elements.card.children = "ack";
+    expect(() => toCard(badChildren)).toThrow(
+      /card: "children" must be an array of element keys/,
+    );
+  });
+});
+
+describe("maxElements budget", () => {
+  it("rejects a maxElements that is not a positive safe integer", () => {
+    for (const value of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => toCard(report, { maxElements: value })).toThrow(
+        /maxElements must be a positive safe integer/,
+      );
+      expect(() => toPartialCard(report, { maxElements: value })).toThrow(
+        /maxElements must be a positive safe integer/,
+      );
+    }
+  });
+
+  it("charges state-bound table rows against the budget", () => {
+    const spec = {
+      root: "card",
+      state: { rows: Array.from({ length: 5 }, (_, i) => [String(i)]) },
+      elements: {
+        card: { type: "Card", props: { title: "Rows" }, children: ["t"] },
+        t: {
+          type: "Table",
+          props: { headers: ["n"], rows: { $state: "/rows" } },
+          children: [],
+        },
+      },
+    } as unknown as Spec;
+    expect(() => toCard(spec, { maxElements: 3 })).toThrow(
+      /more than 3 elements/,
+    );
+  });
+
+  it("charges literal table rows against the budget", () => {
+    const spec = {
+      root: "card",
+      elements: {
+        card: { type: "Card", props: { title: "Rows" }, children: ["t"] },
+        t: {
+          type: "Table",
+          props: {
+            headers: ["n"],
+            rows: [["1"], ["2"], ["3"]],
+          },
+          children: [],
+        },
+      },
+    } as unknown as Spec;
+    expect(() => toCard(spec, { maxElements: 3 })).toThrow(
+      /more than 3 elements/,
+    );
+  });
+
+  it("truncates table rows to the budget in the partial card", () => {
+    const spec = {
+      root: "card",
+      elements: {
+        card: { type: "Card", props: { title: "Rows" }, children: ["t"] },
+        t: {
+          type: "Table",
+          props: {
+            headers: ["n"],
+            rows: [["1"], ["2"], ["3"], ["4"], ["5"]],
+          },
+          children: [],
+        },
+      },
+    } as unknown as Spec;
+    const partial = toPartialCard(spec, { maxElements: 4 })!;
+    expect(
+      (partial.children[0] as unknown as { rows: unknown[] }).rows,
+    ).toHaveLength(2);
+  });
+
+  it("stops a repeat whose items are all filtered by visible", () => {
+    const spec = {
+      root: "card",
+      state: { items: Array.from({ length: 10_000 }, (_, id) => ({ id })) },
+      elements: {
+        card: {
+          type: "Card",
+          props: { title: "Filtered" },
+          children: ["list"],
+        },
+        list: {
+          type: "Section",
+          props: {},
+          repeat: { statePath: "/items" },
+          visible: { $item: "id", eq: -1 },
+          children: ["t"],
+        },
+        t: { type: "Text", props: { content: "x" }, children: [] },
+      },
+    } as unknown as Spec;
+    const started = Date.now();
+    expect(() => toCard(spec)).toThrow(/more than 1000 elements/);
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
+  it("stops a repeat over many items that name a missing child", () => {
+    const spec = {
+      root: "card",
+      state: { items: Array.from({ length: 10_000 }, (_, id) => ({ id })) },
+      elements: {
+        card: { type: "Card", props: { title: "Missing" }, children: ["list"] },
+        list: {
+          type: "Section",
+          props: {},
+          repeat: { statePath: "/items" },
+          children: ["ghost"],
+        },
+      },
+    } as unknown as Spec;
+    const started = Date.now();
+    expect(() => toCard(spec)).toThrow(/more than 1000 elements/);
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+});
+
+describe("choice ids across the card", () => {
+  const choice = (type: string, id: string) => ({
+    type,
+    props: {
+      id,
+      label: "Pick",
+      options: [{ label: "A", value: "a" }],
+    },
+    children: [],
+  });
+
+  it("rejects a Select id reused across separate Actions groups", () => {
+    const spec = clone();
+    spec.elements.actions.children = ["env"];
+    spec.elements.env = choice("Select", "environment");
+    spec.elements.actions2 = { type: "Actions", props: {}, children: ["env2"] };
+    spec.elements.env2 = choice("Select", "environment");
+    spec.elements.card.children.push("actions2");
+    expect(() => toCard(spec)).toThrow(
+      /env2: select id "environment" is also used by "env"; Teams merges/,
+    );
+  });
+
+  it("rejects a RadioSelect id reused by a Select in another group", () => {
+    const spec = clone();
+    spec.elements.actions.children = ["env"];
+    spec.elements.env = choice("Select", "environment");
+    spec.elements.actions2 = {
+      type: "Actions",
+      props: {},
+      children: ["radio"],
+    };
+    spec.elements.radio = choice("RadioSelect", "environment");
+    spec.elements.card.children.push("actions2");
+    expect(() => toCard(spec)).toThrow(
+      /radio: radio select id "environment" is also used by "env"/,
+    );
+  });
+
+  it("rejects Teams reserved choice ids", () => {
+    for (const id of ["actionId", "msteams", "value"]) {
+      const spec = clone();
+      spec.elements.actions.children = ["env"];
+      spec.elements.env = choice("Select", id);
+      expect(() => toCard(spec)).toThrow(
+        new RegExp(`env: select id "${id}" is reserved by Teams`),
+      );
+    }
+
+    const radio = clone();
+    radio.elements.actions.children = ["priority"];
+    radio.elements.priority = choice("RadioSelect", "actionId");
+    expect(() => toCard(radio)).toThrow(
+      /priority: radio select id "actionId" is reserved by Teams/,
+    );
+  });
+
+  it("keeps one Select per id across groups while streaming", () => {
+    const spec = clone();
+    spec.elements.actions.children = ["env"];
+    spec.elements.env = choice("Select", "environment");
+    spec.elements.actions2 = { type: "Actions", props: {}, children: ["env2"] };
+    spec.elements.env2 = choice("Select", "environment");
+    spec.elements.card.children.push("actions2");
+    expect(slackActionIds(toPartialCard(spec))).toEqual([["environment"]]);
+  });
+
+  it("skips reserved choice ids while streaming", () => {
+    const spec = clone();
+    spec.elements.actions.children = ["ack", "env"];
+    spec.elements.env = choice("Select", "msteams");
+    expect(slackActionIds(toPartialCard(spec))).toEqual([["ack"]]);
+
+    const only = clone();
+    only.elements.actions.children = ["env"];
+    only.elements.env = choice("Select", "actionId");
+    expect(slackActionIds(toPartialCard(only))).toEqual([]);
+  });
+});
+
+describe("misplaced elements while streaming", () => {
+  it("drops a Select under a Section and keeps its valid sibling", () => {
+    const spec = {
+      root: "card",
+      elements: {
+        card: { type: "Card", props: { title: "Hi" }, children: ["section"] },
+        section: { type: "Section", props: {}, children: ["text", "env"] },
+        text: { type: "Text", props: { content: "Keep" }, children: [] },
+        env: {
+          type: "Select",
+          props: {
+            id: "environment",
+            label: "Env",
+            options: [{ label: "A", value: "a" }],
+          },
+          children: [],
+        },
+      },
+    } as unknown as Spec;
+    const partial = toPartialCard(spec)!;
+    expect(partial.children[0]).toEqual({
+      type: "section",
+      children: [{ type: "text", content: "Keep", style: undefined }],
+    });
+    expect(() => toCard(spec)).toThrow(/section: Section cannot hold Select/);
+  });
+});
+
+describe("choice options", () => {
+  it("omits a null option description", () => {
+    const spec = clone();
+    spec.elements.actions.children = ["env"];
+    spec.elements.env = {
+      type: "Select",
+      props: {
+        id: "environment",
+        label: "Env",
+        options: [{ label: "A", value: "a", description: null }],
+      },
+      children: [],
+    };
+    const actions = toCard(spec).children.find(
+      (c) => c.type === "actions",
+    ) as unknown as { children: Array<Record<string, unknown>> };
+    expect(actions.children[0]!.options).toEqual([{ label: "A", value: "a" }]);
+  });
+
+  it("forwards dispatchAction on Select and RadioSelect", () => {
+    const spec = clone();
+    spec.elements.actions.children = ["env", "priority"];
+    spec.elements.env = {
+      type: "Select",
+      props: {
+        id: "environment",
+        label: "Env",
+        options: [{ label: "A", value: "a" }],
+        dispatchAction: true,
+      },
+      children: [],
+    };
+    spec.elements.priority = {
+      type: "RadioSelect",
+      props: {
+        id: "priority",
+        label: "Priority",
+        options: [{ label: "A", value: "a" }],
+        dispatchAction: true,
+      },
+      children: [],
+    };
+    const actions = toCard(spec).children.find(
+      (c) => c.type === "actions",
+    ) as unknown as { children: Array<Record<string, unknown>> };
+    expect(actions.children[0]).toMatchObject({
+      type: "select",
+      dispatchAction: true,
+    });
+    expect(actions.children[1]).toMatchObject({
+      type: "radio_select",
+      dispatchAction: true,
+    });
+  });
+});
