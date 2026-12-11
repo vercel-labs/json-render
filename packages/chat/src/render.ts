@@ -1,31 +1,20 @@
-import {
-  evaluateVisibility,
-  getByPath,
-  resolveElementProps,
-  resolveRepeatItemStatePath,
-  resolveRepeatStatePath,
-  splitRepeatVisibility,
-  sanitizeUrl,
-  type PropResolutionContext,
-  type Spec,
-  type UIElement,
-} from "@json-render/core";
-import type { CardChild, CardElement } from "chat";
+import { sanitizeUrl } from "@json-render/core";
+import type { Spec } from "@json-render/core";
+import type { ActionsElement, CardChild, CardElement } from "chat";
 import * as build from "./elements";
-import type { ZodType } from "zod";
 import { standardComponentDefinitions } from "./catalog";
+import {
+  ACTION_ID_MAX,
+  DEFAULT_MAX_ELEMENTS,
+  componentDef,
+  isElementBudget,
+  materialize,
+  normalizeTableRows,
+  validateProps,
+  type ComponentDefs,
+  type Element,
+} from "./materialize";
 import type { CardMessage } from "./stream";
-
-type Element = {
-  type: string;
-  props: Record<string, any>;
-  children: string[];
-};
-
-type ComponentDefs = Record<
-  string,
-  { props: ZodType; slots?: readonly string[] }
->;
 
 /**
  * Per-message limits a platform enforces. Chat SDK adapters degrade content
@@ -42,6 +31,8 @@ export interface CardLimits {
   chartTitle?: number;
   chartSeries?: number;
   chartPoints?: number;
+  selectOptions?: number;
+  radioOptions?: number;
 }
 
 export interface ToCardOptions {
@@ -58,12 +49,6 @@ export interface ToCardOptions {
   maxElements?: number;
 }
 
-const DEFAULT_MAX_ELEMENTS = 1000;
-
-// Slack caps an action_id at 255 characters and truncates past that, so two
-// longer ids that differ only after the cap would arrive as the same id.
-const ACTION_ID_MAX = 255;
-
 export class CardSpecError extends Error {
   constructor(
     public readonly issues: string[],
@@ -75,59 +60,47 @@ export class CardSpecError extends Error {
   }
 }
 
-const normalizeKey = (value: string) =>
-  value.toLowerCase().replace(/[^a-z0-9]/g, "");
+// Children of Actions that carry an action id, which Slack must see once.
+const CONTROL_TYPES = new Set(["Button", "Select", "RadioSelect"]);
 
-// Rows bound from state often arrive as objects. Each header takes the key
-// with the same name, and the remaining headers take the remaining keys in
-// order, with id-like keys last.
-const ID_KEYS = new Set(["id", "key", "uuid"]);
+// Chat cards only accept these child types. A misplaced Field, Button or
+// control is dropped while streaming instead of turning into a broken element
+// and taking its valid siblings with it.
+const CARD_CHILDREN = [
+  "Card",
+  "Section",
+  "Text",
+  "Image",
+  "Divider",
+  "Fields",
+  "Table",
+  "Chart",
+  "Actions",
+];
 
-function normalizeTableRows(props: Record<string, any>) {
-  if (!Array.isArray(props.rows) || !Array.isArray(props.headers)) return props;
-  const headers = (props.headers as unknown[]).map((h) =>
-    normalizeKey(String(h)),
-  );
-  const rows = props.rows.map((row: unknown) => {
-    if (!row || typeof row !== "object" || Array.isArray(row)) return row;
-    const entries = Object.entries(row as Record<string, unknown>).map(
-      ([k, v]) => [normalizeKey(k), v] as const,
-    );
-    const byKey = new Map(entries);
-    const unmatched = entries.filter(([k]) => !headers.includes(k));
-    const rest = [
-      ...unmatched.filter(([k]) => !ID_KEYS.has(k)),
-      ...unmatched.filter(([k]) => ID_KEYS.has(k)),
-    ];
-    return headers.map((h) =>
-      byKey.has(h) ? byKey.get(h) : rest.shift()?.[1],
-    );
-  });
-  return { ...props, rows };
-}
+// Teams reads card inputs into one submission object, so these ids would
+// overwrite its own routing fields.
+const RESERVED_INPUT_IDS = new Set(["actionId", "msteams", "value"]);
 
-function validateProps(
-  elements: Record<string, Element>,
-  defs: ComponentDefs,
-): string[] {
+const controlLabel = (type: string) =>
+  type === "Button" ? "button" : type === "Select" ? "select" : "radio select";
+
+function validateChoiceIds(elements: Record<string, Element>): string[] {
   const issues: string[] = [];
+  const seen = new Map<string, string>();
   for (const [key, el] of Object.entries(elements)) {
-    const def = defs[el.type];
-    if (!def) {
-      issues.push(`${key}: unknown component "${el.type}"`);
-      continue;
-    }
-    const props =
-      el.type === "Table"
-        ? normalizeTableRows(el.props ?? {})
-        : (el.props ?? {});
-    const parsed = def.props.safeParse(props);
-    if (!parsed.success) {
-      for (const issue of parsed.error.issues)
-        issues.push(`${key}.props.${issue.path.join(".")}: ${issue.message}`);
-    } else {
-      el.props = parsed.data as Record<string, any>;
-    }
+    if (el.type !== "Select" && el.type !== "RadioSelect") continue;
+    const id = String(el.props.id);
+    if (RESERVED_INPUT_IDS.has(id))
+      issues.push(
+        `${key}: ${controlLabel(el.type)} id ${JSON.stringify(id)} is reserved by Teams; choose another id`,
+      );
+    const first = seen.get(id);
+    if (first !== undefined)
+      issues.push(
+        `${key}: ${controlLabel(el.type)} id ${JSON.stringify(id)} is also used by "${first}"; Teams merges every card input into one payload, so each Select and RadioSelect needs a distinct id across the card`,
+      );
+    else seen.set(id, key);
   }
   return issues;
 }
@@ -135,7 +108,7 @@ function validateProps(
 function validateStructure(
   spec: Spec,
   elements: Record<string, Element>,
-  defs: Record<string, { slots?: readonly string[] }>,
+  defs: ComponentDefs,
 ): string[] {
   const issues: string[] = [];
   const root = elements[spec.root];
@@ -143,7 +116,7 @@ function validateStructure(
   else if (root.type !== "Card") issues.push("root must be a Card");
 
   for (const [key, el] of Object.entries(elements)) {
-    if (el.children.length && !defs[el.type]?.slots?.length)
+    if (el.children.length && !componentDef(defs, el.type)?.slots?.length)
       issues.push(`${key}: ${el.type} cannot have children`);
     for (const childKey of el.children) {
       const child = elements[childKey];
@@ -154,34 +127,44 @@ function validateStructure(
       if (el.type === "Fields" && child.type !== "Field")
         issues.push(`${key}: Fields only holds Field elements`);
       if (
+        (el.type === "Card" || el.type === "Section") &&
+        !CARD_CHILDREN.includes(child.type)
+      )
+        issues.push(`${key}: ${el.type} cannot hold ${child.type}`);
+      if (
         el.type === "Actions" &&
-        !["Button", "LinkButton"].includes(child.type)
+        !["Button", "LinkButton", "Select", "RadioSelect"].includes(child.type)
       )
         issues.push(
-          `${key}: Actions only holds Button and LinkButton elements`,
+          `${key}: Actions only holds Button, LinkButton, Select and RadioSelect elements`,
         );
     }
     if (el.type === "Actions") {
-      // Slack rejects a block whose buttons repeat an action_id, and the
+      // Slack rejects a block whose controls repeat an action_id, and the
       // whole message with it, so one Actions must use each id once. It also
       // truncates an action_id to 255 characters, which would merge two
       // longer ids that differ past the cap, so reject those as well.
-      const counts = new Map<string, number>();
+      const counts = new Map<string, string[]>();
       for (const childKey of el.children) {
         const child = elements[childKey];
-        if (child?.type !== "Button") continue;
+        if (!child || !CONTROL_TYPES.has(child.type)) continue;
         const id = String(child.props.id);
-        counts.set(id, (counts.get(id) ?? 0) + 1);
+        const types = counts.get(id) ?? [];
+        types.push(child.type);
+        counts.set(id, types);
         if (id.length > ACTION_ID_MAX)
           issues.push(
-            `${key}: button id is ${id.length} characters; an action_id allows at most ${ACTION_ID_MAX}`,
+            `${key}: ${controlLabel(child.type)} id is ${id.length} characters; an action_id allows at most ${ACTION_ID_MAX}`,
           );
       }
-      for (const [id, count] of counts)
-        if (count > 1)
+      for (const [id, types] of counts)
+        if (types.length > 1) {
+          const label =
+            new Set(types).size === 1 ? controlLabel(types[0]!) : "control";
           issues.push(
-            `${key}: button id ${JSON.stringify(id)} is used ${count} times in one Actions; give each button a distinct id`,
+            `${key}: ${label} id ${JSON.stringify(id)} is used ${types.length} times in one Actions; give each control a distinct id`,
           );
+        }
     }
     if (el.type === "Table") {
       const width = el.props.headers.length;
@@ -224,6 +207,13 @@ function validateLimits(
     const p = el.props;
     if (el.type === "Fields" && over(el.children.length, limits.fields))
       issues.push(`${key}: at most ${limits.fields} fields`);
+    if (el.type === "Select" && over(p.options.length, limits.selectOptions))
+      issues.push(`${key}: at most ${limits.selectOptions} options`);
+    if (
+      el.type === "RadioSelect" &&
+      over(p.options.length, limits.radioOptions)
+    )
+      issues.push(`${key}: at most ${limits.radioOptions} options`);
     if (el.type === "Table") {
       if (over(p.rows.length + 1, limits.tableRows))
         issues.push(
@@ -329,172 +319,78 @@ function toChild(key: string, elements: Record<string, Element>): CardChild {
       });
     }
     case "Actions": {
-      const buttons = children();
-      // Reserve every declared Button id before deriving link ids, so a link
+      const controls = children();
+      // Reserve every declared control id before deriving link ids, so a link
       // never depends on coming early in the group to keep its own id.
       const used = new Set(
-        buttons
-          .filter((b) => b.type !== "LinkButton")
-          .map((b) => String(b.props.id)),
+        controls
+          .filter((c) => c.type !== "LinkButton")
+          .map((c) => String(c.props.id)),
       );
-      return build.actions(
-        buttons.map((b) => {
-          if (b.type !== "LinkButton")
+      const toControl = (c: Element): ActionsElement["children"][number] => {
+        const p = c.props;
+        switch (c.type) {
+          case "Button":
             return build.button({
-              id: b.props.id,
-              label: b.props.label,
-              style: b.props.style ?? undefined,
-              value: b.props.value ?? undefined,
+              id: p.id,
+              label: p.label,
+              style: p.style ?? undefined,
+              value: p.value ?? undefined,
+              actionType: p.actionType ?? undefined,
+              disabled: p.disabled ?? undefined,
+              tooltip: p.tooltip ?? undefined,
+              visibleTo: p.visibleTo ?? undefined,
             });
-          const url = sanitizeUrl(b.props.url)!;
-          const id = derivedActionId(`link-${url}`, used);
-          used.add(id);
-          return build.linkButton({
-            id,
-            label: b.props.label,
-            url,
-          });
-        }),
-      );
+          case "Select":
+            return build.select({
+              id: p.id,
+              label: p.label,
+              options: p.options,
+              initialOption: p.initialOption ?? undefined,
+              placeholder: p.placeholder ?? undefined,
+              optional: p.optional ?? undefined,
+              dispatchAction: p.dispatchAction ?? undefined,
+            });
+          case "RadioSelect":
+            return build.radioSelect({
+              id: p.id,
+              label: p.label,
+              options: p.options,
+              initialOption: p.initialOption ?? undefined,
+              optional: p.optional ?? undefined,
+              dispatchAction: p.dispatchAction ?? undefined,
+            });
+          case "LinkButton": {
+            const url = sanitizeUrl(p.url)!;
+            const id = derivedActionId(`link-${url}`, used);
+            used.add(id);
+            return build.linkButton({
+              id,
+              label: p.label,
+              url,
+              style: p.style ?? undefined,
+              tooltip: p.tooltip ?? undefined,
+              visibleTo: p.visibleTo ?? undefined,
+            });
+          }
+          default:
+            throw new CardSpecError([
+              `${key}: ${c.type} cannot be nested here`,
+            ]);
+        }
+      };
+      return build.actions(controls.map(toControl));
     }
     default:
       throw new CardSpecError([`${key}: ${el.type} cannot be nested here`]);
   }
 }
 
-/**
- * Turn a spec into literal elements reachable from the root. Prop
- * expressions ($state, $item, $index, $template and so on) resolve against
- * spec.state, `visible` conditions drop elements, and `repeat` renders the
- * element's children once per item, with keys suffixed by the item index.
- */
-interface Materialized {
-  elements: Record<string, Element>;
-  missing: string[];
-  overflow: boolean;
-}
-
-function materialize(spec: Partial<Spec>, maxElements: number): Materialized {
-  const source = (spec.elements ?? {}) as Record<string, Partial<UIElement>>;
-  const stateModel = (spec.state ?? {}) as Record<string, unknown>;
-  const out: Record<string, Element> = {};
-  const missing: string[] = [];
-  const seen = new Set<string>();
-  let budget = maxElements;
-  let overflow = false;
-  // Spend one unit of the budget before allocating anything for it.
-  const spend = () => {
-    if (budget <= 0) {
-      overflow = true;
-      return false;
-    }
-    budget -= 1;
-    return true;
-  };
-
-  const itemsAt = (
-    repeat: NonNullable<UIElement["repeat"]>,
-    ctx: PropResolutionContext,
-  ) => {
-    const path = resolveRepeatStatePath(repeat.statePath, ctx.repeatBasePath);
-    const items = path ? getByPath(stateModel, path) : undefined;
-    return { path: path ?? "", items: Array.isArray(items) ? items : [] };
-  };
-
-  const itemContext = (
-    path: string,
-    item: unknown,
-    index: number,
-  ): PropResolutionContext => ({
-    stateModel,
-    repeatItem: item,
-    repeatIndex: index,
-    repeatBasePath: resolveRepeatItemStatePath(path, index),
-  });
-
-  const visit = (
-    key: string,
-    outKey: string,
-    ctx: PropResolutionContext,
-  ): boolean => {
-    const el = source[key];
-    if (!el?.type) {
-      missing.push(key);
-      return false;
-    }
-    if (seen.has(outKey)) return false;
-    // Outside a repeat scope, the $item and $index parts of a repeat
-    // container's visible condition filter its items, as in the React renderer.
-    const { container, itemFilter } =
-      el.repeat && ctx.repeatIndex === undefined
-        ? splitRepeatVisibility(el.visible)
-        : { container: el.visible, itemFilter: undefined };
-    if (container !== undefined && !evaluateVisibility(container, ctx))
-      return false;
-    if (!spend()) return false;
-    seen.add(outKey);
-
-    const props = (el.props ?? {}) as Record<string, unknown>;
-    const childKeys = el.children ?? [];
-    const children: string[] = [];
-    const repeat = el.repeat;
-    const keep = (path: string, item: unknown, index: number) =>
-      itemFilter === undefined ||
-      evaluateVisibility(itemFilter, itemContext(path, item, index));
-
-    if (repeat && el.type === "Table" && Array.isArray(props.rows)) {
-      // A repeated Table treats its rows as a template, one copy per item.
-      const { path, items } = itemsAt(repeat, ctx);
-      const rows: unknown[] = [];
-      for (let index = 0; index < items.length && !overflow; index++) {
-        if (!keep(path, items[index], index)) continue;
-        const itemCtx = itemContext(path, items[index], index);
-        for (const row of props.rows as unknown[]) {
-          if (!spend()) break;
-          rows.push(resolveElementProps({ row }, itemCtx).row);
-        }
-      }
-      out[outKey] = {
-        type: el.type,
-        props: { ...resolveElementProps(props, ctx), rows },
-        children: [],
-      };
-      return true;
-    }
-
-    if (repeat) {
-      const { path, items } = itemsAt(repeat, ctx);
-      const scope = outKey === key ? "" : `${outKey}.`;
-      for (let index = 0; index < items.length && !overflow; index++) {
-        if (!keep(path, items[index], index)) continue;
-        const itemCtx = itemContext(path, items[index], index);
-        for (const child of childKeys) {
-          const childOut = `${child}#${scope}${index}`;
-          if (visit(child, childOut, itemCtx)) children.push(childOut);
-        }
-      }
-    } else {
-      const suffix = outKey.slice(key.length);
-      for (const child of childKeys)
-        if (visit(child, child + suffix, ctx)) children.push(child + suffix);
-    }
-    out[outKey] = {
-      type: el.type,
-      props: resolveElementProps(props, ctx),
-      children,
-    };
-    return true;
-  };
-
-  if (spec.root) visit(spec.root, spec.root, { stateModel });
-  return { elements: out, missing, overflow };
-}
-
-// Which child types each group accepts. Other children would turn into
-// fields or buttons without their required props.
 const ACCEPTS: Record<string, string[]> = {
+  Card: CARD_CHILDREN,
+  Section: CARD_CHILDREN,
   Fields: ["Field"],
-  Actions: ["Button", "LinkButton"],
+  Actions: ["Button", "LinkButton", "Select", "RadioSelect"],
 };
 const GROUPS = new Set(["Fields", "Actions", "Section"]);
 
@@ -513,17 +409,23 @@ const hasContent = (el: Element) =>
  */
 function prune(elements: Record<string, Element>, rootKey: string) {
   const kept = new Map<string, boolean>();
+  // Teams merges every card input into one payload, so keep only the first
+  // Select or RadioSelect per id anywhere in the card and skip the ids Teams
+  // reserves. toCard rejects those before it gets here.
+  const choiceIds = new Set<string>();
   const visit = (key: string): boolean => {
     const cached = kept.get(key);
     if (cached !== undefined) return cached;
     kept.set(key, false);
     const el = elements[key];
     if (!el) return false;
-    const accepts = ACCEPTS[el.type];
-    // A streaming card keeps the first button of each id in an Actions group,
-    // because a repeated group would otherwise post duplicate action_ids and
-    // Slack would reject the whole edit. toCard rejects the duplicates before
-    // it gets here, so only the partial card drops them.
+    const accepts = Object.hasOwn(ACCEPTS, el.type)
+      ? ACCEPTS[el.type]
+      : undefined;
+    // A streaming card keeps the first control of each id in an Actions
+    // group, because a repeated group would otherwise post duplicate
+    // action_ids and Slack would reject the whole edit. toCard rejects the
+    // duplicates before it gets here, so only the partial card drops them.
     const ids = new Set<string>();
     el.children = el.children.filter((child) => {
       const target = elements[child];
@@ -538,11 +440,17 @@ function prune(elements: Record<string, Element>, rootKey: string) {
         (target.type === "LinkButton" && !sanitizeUrl(target.props.url))
       )
         return false;
-      if (el.type !== "Actions" || target.type !== "Button") return true;
+      if (target.type === "Select" || target.type === "RadioSelect") {
+        const choiceId = String(target.props.id);
+        if (RESERVED_INPUT_IDS.has(choiceId) || choiceIds.has(choiceId))
+          return false;
+        choiceIds.add(choiceId);
+      }
+      if (el.type !== "Actions" || !CONTROL_TYPES.has(target.type)) return true;
       const id = String(target.props.id);
       // Slack truncates an action_id to 255 characters, so a longer id can
-      // collide with another button; toCard rejects it before this point and
-      // the partial card leaves the button out.
+      // collide with another control; toCard rejects it before this point and
+      // the partial card leaves the control out.
       if (id.length > ACTION_ID_MAX) return false;
       if (ids.has(id)) return false;
       ids.add(id);
@@ -580,20 +488,29 @@ function buildCard(
  * go back to the model so it can correct the spec.
  */
 export function toCard(spec: Spec, options: ToCardOptions = {}): CardElement {
-  const defs = options.components ?? standardComponentDefinitions;
+  const defs = (options.components ??
+    standardComponentDefinitions) as ComponentDefs;
   if (!spec || typeof spec.root !== "string" || !spec.elements)
     throw new CardSpecError(["spec needs a root and elements"]);
   const maxElements = options.maxElements ?? DEFAULT_MAX_ELEMENTS;
-  const { elements, missing, overflow } = materialize(spec, maxElements);
+  if (!isElementBudget(maxElements))
+    throw new CardSpecError(["maxElements must be a positive safe integer"]);
+  const {
+    elements,
+    missing,
+    issues: shapeIssues,
+    overflow,
+  } = materialize(spec, maxElements);
   if (overflow)
     throw new CardSpecError([
       `the spec expands to more than ${maxElements} elements and table rows`,
     ]);
-  let issues = validateProps(elements, defs as ComponentDefs);
+  let issues = [...shapeIssues, ...validateProps(elements, defs)];
   if (!issues.length)
     issues = [
       ...missing.map((key) => `missing element "${key}"`),
-      ...validateStructure(spec, elements, defs as ComponentDefs),
+      ...validateStructure(spec, elements, defs),
+      ...validateChoiceIds(elements),
     ];
   if (!issues.length) {
     prune(elements, spec.root);
@@ -618,17 +535,19 @@ export function toPartialCard(
 ): CardElement | null {
   const defs = (options.components ??
     standardComponentDefinitions) as ComponentDefs;
+  const maxElements = options.maxElements ?? DEFAULT_MAX_ELEMENTS;
+  if (!isElementBudget(maxElements))
+    throw new CardSpecError(["maxElements must be a positive safe integer"]);
   // Past the budget the partial card keeps what was expanded so far.
-  const all = materialize(
-    spec,
-    options.maxElements ?? DEFAULT_MAX_ELEMENTS,
-  ).elements;
-  const ok: Record<string, Element> = {};
+  const all = materialize(spec, maxElements).elements;
+  const ok: Record<string, Element> = Object.create(null);
   for (const [key, el] of Object.entries(all)) {
-    const parsed = defs[el.type]?.props.safeParse(
+    const def = componentDef(defs, el.type);
+    if (typeof def?.props?.safeParse !== "function") continue;
+    const parsed = def.props.safeParse(
       el.type === "Table" ? normalizeTableRows(el.props) : el.props,
     );
-    if (parsed?.success)
+    if (parsed.success)
       ok[key] = { ...el, props: parsed.data as Record<string, any> };
   }
   const root = spec.root ? ok[spec.root] : undefined;

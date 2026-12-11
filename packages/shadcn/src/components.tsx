@@ -230,8 +230,13 @@ export const shadcnComponents = {
     return (
       <div
         className={cn(
-          "flex",
+          "flex min-w-0",
           isHorizontal ? "flex-row flex-wrap" : "flex-col",
+          // Let flex children (e.g. a wide Table) shrink and scroll inside
+          // their own box instead of widening the page. `:where()` keeps the
+          // child selector at zero specificity so a child's own deliberate
+          // `min-w-*` (e.g. Toggle `min-w-9`) still wins the cascade.
+          "[:where(&)>*]:min-w-0",
           gapClass,
           alignClass,
           justifyClass,
@@ -244,13 +249,16 @@ export const shadcnComponents = {
   },
 
   Grid: ({ props, children }: BaseComponentProps<ShadcnProps<"Grid">>) => {
+    // Responsive stair-step: generated specs pick `columns` for a desktop
+    // layout, so each tier collapses toward a single column on small screens.
+    // Keep these as full class strings so Tailwind can statically scan them.
     const colsMap: Record<number, string> = {
       1: "grid-cols-1",
-      2: "grid-cols-2",
-      3: "grid-cols-3",
-      4: "grid-cols-4",
-      5: "grid-cols-5",
-      6: "grid-cols-6",
+      2: "grid-cols-1 sm:grid-cols-2",
+      3: "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3",
+      4: "grid-cols-1 sm:grid-cols-2 lg:grid-cols-4",
+      5: "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5",
+      6: "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6",
     };
     const gridGapMap: Record<string, string> = {
       sm: "gap-2",
@@ -264,7 +272,19 @@ export const shadcnComponents = {
     const gridGap = gridGapMap[props.gap ?? "md"] ?? "gap-3";
 
     return (
-      <div className={cn("grid", cols, gridGap, props.className)}>
+      <div
+        className={cn(
+          "grid min-w-0",
+          // Grid items default to `min-width: auto`; letting them shrink keeps
+          // wide children (e.g. a Table) scrolling in their own box. Wrapped in
+          // `:where()` so the zero-specificity child rule never beats a child's
+          // own `min-w-*` in Tailwind 4's cascade.
+          "[:where(&)>*]:min-w-0",
+          cols,
+          gridGap,
+          props.className,
+        )}
+      >
         {children}
       </div>
     );

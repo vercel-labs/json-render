@@ -191,9 +191,9 @@
       "title": "@json-render/chat",
       "metadataTitle": "@json-render/chat API | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/api/chat\")\n\n# @json-render/chat\n",
-      "sourceSha256": "e6c62182d24c37750a52eb534afd021ae40790d9537dfb5c23a279a8be375a09",
-      "bodySha256": "d2dc7310ca54dc94d5ddb019d95c09423da85a3c5b0023ea1e6320aff190e8c8",
-      "markdownSha256": "7f514b2115efd69d2295720b14c8ff1685c8109e7cfbf40dd23514d817b6bd90",
+      "sourceSha256": "514da87b99ab2e148a574c48b99edf4f12dacd6f4b9ef125dcc50e528bc64715",
+      "bodySha256": "b1c05d97e0efdce5e913d6f8715058070cd0dc9123d76583f8a0f3b77347681f",
+      "markdownSha256": "0eb82977f407ca19ebdff6cc096419154fa3af028958eda8401b949621be0ca8",
       "headings": [
         {
           "title": "Install",
@@ -204,12 +204,20 @@
           "id": "schema"
         },
         {
+          "title": "modalSchema",
+          "id": "modalschema"
+        },
+        {
           "title": "streamCard",
           "id": "streamcard"
         },
         {
           "title": "toCard",
           "id": "tocard"
+        },
+        {
+          "title": "toModal",
+          "id": "tomodal"
         },
         {
           "title": "State and repeat",
