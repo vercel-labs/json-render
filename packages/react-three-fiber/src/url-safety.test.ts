@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { sanitizeUrl } from "@json-render/core";
 import { DEFAULT_EXTRUDED_TEXT_FONT, threeComponents } from "./components";
 
 const blocked = [
@@ -30,7 +31,7 @@ function collect(node: any, out: any[] = []): any[] {
   return out;
 }
 
-function renderModel(prop: "url" | "src", value: string) {
+function renderModel(prop: "url" | "src", value: unknown) {
   const name = prop === "url" ? "Model" : "GaussianSplat";
   return (threeComponents[name] as any)({
     props: { [prop]: value },
@@ -38,7 +39,7 @@ function renderModel(prop: "url" | "src", value: string) {
   });
 }
 
-function renderExtrudedText(font: string) {
+function renderExtrudedText(font: unknown) {
   const props = { text: "Hello", font };
   return (threeComponents.ExtrudedText as any)({
     props,
@@ -73,11 +74,32 @@ describe("@json-render/react-three-fiber URL props", () => {
     }
   });
 
+  it("falls back to the default typeface for missing or non-string fonts", () => {
+    // The fallback itself is a URL Drei will fetch.
+    expect(sanitizeUrl(DEFAULT_EXTRUDED_TEXT_FONT)).toBe(
+      DEFAULT_EXTRUDED_TEXT_FONT,
+    );
+    for (const value of [null, undefined, "", "   ", 42, { url: "/font" }]) {
+      const tree = renderExtrudedText(value);
+      const node = collect(tree).find((node) => "font" in node.props);
+      expect(node?.props.font).toBe(DEFAULT_EXTRUDED_TEXT_FONT);
+    }
+  });
+
   it("keeps allowed ExtrudedText fonts", () => {
     for (const value of allowed) {
       const tree = renderExtrudedText(value);
       const node = collect(tree).find((node) => "font" in node.props);
       expect(node?.props.font).toBe(value);
+    }
+  });
+
+  it("drops non-string Model and GaussianSplat sources", () => {
+    for (const value of [null, undefined, "", 42, { url: "/models/x.glb" }]) {
+      for (const prop of ["url", "src"] as const) {
+        const tree = renderModel(prop, value);
+        expect(collect(tree).some((node) => "src" in node.props)).toBe(false);
+      }
     }
   });
 

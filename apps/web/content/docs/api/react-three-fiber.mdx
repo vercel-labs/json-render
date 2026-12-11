@@ -273,6 +273,11 @@ All primitives share: <code>position</code>, <code>rotation</code>, <code>scale<
 <td><code>text</code>, <code>fontSize</code>, <code>color</code>, <code>anchorX</code>, <code>anchorY</code></td>
 </tr>
 <tr>
+<td><code>ExtrudedText</code></td>
+<td>Extruded 3D text with a typeface font</td>
+<td><code>text</code>, <code>font</code>, <code>size</code>, <code>depth</code></td>
+</tr>
+<tr>
 <td><code>PerspectiveCamera</code></td>
 <td>Camera</td>
 <td><code>position</code>, <code>fov</code>, <code>near</code>, <code>far</code>, <code>makeDefault</code></td>
@@ -289,6 +294,11 @@ All primitives share: <code>position</code>, <code>rotation</code>, <code>scale<
 </tr>
 </tbody>
 </table>
+
+`Model`, `GaussianSplat`, and `ExtrudedText` fetch their `url`, `src`, and
+`font` values. Each value is checked with `sanitizeUrl` from
+`@json-render/core` before it reaches Drei. An unsafe model or splat URL renders
+nothing, and an unsafe font falls back to the default typeface.
 
 ## Shared Schemas
 

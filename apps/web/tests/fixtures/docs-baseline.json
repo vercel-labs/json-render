@@ -1511,9 +1511,9 @@
       "title": "@json-render/react-three-fiber",
       "metadataTitle": "@json-render/react-three-fiber API | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/api/react-three-fiber\")\n\n# @json-render/react-three-fiber\n",
-      "sourceSha256": "2f539d660ccfe52649a7642bb662cced390afd47ccb96cb7ce0efbbf73ba9ded",
-      "bodySha256": "46119e127fbae3f80e2c47d5a5023669b782631fedafb9e003700ac87310544e",
-      "markdownSha256": "4558f7f95309f8a400053745c3b396760366ac47c3d054c2ad89c66ca989b56a",
+      "sourceSha256": "1f8eadc9099f6be33db25cb1783b6cc32d0a413c6859b01eff3798066d9fb491",
+      "bodySha256": "d55354ccb5a16c6a683c146e07864f3156edf22635d35048d9af1a115b59b976",
+      "markdownSha256": "522843c75839a6af76457f60dec0b7c5af512c4a88ce664cbe8c3db050468009",
       "headings": [
         {
           "title": "Installation",
