@@ -162,7 +162,7 @@ export function useUIStream(options: UseUIStreamOptions): UseUIStreamReturn {
         const { result, newPatches } = compiler.push(`${line}\n`);
         if (newPatches.length > 0) {
           currentSpec = result;
-          setSpec({ ...currentSpec });
+          setSpec(structuredClone(currentSpec));
         }
       };
 
@@ -186,7 +186,7 @@ export function useUIStream(options: UseUIStreamOptions): UseUIStreamReturn {
           const result = compiler.getResult();
           if (compiler.getPatches().length > before) {
             currentSpec = result;
-            setSpec({ ...currentSpec });
+            setSpec(structuredClone(currentSpec));
           }
         }
       }
