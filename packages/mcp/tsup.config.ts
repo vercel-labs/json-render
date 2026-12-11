@@ -20,7 +20,9 @@ export default defineConfig({
     "zod",
     "@json-render/core",
     "@json-render/react",
-    "@modelcontextprotocol/sdk",
+    "@modelcontextprotocol/client",
+    "@modelcontextprotocol/core",
     "@modelcontextprotocol/ext-apps",
+    "@modelcontextprotocol/server",
   ],
 });

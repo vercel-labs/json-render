@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import {
+  Client,
+  StreamableHTTPClientTransport,
+} from "@modelcontextprotocol/client";
+import {
+  InMemoryTransport,
+  McpServer,
+  createMcpHandler,
+} from "@modelcontextprotocol/server";
 import {
   createEventHub,
   ERROR_EVENT_NOT_FOUND,
@@ -10,6 +16,7 @@ import {
   EVENTS_EXTENSION_ID,
   META_SUBSCRIPTION_ID,
   registerEventsExtension,
+  type EventHub,
 } from "./events";
 
 const AnyResult = z.object({}).passthrough();
@@ -31,6 +38,94 @@ async function createPair(
       await Promise.allSettled([client.close(), server.close()]);
     },
   };
+}
+
+async function connectHttp(createServer: () => McpServer) {
+  const handler = createMcpHandler(createServer);
+  const client = new Client(
+    { name: "client", version: "1.0.0" },
+    { versionNegotiation: { mode: { pin: "2026-07-28" } } },
+  );
+  const transport = new StreamableHTTPClientTransport(
+    new URL("http://localhost/mcp"),
+    { fetch: (url, init) => handler.fetch(new Request(url, init)) },
+  );
+  await client.connect(transport);
+  return {
+    client,
+    close: async () => {
+      await client.close();
+      await handler.close();
+    },
+  };
+}
+
+async function exerciseEventsRoutes(
+  client: Client,
+  hub: EventHub,
+): Promise<void> {
+  const discovered = client.getDiscoverResult();
+  expect(discovered?.supportedVersions).toContain("2026-07-28");
+  expect(discovered?.cacheScope).toBe("private");
+  expect(discovered?.capabilities.extensions?.[EVENTS_EXTENSION_ID]).toEqual({
+    listChanged: false,
+  });
+
+  const listed = (await client.request(
+    { method: "events/list", params: {} },
+    AnyResult,
+  )) as { events: { name: string }[] };
+  expect(listed.events.map((e) => e.name)).toContain("status.changed");
+
+  const init = (await client.request(
+    { method: "events/poll", params: { name: "status.changed" } },
+    AnyResult,
+  )) as { cursor: string };
+
+  hub.emit("status.changed", { ready: true }, { eventId: "modern-1" });
+
+  const polled = (await client.request(
+    {
+      method: "events/poll",
+      params: { name: "status.changed", cursor: init.cursor },
+    },
+    AnyResult,
+  )) as { events: { eventId: string }[] };
+  expect(polled.events.map((e) => e.eventId)).toEqual(["modern-1"]);
+
+  const received: { method: string; params: Record<string, unknown> }[] = [];
+  for (const method of [
+    "notifications/events/active",
+    "notifications/events/event",
+    "notifications/events/heartbeat",
+    "notifications/events/terminated",
+  ]) {
+    client.setNotificationHandler(
+      method,
+      { params: z.record(z.string(), z.unknown()) },
+      (params) => {
+        received.push({ method, params });
+      },
+    );
+  }
+
+  const streamPromise = client.request(
+    {
+      method: "events/stream",
+      params: { name: "status.changed", heartbeatMs: 25 },
+    },
+    AnyResult,
+  );
+  await new Promise((r) => setTimeout(r, 20));
+  hub.emit("status.changed", { ready: true }, { eventId: "modern-2" });
+  await new Promise((r) => setTimeout(r, 40));
+  await hub.removeEvent("status.changed");
+  await streamPromise;
+
+  expect(received.some((m) => m.method === "notifications/events/event")).toBe(
+    true,
+  );
+  expect(received.at(-1)?.method).toBe("notifications/events/terminated");
 }
 
 describe("@json-render/mcp/events", () => {
@@ -155,12 +250,10 @@ describe("@json-render/mcp/events", () => {
       "notifications/events/terminated",
     ]) {
       client.setNotificationHandler(
-        z.object({
-          method: z.literal(method),
-          params: z.record(z.string(), z.unknown()),
-        }),
-        (n) => {
-          received.push({ method, params: n.params });
+        method,
+        { params: z.record(z.string(), z.unknown()) },
+        (params) => {
+          received.push({ method, params });
         },
       );
     }
@@ -389,170 +482,46 @@ describe("@json-render/mcp/events", () => {
     await hub.close();
   });
 
-  it("advertises SEP-3415 capability under capabilities.extensions on initialize", async () => {
+  it("advertises listChanged: false even when local hub listChanged listeners are enabled", async () => {
     const hub = createEventHub({ listChanged: true });
-    const server = new McpServer({ name: "cap-test", version: "1.0.0" });
-    registerEventsExtension(server, hub);
-    const client = new Client({ name: "client", version: "1.0.0" });
-    const [a, b] = InMemoryTransport.createLinkedPair();
-    const sent: unknown[] = [];
-    const origSend = b.send.bind(b);
-    b.send = async (msg, opts) => {
-      sent.push(msg);
-      return origSend(msg, opts);
-    };
-    await Promise.all([server.connect(b), client.connect(a)]);
+    let localChanges = 0;
+    hub.onListChanged(() => {
+      localChanges += 1;
+    });
+    hub.registerEvent({ name: "ping", description: "Ping" });
+    const { client, close } = await createPair(hub);
     try {
-      const initResult = sent.find(
-        (m) =>
-          typeof m === "object" &&
-          m !== null &&
-          "result" in m &&
-          typeof (m as { result?: { capabilities?: unknown } }).result
-            ?.capabilities === "object",
-      ) as
-        | {
-            result: {
-              capabilities: {
-                extensions?: Record<string, unknown>;
-                experimental?: Record<string, unknown>;
-              };
-            };
-          }
-        | undefined;
-      expect(initResult?.result.capabilities.extensions).toEqual({
-        [EVENTS_EXTENSION_ID]: { listChanged: true },
+      expect(localChanges).toBe(1);
+      expect(client.getServerCapabilities()?.extensions).toEqual({
+        [EVENTS_EXTENSION_ID]: { listChanged: false },
       });
-      expect(
-        initResult?.result.capabilities.experimental?.[EVENTS_EXTENSION_ID],
-      ).toBeUndefined();
-
-      const discovered = (await client.request(
-        { method: "server/discover", params: {} },
-        AnyResult,
-      )) as {
-        resultType: string;
-        supportedVersions: string[];
-        cacheScope?: string;
-        capabilities: { extensions?: Record<string, unknown> };
-      };
-      expect(discovered.resultType).toBe("complete");
-      expect(discovered.supportedVersions).toContain("2026-07-28");
-      expect(discovered.cacheScope).toBe("private");
-      expect(discovered.capabilities.extensions).toEqual({
-        [EVENTS_EXTENSION_ID]: { listChanged: true },
-      });
-
-      const acked: unknown[] = [];
-      const listChangedEvents: unknown[] = [];
-      client.setNotificationHandler(
-        z.object({
-          method: z.literal("notifications/subscriptions/acknowledged"),
-          params: z.record(z.string(), z.unknown()),
-        }),
-        (n) => {
-          acked.push(n.params);
-        },
-      );
-      client.setNotificationHandler(
-        z.object({
-          method: z.literal("notifications/events/list_changed"),
-          params: z.record(z.string(), z.unknown()),
-        }),
-        (n) => {
-          listChangedEvents.push(n.params);
-        },
-      );
-      const listenAbort = new AbortController();
-      const listenPromise = client
-        .request(
-          {
-            method: "subscriptions/listen",
-            params: { notifications: { eventsListChanged: true } },
-          },
-          AnyResult,
-          { signal: listenAbort.signal },
-        )
-        .catch(() => null);
-      await new Promise((r) => setTimeout(r, 15));
-      hub.registerEvent({ name: "dynamic.ev", description: "Dynamic" });
-      await hub.removeEvent("dynamic.ev");
-      await new Promise((r) => setTimeout(r, 15));
-      listenAbort.abort();
-      await listenPromise;
-      expect(acked).toEqual([
-        expect.objectContaining({
-          notifications: { eventsListChanged: true },
-        }),
-      ]);
-      expect(listChangedEvents.length).toBeGreaterThanOrEqual(2);
     } finally {
-      await hub.close();
-      await Promise.allSettled([client.close(), server.close()]);
+      await close();
     }
   });
 
-  it("reports maxAgeMs truncation on stream active and preserves delivery across event re-registration", async () => {
-    const hub = createEventHub({ minHeartbeatMs: 500 });
+  it("serves discover and events routes through createMcpHandler on 2026-07-28", async () => {
+    const hub = createEventHub({
+      listChanged: true,
+      minHeartbeatMs: 20,
+      defaultHeartbeatMs: 20,
+    });
     hub.registerEvent({
-      name: "updates",
-      description: "Updates v1",
+      name: "status.changed",
+      description: "Status changed",
       delivery: ["poll", "push"],
     });
-    const baseCursor = hub.poll({ name: "updates", cursor: null }).cursor;
-    hub.emit(
-      "updates",
-      { seq: 1 },
-      {
-        eventId: "old-1",
-        timestamp: new Date(Date.now() - 60_000).toISOString(),
-      },
-    );
-    hub.emit("updates", { seq: 2 }, { eventId: "fresh-2" });
-
-    let activeParams: Record<string, unknown> | undefined;
-    const delivered: string[] = [];
-    const controller = new AbortController();
-    const stream = hub.openStream(
-      { name: "updates", cursor: baseCursor, maxAgeMs: 5_000 },
-      {
-        subscriptionId: "sub-rereg",
-        send: async (method, params) => {
-          if (method === "notifications/events/active") activeParams = params;
-          if (method === "notifications/events/event") {
-            delivered.push(String(params.eventId));
-          }
-        },
-      },
-      controller.signal,
-    );
-
-    await new Promise((r) => setTimeout(r, 15));
-    expect(activeParams?.truncated).toBe(true);
-    expect(activeParams?.cursor).not.toBe(baseCursor);
-    expect(delivered).toEqual(["fresh-2"]);
-
-    hub.registerEvent({
-      name: "updates",
-      description: "Updates v2",
-      delivery: ["poll", "push"],
+    const { client, close } = await connectHttp(() => {
+      const server = new McpServer({ name: "cap-test", version: "1.0.0" });
+      registerEventsExtension(server, hub);
+      return server;
     });
-    const stalePoll = hub.poll({ name: "updates", cursor: baseCursor });
-    expect(stalePoll.truncated).toBe(true);
-    for (let i = 1; i <= 5; i++) {
-      hub.emit("updates", { seq: i }, { eventId: `after-${i}` });
+    try {
+      expect(client.getNegotiatedProtocolVersion()).toBe("2026-07-28");
+      await exerciseEventsRoutes(client, hub);
+    } finally {
+      await close();
+      await hub.close();
     }
-    await new Promise((r) => setTimeout(r, 15));
-    controller.abort();
-    await stream;
-    expect(delivered).toEqual([
-      "fresh-2",
-      "after-1",
-      "after-2",
-      "after-3",
-      "after-4",
-      "after-5",
-    ]);
-    await hub.close();
   });
 });

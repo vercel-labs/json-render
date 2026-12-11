@@ -1,0 +1,49 @@
+{
+  "skill_name": "core",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "I'm wiring json-render into an Express API. I need to define a schema and a catalog for a dashboard with a BarChart and a DataTable, then generate the system prompt I send to the model. Show the @json-render/core setup.",
+      "expected_output": "A TypeScript setup that calls defineSchema from @json-render/core, builds a catalog with defineCatalog using zod prop schemas for BarChart and DataTable, and calls catalog.prompt() to produce the system prompt.",
+      "files": [],
+      "expectations": [
+        "Imports defineSchema and defineCatalog from @json-render/core",
+        "Builds the catalog with defineCatalog and a zod props schema per component",
+        "Calls catalog.prompt() to generate the system prompt",
+        "Does not hand-write the system prompt or import a provider constructor"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "My model streams JSONL spec patches. How do I turn those chunks into a final spec object with @json-render/core, and how do I validate it before saving?",
+      "expected_output": "Use createSpecStreamCompiler from @json-render/core: push each chunk, read the returned result and patches, call getResult() for the final spec, then run validateSpec before persisting.",
+      "files": [],
+      "expectations": [
+        "Uses createSpecStreamCompiler instead of manually parsing each line",
+        "Calls compiler.push(chunk) for each streamed chunk",
+        "Calls getResult() to obtain the final spec",
+        "Runs validateSpec before saving"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "A generated spec has a child referencing an element that doesn't exist. How do I validate it and auto-fix common issues with @json-render/core without deleting content unnecessarily?",
+      "expected_output": "Call validateSpec to surface the dangling child reference, then autoFixSpec to repair common issues. autoFixSpec classifies fixes as lossy or lossless and withholds pruning when called with { lossy: false }.",
+      "files": [],
+      "expectations": [
+        "Uses validateSpec to report the invalid child reference",
+        "Uses autoFixSpec for automatic repair",
+        "Explains that { lossy: false } withholds lossy pruning",
+        "Does not silently drop unrelated elements"
+      ]
+    }
+  ],
+  "baseline": {
+    "description": "Each prompt was run by an agent with no skill installed (no SKILL.md in context) and graded against the expectations above.",
+    "notes": [
+      "Eval 1: the baseline guessed createCatalog and generateSystemPrompt; it did not know defineSchema, defineCatalog, or catalog.prompt().",
+      "Eval 2: the baseline parsed each line and merged it by hand with applyPatch instead of createSpecStreamCompiler and getResult().",
+      "Eval 3: the baseline guessed validateSpec/autoFixSpec but invented options (removeOrphanRefs, keepUnknownProps) and missed the { lossy: false } guard."
+    ]
+  }
+}

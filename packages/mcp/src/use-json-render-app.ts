@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import type { Spec } from "@json-render/core";
 import { App } from "@modelcontextprotocol/ext-apps";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult } from "@modelcontextprotocol/client";
 
 /**
  * Options for the `useJsonRenderApp` hook.
@@ -38,6 +38,11 @@ export interface UseJsonRenderAppReturn {
     args?: Record<string, unknown>,
   ) => Promise<void>;
 }
+
+type ConnectionState =
+  | { status: "connecting"; app: App | null }
+  | { status: "connected"; app: App }
+  | { status: "error"; app: App | null; error: Error };
 
 type ToolResultContent = CallToolResult["content"][number];
 
@@ -86,15 +91,13 @@ function parseSpecFromToolResult(result: {
 }): Spec | null {
   const text = result.content?.find((item) => item.type === "text")?.text;
   if (text) {
+    let parsed: Spec | null = null;
     try {
-      const spec = readSpec(JSON.parse(text));
-      // Only a real UI spec may shadow `structuredContent`: a tool can send
-      // unrelated JSON in its first text block (for example a file tree with
-      // `root`/`elements` keys) alongside the UI spec in structured data.
-      if (spec && isElementSpec(spec)) return spec;
+      parsed = readSpec(JSON.parse(text));
     } catch {
-      // A tool can send a plain text summary alongside a structured result.
+      parsed = null;
     }
+    if (parsed && isElementSpec(parsed)) return parsed;
   }
   if (result.isError) return null;
   const spec = readSpec(result.structuredContent);
@@ -119,17 +122,23 @@ export function useJsonRenderApp(
 
   const [spec, setSpec] = useState<Spec | null>(null);
   const [loading, setLoading] = useState(true);
-  const [connected, setConnected] = useState(false);
-  const [error, setError] = useState<Error | null>(null);
-  const appRef = useRef<App | null>(null);
+  const [connection, setConnection] = useState<ConnectionState>({
+    status: "connecting",
+    app: null,
+  });
+  const connectionRef = useRef<ConnectionState>(connection);
+
+  const updateConnection = useCallback((next: ConnectionState) => {
+    connectionRef.current = next;
+    setConnection(next);
+  }, []);
 
   useEffect(() => {
     const app = new App({ name, version });
-    appRef.current = app;
+    updateConnection({ status: "connecting", app });
 
-    app.ontoolresult = (result: { content?: ToolResultContent[] }) => {
-      // Ignore results delivered to an app the effect already closed.
-      if (appRef.current !== app) return;
+    app.ontoolresult = (result) => {
+      if (connectionRef.current.app !== app) return;
       const parsed = parseSpecFromToolResult(result);
       if (parsed) {
         setSpec(parsed);
@@ -137,35 +146,34 @@ export function useJsonRenderApp(
       }
     };
 
-    // Let the App class handle transport creation internally,
-    // matching the official MCP Apps quickstart pattern.
     app
       .connect()
       .then(() => {
-        if (appRef.current === app) setConnected(true);
+        if (connectionRef.current.app !== app) return;
+        updateConnection({ status: "connected", app });
       })
       .catch((err: unknown) => {
-        // A discarded connection (for example a Strict Mode remount) must not
-        // report an error for the connection that replaced it.
-        if (appRef.current !== app) return;
-        setError(err instanceof Error ? err : new Error(String(err)));
+        if (connectionRef.current.app !== app) return;
+        updateConnection({
+          status: "error",
+          app,
+          error: err instanceof Error ? err : new Error(String(err)),
+        });
       });
 
     return () => {
-      // Clear the reference before closing so late callbacks from this effect
-      // cannot update the state of the next one.
-      appRef.current = null;
+      connectionRef.current = { status: "connecting", app: null };
       app.close().catch(() => {});
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [name, version, updateConnection]);
 
   const callServerTool = useCallback(
     async (toolName: string, args: Record<string, unknown> = {}) => {
-      if (!appRef.current) return;
+      const app = connectionRef.current.app;
+      if (!app) return;
       setLoading(true);
       try {
-        const result = await appRef.current.callServerTool({
+        const result = await app.callServerTool({
           name: toolName,
           arguments: args,
         });
@@ -180,11 +188,11 @@ export function useJsonRenderApp(
 
   return {
     spec,
-    connecting: !connected && !error,
-    connected,
-    error,
+    connecting: connection.status === "connecting",
+    connected: connection.status === "connected",
+    error: connection.status === "error" ? connection.error : null,
     loading,
-    app: appRef.current,
+    app: connection.app,
     callServerTool,
   };
 }

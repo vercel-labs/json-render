@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Client } from "@modelcontextprotocol/client";
+import {
+  createMcpHandler,
+  InMemoryTransport,
+} from "@modelcontextprotocol/server";
 import { defineCatalog, defineSchema, type Catalog } from "@json-render/core";
 import { schema as reactSchema } from "../../react/src/schema";
 import { schema as imageSchema } from "../../image/src/schema";
@@ -245,7 +248,7 @@ describe("@json-render/mcp server", () => {
     }
   });
 
-  it("emits compact draft-07 schema and short description for 36-component shadcn catalog", async () => {
+  it("emits compact draft 2020-12 schema and short description for 36-component shadcn catalog", async () => {
     const shadcnCatalog = defineCatalog(reactSchema, {
       components: shadcnComponentDefinitions,
       actions: {},
@@ -264,8 +267,7 @@ describe("@json-render/mcp server", () => {
       expect(serialized.length).toBeLessThan(60000);
       expect(serialized).toContain("Additional CSS classes");
       const defs = Object.keys(
-        (tool.inputSchema as { definitions?: Record<string, unknown> })
-          .definitions ?? {},
+        (tool.inputSchema as { $defs?: Record<string, unknown> }).$defs ?? {},
       );
       expect(defs).toEqual(
         expect.arrayContaining([
@@ -352,8 +354,7 @@ describe("@json-render/mcp server", () => {
     try {
       const tool = (await img.client.listTools()).tools[0]!;
       const defs = Object.keys(
-        (tool.inputSchema as { definitions?: Record<string, unknown> })
-          .definitions ?? {},
+        (tool.inputSchema as { $defs?: Record<string, unknown> }).$defs ?? {},
       );
       expect(defs).toContain("JsonValue_jr");
       expect(defs).toContain("PropExpression_jr");
@@ -462,6 +463,87 @@ describe("@json-render/mcp server", () => {
       });
     } finally {
       await permissive.close();
+    }
+  });
+
+  it("serves the app on protocol revision 2026-07-28 through createMcpHandler", async () => {
+    const handler = createMcpHandler(() =>
+      createMcpApp({
+        name: "test",
+        version: "0.0.0",
+        catalog: reproCatalog,
+        html: "<p>view</p>",
+      }),
+    );
+
+    const post = async (
+      method: string,
+      params: Record<string, unknown> = {},
+      name?: string,
+    ) => {
+      const headers: Record<string, string> = {
+        "content-type": "application/json",
+        "MCP-Protocol-Version": "2026-07-28",
+        "Mcp-Method": method,
+      };
+      if (name !== undefined) headers["Mcp-Name"] = name;
+      const response = await handler.fetch(
+        new Request("http://localhost/mcp", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method,
+            params: {
+              ...params,
+              _meta: {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {},
+              },
+            },
+          }),
+        }),
+      );
+      expect(response.status).toBe(200);
+      return (await response.json()) as {
+        result?: Record<string, unknown>;
+        error?: { message?: string };
+      };
+    };
+
+    try {
+      const discover = await post("server/discover");
+      expect(discover.result?.supportedVersions).toContain("2026-07-28");
+
+      const tools = await post("tools/list");
+      const toolList = tools.result?.tools as { name: string }[] | undefined;
+      expect(toolList?.[0]?.name).toBe("render-ui");
+
+      const spec = one("Button", { label: "Go" });
+      const called = await post(
+        "tools/call",
+        { name: "render-ui", arguments: { spec } },
+        "render-ui",
+      );
+      const content = called.result?.content as
+        | { type: string; text?: string }[]
+        | undefined;
+      expect(called.result?.isError).toBeUndefined();
+      expect(JSON.parse(content?.[0]?.text ?? "")).toEqual(spec);
+
+      const resource = await post(
+        "resources/read",
+        { uri: "ui://render-ui/view.html" },
+        "ui://render-ui/view.html",
+      );
+      const contents = resource.result?.contents as
+        | { uri: string; mimeType?: string; text?: string }[]
+        | undefined;
+      expect(contents?.[0]?.text).toBe("<p>view</p>");
+      expect(contents?.[0]?.mimeType).toBe("text/html;profile=mcp-app");
+    } finally {
+      await handler.close();
     }
   });
 });

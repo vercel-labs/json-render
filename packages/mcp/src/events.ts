@@ -1,10 +1,9 @@
 import { z } from "zod";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
-  ErrorCode,
-  McpError,
-  type ServerCapabilities,
-} from "@modelcontextprotocol/sdk/types.js";
+  ProtocolError,
+  ProtocolErrorCode,
+  type McpServer,
+} from "@modelcontextprotocol/server";
 
 /** Extension identifier and JSON-RPC error codes defined by SEP-3415. */
 export const EVENTS_EXTENSION_ID = "io.modelcontextprotocol/events";
@@ -69,7 +68,7 @@ export interface EventHubOptions {
   streamSendTimeoutMs?: number;
   /** Page size for `events/list`. Defaults to `64`. */
   pageSize?: number;
-  /** Whether the server advertises `listChanged` on the Events capability. */
+  /** Whether the hub invokes local `onListChanged` listeners when events change. `registerEventsExtension` always advertises `listChanged: false` because the SDK v2 subscription router does not forward extension list-changed notifications. */
   listChanged?: boolean;
 }
 
@@ -186,7 +185,9 @@ function randomEpoch(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function unrefTimer(timer: ReturnType<typeof setInterval>): void {
+function unrefTimer(
+  timer: ReturnType<typeof setTimeout> | ReturnType<typeof setInterval>,
+): void {
   if (
     typeof timer === "object" &&
     timer !== null &&
@@ -256,12 +257,16 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
   ): RegisteredEvent => {
     const entry = events.get(name);
     if (!entry) {
-      throw new McpError(ERROR_EVENT_NOT_FOUND, `Event not found: ${name}`, {
-        kind: "event",
-      });
+      throw new ProtocolError(
+        ERROR_EVENT_NOT_FOUND,
+        `Event not found: ${name}`,
+        {
+          kind: "event",
+        },
+      );
     }
     if (!entry.descriptor.delivery.includes(mode)) {
-      throw new McpError(
+      throw new ProtocolError(
         ERROR_EVENT_UNSUPPORTED,
         `Event "${name}" does not support ${mode} delivery`,
         { feature: mode },
@@ -278,8 +283,8 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
     if (!entry.inputZod) return args;
     const parsed = entry.inputZod.safeParse(args);
     if (!parsed.success) {
-      throw new McpError(
-        ErrorCode.InvalidParams,
+      throw new ProtocolError(
+        ProtocolErrorCode.InvalidParams,
         `Invalid arguments for event "${entry.descriptor.name}": ${parsed.error.issues[0]?.message ?? "invalid"}`,
       );
     }
@@ -337,8 +342,8 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
     registerEvent(definition) {
       const delivery = definition.delivery ?? ["poll", "push"];
       if (delivery.length === 0) {
-        throw new McpError(
-          ErrorCode.InvalidParams,
+        throw new ProtocolError(
+          ProtocolErrorCode.InvalidParams,
           `Event "${definition.name}" must declare at least one delivery mode`,
         );
       }
@@ -405,9 +410,13 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
     emit(name, data, emitOptions) {
       const entry = events.get(name);
       if (!entry) {
-        throw new McpError(ERROR_EVENT_NOT_FOUND, `Event not found: ${name}`, {
-          kind: "event",
-        });
+        throw new ProtocolError(
+          ERROR_EVENT_NOT_FOUND,
+          `Event not found: ${name}`,
+          {
+            kind: "event",
+          },
+        );
       }
       entry.headSeq += 1;
       const seq = entry.headSeq;
@@ -462,8 +471,8 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
       if (cursor !== undefined) {
         const index = descriptors.findIndex((d) => d.name === cursor);
         if (index === -1) {
-          throw new McpError(
-            ErrorCode.InvalidParams,
+          throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
             `Invalid cursor: ${cursor}`,
           );
         }
@@ -520,7 +529,7 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
       const entry = requireEvent(params.name, "push");
       const args = parseArgs(entry, params.arguments);
       if (streams.size >= maxConcurrentStreams) {
-        throw new McpError(
+        throw new ProtocolError(
           ERROR_EVENT_RESOURCE_EXHAUSTED,
           `Maximum concurrent event streams reached (${maxConcurrentStreams})`,
         );
@@ -551,13 +560,13 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
         new Promise<void>((resolveSend, rejectSend) => {
           const timer = setTimeout(() => {
             rejectSend(
-              new McpError(
+              new ProtocolError(
                 ERROR_EVENT_RESOURCE_EXHAUSTED,
                 `Event stream delivery timed out after ${streamSendTimeoutMs}ms`,
               ),
             );
           }, streamSendTimeoutMs);
-          unrefTimer(timer as unknown as ReturnType<typeof setInterval>);
+          unrefTimer(timer);
           sink.send(method, payload).then(
             () => {
               clearTimeout(timer);
@@ -737,46 +746,22 @@ export function createEventHub(options: EventHubOptions = {}): EventHub {
   return hub;
 }
 
-const ServerDiscoverRequestSchema = z.object({
-  method: z.literal("server/discover"),
-  params: z.object({}).passthrough().optional(),
+const EventsListParams = z.object({ cursor: z.string().optional() }).optional();
+
+const EventsPollParams = z.object({
+  name: z.string(),
+  arguments: z.record(z.string(), z.unknown()).optional(),
+  cursor: z.string().nullable().optional(),
+  maxAgeMs: z.number().int().nonnegative().optional(),
+  maxEvents: z.number().int().positive().optional(),
 });
 
-const SubscriptionsListenRequestSchema = z.object({
-  method: z.literal("subscriptions/listen"),
-  params: z
-    .object({
-      notifications: z.record(z.string(), z.unknown()).optional(),
-    })
-    .passthrough()
-    .optional(),
-});
-
-const EventsListRequestSchema = z.object({
-  method: z.literal("events/list"),
-  params: z.object({ cursor: z.string().optional() }).optional(),
-});
-
-const EventsPollRequestSchema = z.object({
-  method: z.literal("events/poll"),
-  params: z.object({
-    name: z.string(),
-    arguments: z.record(z.string(), z.unknown()).optional(),
-    cursor: z.string().nullable().optional(),
-    maxAgeMs: z.number().int().nonnegative().optional(),
-    maxEvents: z.number().int().positive().optional(),
-  }),
-});
-
-const EventsStreamRequestSchema = z.object({
-  method: z.literal("events/stream"),
-  params: z.object({
-    name: z.string(),
-    arguments: z.record(z.string(), z.unknown()).optional(),
-    cursor: z.string().nullable().optional(),
-    maxAgeMs: z.number().int().nonnegative().optional(),
-    heartbeatMs: z.number().int().positive().optional(),
-  }),
+const EventsStreamParams = z.object({
+  name: z.string(),
+  arguments: z.record(z.string(), z.unknown()).optional(),
+  cursor: z.string().nullable().optional(),
+  maxAgeMs: z.number().int().nonnegative().optional(),
+  heartbeatMs: z.number().int().positive().optional(),
 });
 
 /**
@@ -789,197 +774,35 @@ export function registerEventsExtension(
 ): void {
   server.server.registerCapabilities({
     extensions: {
-      [EVENTS_EXTENSION_ID]: { listChanged: hub.listChanged },
+      [EVENTS_EXTENSION_ID]: { listChanged: false },
     },
-  } as unknown as ServerCapabilities);
-
-  let modernNegotiated = false;
-  const activeListeners = new Set<symbol>();
-  const MAX_LISTEN_STREAMS = 32;
-  const LISTEN_ACK_TIMEOUT_MS = 10_000;
-  const origConnect = server.server.connect.bind(server.server);
-  server.server.connect = async (transport) => {
-    modernNegotiated = false;
-    const origSend = transport.send.bind(transport);
-    transport.send = async (message, options) => {
-      if (
-        modernNegotiated &&
-        typeof message === "object" &&
-        message !== null &&
-        "result" in message &&
-        typeof message.result === "object" &&
-        message.result !== null &&
-        !("resultType" in message.result)
-      ) {
-        const res = message.result as Record<string, unknown>;
-        const isCatalogList =
-          "tools" in res ||
-          "resources" in res ||
-          "resourceTemplates" in res ||
-          "prompts" in res;
-        return origSend(
-          {
-            ...message,
-            result: {
-              resultType: "complete",
-              ...(isCatalogList
-                ? { ttlMs: 300_000, cacheScope: "private" }
-                : {}),
-              ...res,
-            },
-          },
-          options,
-        );
-      }
-      return origSend(message, options);
-    };
-    return origConnect(transport);
-  };
-
-  server.server.setRequestHandler(ServerDiscoverRequestSchema, async () => {
-    modernNegotiated = true;
-    const internal = server.server as unknown as {
-      _serverInfo?: { name: string; version: string; title?: string };
-      _instructions?: string;
-      _capabilities?: Record<string, unknown>;
-      getCapabilities?: () => Record<string, unknown>;
-    };
-    return {
-      resultType: "complete",
-      supportedVersions: ["2026-07-28"],
-      ttlMs: 3_600_000,
-      cacheScope: "private",
-      capabilities:
-        internal.getCapabilities?.() ?? internal._capabilities ?? {},
-      ...(internal._instructions
-        ? { instructions: internal._instructions }
-        : {}),
-      ...(internal._serverInfo
-        ? {
-            _meta: {
-              "io.modelcontextprotocol/serverInfo": internal._serverInfo,
-            },
-          }
-        : {}),
-    };
   });
-
   server.server.setRequestHandler(
-    SubscriptionsListenRequestSchema,
-    async (req, extra) => {
-      if (activeListeners.size >= MAX_LISTEN_STREAMS) {
-        throw new McpError(
-          ERROR_EVENT_RESOURCE_EXHAUSTED,
-          `Maximum concurrent subscription listeners reached (${MAX_LISTEN_STREAMS})`,
-        );
-      }
-      const token = Symbol("listen");
-      activeListeners.add(token);
-      const requested = req.params?.notifications ?? {};
-      const watchEventsListChanged =
-        hub.listChanged && requested.eventsListChanged === true;
-      const honored: Record<string, unknown> = watchEventsListChanged
-        ? { eventsListChanged: true }
-        : {};
-      const meta = { [META_SUBSCRIPTION_ID]: extra.requestId };
-      let unsubscribeListChanged: (() => void) | undefined;
-      try {
-        await new Promise<void>((resolveAck, rejectAck) => {
-          if (extra.signal.aborted) {
-            rejectAck(new Error("Subscription cancelled"));
-            return;
-          }
-          const onAbortAck = () => {
-            clearTimeout(timer);
-            rejectAck(new Error("Subscription cancelled"));
-          };
-          const timer = setTimeout(() => {
-            extra.signal.removeEventListener("abort", onAbortAck);
-            rejectAck(
-              new McpError(
-                ERROR_EVENT_RESOURCE_EXHAUSTED,
-                `Subscription acknowledgement timed out after ${LISTEN_ACK_TIMEOUT_MS}ms`,
-              ),
-            );
-          }, LISTEN_ACK_TIMEOUT_MS);
-          unrefTimer(timer as unknown as ReturnType<typeof setInterval>);
-          extra.signal.addEventListener("abort", onAbortAck, { once: true });
-          extra
-            .sendNotification({
-              method: "notifications/subscriptions/acknowledged",
-              params: { notifications: honored, _meta: meta },
-            } as never)
-            .then(
-              () => {
-                clearTimeout(timer);
-                extra.signal.removeEventListener("abort", onAbortAck);
-                resolveAck();
-              },
-              (err) => {
-                clearTimeout(timer);
-                extra.signal.removeEventListener("abort", onAbortAck);
-                rejectAck(err);
-              },
-            );
-        });
-
-        await new Promise<void>((resolve) => {
-          const done = () => {
-            extra.signal.removeEventListener("abort", done);
-            resolve();
-          };
-          if (extra.signal.aborted) {
-            resolve();
-            return;
-          }
-          if (watchEventsListChanged) {
-            unsubscribeListChanged = hub.onListChanged(() => {
-              void extra
-                .sendNotification({
-                  method: "notifications/events/list_changed",
-                  params: { _meta: meta },
-                } as never)
-                .catch(done);
-            });
-          }
-          extra.signal.addEventListener("abort", done, { once: true });
-        });
-      } catch {
-        if (extra.signal.aborted) {
-          return { resultType: "complete", _meta: meta };
-        }
-        throw new McpError(
-          ERROR_EVENT_RESOURCE_EXHAUSTED,
-          "Failed to acknowledge subscription listener",
-        );
-      } finally {
-        unsubscribeListChanged?.();
-        activeListeners.delete(token);
-      }
-      return { resultType: "complete", _meta: meta };
-    },
+    "events/list",
+    { params: EventsListParams },
+    (params) => hub.list(params?.cursor),
   );
-
-  server.server.setRequestHandler(EventsListRequestSchema, async (req) =>
-    hub.list(req.params?.cursor),
-  );
-
-  server.server.setRequestHandler(EventsPollRequestSchema, async (req) =>
-    hub.poll(req.params),
-  );
-
   server.server.setRequestHandler(
-    EventsStreamRequestSchema,
-    async (req, extra) =>
+    "events/poll",
+    { params: EventsPollParams },
+    (params) => hub.poll(params),
+  );
+  server.server.setRequestHandler(
+    "events/stream",
+    { params: EventsStreamParams },
+    async (params, ctx) =>
       hub.openStream(
-        req.params,
+        params,
         {
-          subscriptionId: extra.requestId,
-          send: async (method, params) => {
-            await extra.sendNotification({ method, params } as never);
+          subscriptionId: ctx.mcpReq.id,
+          send: async (method, notificationParams) => {
+            await ctx.mcpReq.notify({
+              method,
+              params: notificationParams,
+            });
           },
         },
-        extra.signal,
+        ctx.mcpReq.signal,
       ),
   );
 }

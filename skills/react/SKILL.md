@@ -7,6 +7,12 @@ description: React renderer for json-render that turns JSON specs into React com
 
 React renderer that converts JSON specs into React component trees.
 
+## Installation
+
+```bash
+npm install @json-render/react @json-render/core
+```
+
 ## Quick Start
 
 Import the registry from the catalog example below and wrap `Renderer` in `JSONUIProvider`.
