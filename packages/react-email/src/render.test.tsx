@@ -758,6 +758,26 @@ describe("className and Image href", () => {
     );
   });
 
+  it("drops unsafe Image sources instead of rendering them", async () => {
+    for (const src of [
+      "javascript:alert(1)",
+      "JAVASCRIPT:alert(1)",
+      " javascript:alert(1)",
+      "\u0000javascript:alert(1)",
+      "data:text/html,<script>alert(1)</script>",
+      "vbscript:msgbox(1)",
+    ]) {
+      const html = await renderToHtml(imageSpec({ src }));
+      expect(html).not.toContain("<img");
+      expect(html).not.toMatch(/javascript|vbscript|data:text/i);
+    }
+  });
+
+  it("keeps allowed Image sources", async () => {
+    const html = await renderToHtml(imageSpec({ src: "/images/logo.png" }));
+    expect(html).toContain('src="/images/logo.png"');
+  });
+
   it("drops unsafe hrefs on Link and Button", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const html = await renderToHtml(

@@ -1,3 +1,4 @@
+import { sanitizeUrl } from "@json-render/core";
 import type { Spec } from "@json-render/core";
 import type { ActionsElement, CardChild, CardElement } from "chat";
 import * as build from "./elements";
@@ -281,7 +282,7 @@ function toChild(key: string, elements: Record<string, Element>): CardChild {
     case "Divider":
       return build.divider();
     case "Image":
-      return build.image(p.url, p.alt);
+      return build.image(sanitizeUrl(p.url)!, p.alt);
     case "Fields":
       return build.fields(
         children().map((f) => build.field(f.props.label, f.props.value)),
@@ -360,12 +361,13 @@ function toChild(key: string, elements: Record<string, Element>): CardChild {
               dispatchAction: p.dispatchAction ?? undefined,
             });
           case "LinkButton": {
-            const id = derivedActionId(`link-${p.url}`, used);
+            const url = sanitizeUrl(p.url)!;
+            const id = derivedActionId(`link-${url}`, used);
             used.add(id);
             return build.linkButton({
               id,
               label: p.label,
-              url: p.url,
+              url,
               style: p.style ?? undefined,
               tooltip: p.tooltip ?? undefined,
               visibleTo: p.visibleTo ?? undefined,
@@ -396,7 +398,7 @@ const hasContent = (el: Element) =>
   Boolean(
     el.props.title ||
     el.props.subtitle ||
-    el.props.imageUrl ||
+    sanitizeUrl(el.props.imageUrl) ||
     el.children.length,
   );
 
@@ -431,6 +433,11 @@ function prune(elements: Record<string, Element>, rootKey: string) {
         target === undefined ||
         (accepts && !accepts.includes(target.type)) ||
         !visit(child)
+      )
+        return false;
+      if (
+        (target.type === "Image" && !sanitizeUrl(target.props.url)) ||
+        (target.type === "LinkButton" && !sanitizeUrl(target.props.url))
       )
         return false;
       if (target.type === "Select" || target.type === "RadioSelect") {
@@ -468,7 +475,7 @@ function buildCard(
   return build.card({
     title: root.props.title ?? undefined,
     subtitle: root.props.subtitle ?? undefined,
-    imageUrl: root.props.imageUrl ?? undefined,
+    imageUrl: sanitizeUrl(root.props.imageUrl) ?? undefined,
     children: keys.map((k) => toChild(k, elements)),
   });
 }

@@ -7,6 +7,7 @@ import {
   spring,
 } from "remotion";
 import type { ReactElement } from "react";
+import { sanitizeUrl } from "@json-render/core";
 import { ClipWrapper } from "./ClipWrapper";
 import type { Clip } from "./types";
 
@@ -73,6 +74,8 @@ export function ImageSlide({ clip }: { clip: Clip }): ReactElement {
     backgroundColor?: string;
   };
 
+  const safeSrc = sanitizeUrl(src);
+
   return (
     <ClipWrapper clip={clip}>
       <AbsoluteFill
@@ -83,9 +86,9 @@ export function ImageSlide({ clip }: { clip: Clip }): ReactElement {
           justifyContent: "center",
         }}
       >
-        {src ? (
+        {safeSrc ? (
           <img
-            src={src}
+            src={safeSrc}
             alt={alt}
             style={{
               width: "100%",

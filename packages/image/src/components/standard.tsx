@@ -1,4 +1,5 @@
 import React from "react";
+import { sanitizeUrl } from "@json-render/core";
 import type { ComponentRenderProps, ComponentRegistry } from "../types";
 import type { StandardComponentProps } from "../catalog";
 
@@ -204,10 +205,23 @@ function ImageComponent({
   element,
 }: ComponentRenderProps<StandardComponentProps<"Image">>) {
   const p = element.props;
+  const src = sanitizeUrl(p.src);
+
+  if (!src) {
+    return (
+      <div
+        style={cleanStyle({
+          display: "flex",
+          width: p.width,
+          height: p.height,
+        })}
+      />
+    );
+  }
 
   return (
     <img
-      src={p.src}
+      src={src}
       width={p.width ?? undefined}
       height={p.height ?? undefined}
       style={cleanStyle({

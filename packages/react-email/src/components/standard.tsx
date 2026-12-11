@@ -19,6 +19,7 @@ import {
 import type { ComponentRenderProps } from "../renderer";
 import type { ComponentRegistry } from "../renderer";
 import type { StandardComponentProps } from "../catalog";
+import { sanitizeUrl } from "@json-render/core";
 import { sanitizeHref } from "../href";
 
 /**
@@ -175,9 +176,12 @@ function ImageComponent({
 }: ComponentRenderProps<StandardComponentProps<"Image">>) {
   const p = element.props;
 
+  const src = sanitizeUrl(p.src);
+  if (!src) return null;
+
   const img = (
     <EmailImg
-      src={p.src}
+      src={src}
       alt={p.alt ?? undefined}
       width={p.width ?? undefined}
       height={p.height ?? undefined}
