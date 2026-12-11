@@ -349,6 +349,25 @@ function matchesStringFormat(format: string, value: string): boolean {
   }
 }
 
+/** JSON Schema counts string lengths in Unicode code points, not UTF-16 units. */
+function codePointLength(value: string): number {
+  let count = 0;
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (
+      code >= 0xd800 &&
+      code <= 0xdbff &&
+      i + 1 < value.length &&
+      value.charCodeAt(i + 1) >= 0xdc00 &&
+      value.charCodeAt(i + 1) <= 0xdfff
+    ) {
+      i += 1;
+    }
+    count += 1;
+  }
+  return count;
+}
+
 const MESSAGE_ESCAPES: Record<string, string> = {
   "&": "&amp;",
   "<": "&lt;",
@@ -538,12 +557,17 @@ export function validateFlatElicitationSchema(
             issues.push(
               `${at}.default must match one of the option values when the field has enum or oneOf`,
             );
-          if (isNonNegativeInteger(minLength) && fallback.length < minLength)
+          const fallbackLength =
+            isNonNegativeInteger(minLength) ||
+            (isNonNegativeInteger(maxLength) && maxLength >= 1)
+              ? codePointLength(fallback)
+              : 0;
+          if (isNonNegativeInteger(minLength) && fallbackLength < minLength)
             issues.push(`${at}.default is shorter than minLength`);
           if (
             isNonNegativeInteger(maxLength) &&
             maxLength >= 1 &&
-            fallback.length > maxLength
+            fallbackLength > maxLength
           )
             issues.push(`${at}.default is longer than maxLength`);
           if (
@@ -641,19 +665,26 @@ function compileUrlElicitation(
       `declineActionId ${JSON.stringify(declineActionId)} is reserved by Teams; choose another id`,
     ]);
 
+  const hasMessage = request.message.trim().length > 0;
   const spec: Spec = {
     root: "card",
     elements: {
       card: {
         type: "Card",
         props: {},
-        children: ["message", "origin", "actions"],
+        children: hasMessage
+          ? ["message", "origin", "actions"]
+          : ["origin", "actions"],
       },
-      message: {
-        type: "Text",
-        props: { content: escapeMessage(request.message) },
-        children: [],
-      },
+      ...(hasMessage
+        ? {
+            message: {
+              type: "Text",
+              props: { content: escapeMessage(request.message) },
+              children: [],
+            },
+          }
+        : {}),
       origin: {
         type: "Text",
         props: { content: escapeMessage(parsed.origin), style: "muted" },
@@ -746,7 +777,13 @@ function inputElement(
       type,
       props: {
         ...base,
-        options,
+        options:
+          type === "RadioSelect"
+            ? options.map((option) => ({
+                ...option,
+                label: escapeMessage(option.label),
+              }))
+            : options,
         ...(schema.default === undefined
           ? {}
           : { initialOption: schema.default }),
@@ -924,24 +961,34 @@ export function validateElicitationSubmission(
       return;
     }
     const raw = submitted as string | undefined;
-    if (raw === undefined || raw.trim() === "") {
+    if (raw === undefined) {
       if (required.has(property)) fail(inputId, `${label} is required`);
       return;
     }
 
     const declaredMaxLength =
       schema.type === "string" ? schema.maxLength : undefined;
-    const cap = declaredMaxLength ?? MAX_SUBMITTED_STRING;
-    if (raw.length > cap) {
+    // Fast UTF-16 unit guard before trimming, counting code points, or parsing:
+    // every code point takes at most two UTF-16 code units.
+    const unitCap =
+      declaredMaxLength !== undefined
+        ? Math.min(declaredMaxLength * 2, MAX_SUBMITTED_STRING * 2)
+        : MAX_SUBMITTED_STRING;
+    if (raw.length > unitCap) {
       fail(
         inputId,
         submissionError(
           label,
           declaredMaxLength !== undefined
-            ? `must be at most ${cap} characters`
+            ? `must be at most ${declaredMaxLength} characters`
             : "is too long",
         ),
       );
+      return;
+    }
+
+    if (raw.trim() === "") {
+      if (required.has(property)) fail(inputId, `${label} is required`);
       return;
     }
 
@@ -1007,7 +1054,11 @@ export function validateElicitationSubmission(
       }
     }
 
-    if (schema.minLength !== undefined && raw.length < schema.minLength) {
+    const charLength =
+      schema.minLength !== undefined || schema.maxLength !== undefined
+        ? codePointLength(raw)
+        : 0;
+    if (schema.minLength !== undefined && charLength < schema.minLength) {
       fail(
         inputId,
         submissionError(
@@ -1017,7 +1068,7 @@ export function validateElicitationSubmission(
       );
       return;
     }
-    if (schema.maxLength !== undefined && raw.length > schema.maxLength) {
+    if (schema.maxLength !== undefined && charLength > schema.maxLength) {
       fail(
         inputId,
         submissionError(

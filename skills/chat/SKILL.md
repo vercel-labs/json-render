@@ -124,15 +124,17 @@ import {
   validateElicitationSubmission,
 } from "@json-render/chat/mcp";
 
+const callbackId = "mcp_elicit";
+const key = `${callbackId}:${event.user.userId}`;
 const compiled = elicitationToModal(request, {
-  callbackId: "mcp_elicit",
-  privateMetadata: sessionId,
+  callbackId,
+  privateMetadata: key,
 });
 
 if (compiled.kind === "card") {
   await thread.post(compiled.card);
 } else {
-  await store.set(`elicitation:${sessionId}`, {
+  await store.set(`elicitation:${key}`, {
     request,
     fieldMap: compiled.fieldMap,
   });

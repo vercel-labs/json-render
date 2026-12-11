@@ -40,7 +40,7 @@ const formRequest = {
 
 const urlRequest = {
   mode: "url",
-  message: "",
+  message: "Authorize access",
   url: "https://example.com/authorize",
   elicitationId: "elic-1",
 };
@@ -66,6 +66,7 @@ const modalThrow = (bridge: BridgeModule) =>
 const cardThrow = (bridge: BridgeModule) =>
   bridge.elicitationToModal(urlRequest, {
     callbackId: "mcp_elicit",
+    declineActionId: "d".repeat(256),
   });
 
 describe.skipIf(!built)("built dist error identity", () => {

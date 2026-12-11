@@ -1481,3 +1481,184 @@ describe("MCP v2 type compatibility", () => {
     ).toThrow(ElicitationError);
   });
 });
+
+describe("review regressions", () => {
+  const makeForm = (
+    properties: Record<string, McpPrimitiveSchema>,
+    required?: string[],
+  ): McpElicitationFormRequest => ({
+    mode: "form",
+    message: "Fill details",
+    requestedSchema: { type: "object", properties, required },
+  });
+
+  const makeUrl = (message: string): McpElicitationRequest => ({
+    mode: "url",
+    message,
+    url: "https://example.com/authorize",
+    elicitationId: "elic-empty-msg",
+  });
+
+  it("counts minLength and maxLength in Unicode code points for defaults and submissions", () => {
+    const maxOne = makeForm(
+      {
+        reaction: {
+          type: "string",
+          title: "Reaction",
+          maxLength: 1,
+          default: "😀",
+        },
+      },
+      ["reaction"],
+    );
+    expect(() =>
+      elicitationToModal(maxOne, { callbackId: "mcp_elicit" }),
+    ).not.toThrow();
+    expect(validateElicitationSubmission(maxOne, { f_0: "😀" })).toEqual({
+      ok: true,
+      result: { action: "accept", content: { reaction: "😀" } },
+    });
+    expect(validateElicitationSubmission(maxOne, { f_0: "😀😀" })).toEqual({
+      ok: false,
+      errors: { f_0: "Reaction must be at most 1 characters" },
+    });
+
+    const minTwo = makeForm(
+      {
+        pair: {
+          type: "string",
+          title: "Pair",
+          minLength: 2,
+          maxLength: 2,
+        },
+      },
+      ["pair"],
+    );
+    expect(validateElicitationSubmission(minTwo, { f_0: "😀" })).toEqual({
+      ok: false,
+      errors: { f_0: "Pair must be at least 2 characters" },
+    });
+    expect(validateElicitationSubmission(minTwo, { f_0: "😀😀" })).toEqual({
+      ok: true,
+      result: { action: "accept", content: { pair: "😀😀" } },
+    });
+
+    const badDefault = makeForm({
+      pair: { type: "string", minLength: 2, default: "😀" },
+    });
+    expect(() =>
+      elicitationToModal(badDefault, { callbackId: "mcp_elicit" }),
+    ).toThrow(/shorter than minLength/);
+  });
+
+  it("allows an empty or whitespace URL-mode message by omitting the message block", () => {
+    for (const message of ["", "   "]) {
+      const compiled = elicitationToModal(makeUrl(message), {
+        callbackId: "mcp_elicit_url",
+      });
+      expect(compiled.kind).toBe("card");
+      if (compiled.kind !== "card") throw new Error("expected a card");
+      expect(compiled.card.children.map((child) => child.type)).toEqual([
+        "text",
+        "actions",
+      ]);
+      expect(
+        cardToSlackBlocks(compiled.card as never).map((b) => b.type),
+      ).toEqual(["context", "actions"]);
+      const teams = cardToAdaptiveCard(compiled.card as never) as {
+        type: string;
+      };
+      expect(teams.type).toBe("AdaptiveCard");
+    }
+  });
+
+  it("escapes mrkdwn and markdown links in RadioSelect option labels across oneOf, enumNames, and fallback enum values", async () => {
+    const request = makeForm(
+      {
+        byOneOf: {
+          type: "string",
+          title: "OneOf",
+          oneOf: [
+            {
+              const: "safe",
+              title: "Click <https://phish.example|here> <!channel>",
+            },
+            { const: "alt", title: "[Link](https://phish.example)" },
+          ],
+          default: "safe",
+        },
+        byEnumNames: {
+          type: "string",
+          title: "EnumNames",
+          enum: ["a", "b"],
+          enumNames: ["<https://phish.example|Verify>", "Normal & fine"],
+          default: "a",
+        },
+        byFallback: {
+          type: "string",
+          title: "Fallback",
+          enum: ["<https://phish.example|Raw>", "ok"],
+          default: "<https://phish.example|Raw>",
+        },
+      },
+      ["byOneOf", "byEnumNames", "byFallback"],
+    );
+
+    const compiled = elicitationToModal(request, { callbackId: "mcp_elicit" });
+    if (compiled.kind !== "modal") throw new Error("expected a modal");
+
+    const view = await openSlackView(compiled.modal);
+    const blocks = view.blocks as Array<{
+      block_id: string;
+      element: { options: Array<{ text: { text: string }; value: string }> };
+    }>;
+
+    const oneOfOpts = blocks.find((b) => b.block_id === "f_0")!.element.options;
+    expect(oneOfOpts[0]).toMatchObject({
+      value: "safe",
+      text: {
+        text: "Click &lt;https://phish.example|here&gt; &lt;!channel&gt;",
+      },
+    });
+    expect(oneOfOpts[1]).toMatchObject({
+      value: "alt",
+      text: { text: "&#91;Link&#93;(https://phish.example)" },
+    });
+
+    const enumNameOpts = blocks.find((b) => b.block_id === "f_1")!.element
+      .options;
+    expect(enumNameOpts[0]).toMatchObject({
+      value: "a",
+      text: { text: "&lt;https://phish.example|Verify&gt;" },
+    });
+    expect(enumNameOpts[1]).toMatchObject({
+      value: "b",
+      text: { text: "Normal &amp; fine" },
+    });
+
+    const fallbackOpts = blocks.find((b) => b.block_id === "f_2")!.element
+      .options;
+    expect(fallbackOpts[0]).toMatchObject({
+      value: "<https://phish.example|Raw>",
+      text: { text: "&lt;https://phish.example|Raw&gt;" },
+    });
+
+    expect(
+      validateElicitationSubmission(request, {
+        f_0: "safe",
+        f_1: "a",
+        f_2: "<https://phish.example|Raw>",
+      }),
+    ).toEqual({
+      ok: true,
+      result: {
+        action: "accept",
+        content: {
+          byOneOf: "safe",
+          byEnumNames: "a",
+          byFallback: "<https://phish.example|Raw>",
+        },
+      },
+    });
+  });
+});
