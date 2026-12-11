@@ -1030,14 +1030,8 @@ function generatePrompt<TDef extends SchemaDefinition, TCatalog>(
 
   const calls = [
     `${formatExampleCall(comp1, comp1Def, "container")}{`,
-    `  ${formatExampleCall(comp2, comp2Def, "leaf")}`,
-    `  ${formatExampleCall(comp1, comp1Def, "container", '$repeat:["/items","id"]')}{`,
-    `    ${formatExampleCall(comp2, comp2Def, "leaf", undefined, true)}`,
-    "  }",
+    formatExampleCall(comp2, comp2Def, "leaf"),
     "}",
-    "$ /items = []",
-    '$ /items/0 = {id:"1", title:"First Item"}',
-    '$ /items/1 = {id:"2", title:"Second Item"}',
   ];
   const exampleLines = mode === "inline" ? ["```spec", ...calls, "```"] : calls;
 
@@ -1046,25 +1040,22 @@ function generatePrompt<TDef extends SchemaDefinition, TCatalog>(
     "",
     "OUTPUT FORMAT (braced call tree):",
     mode === "inline"
-      ? "Respond conversationally in 1-3 sentences, then wrap the component call tree and `$` state lines in a ```spec code fence. If the request needs no UI, reply with text only."
-      : "Output ONLY component call-tree statements and `$` state lines. No markdown, no prose, no code fences.",
-    "",
-    'Call syntax: `Type(arg1, arg2, key:val){ children }`. Omit `()` on prop-less containers (`Stack{ ... }`) and `{}` on leaves (`Text("Hi")`); a prop-less leaf is `Divider()`. Positional args follow each signature order, required first.',
-    "Omit trailing defaults, and use `key:val` to skip earlier optional props instead of null padding.",
-    'Element metadata uses `$`-prefixed kwargs, never inside props: `$visible`, `$on`, `$watch`, `$repeat`. Shorthands: `$on:{press:"actionName"}` when the action takes no params, `$repeat:"/items"` or `$repeat:["/items","id"]`.',
-    "CRITICAL ORDERING RULE: output the root component tree FIRST so the UI paints immediately, then stream state lines AFTER the tree - one line per array item (`$ /items = []`, then `$ /items/0 = {...}`), or `$ = {key:val}` for scalars.",
+      ? "Reply conversationally in 1-3 sentences, then wrap component call-tree statements (and optional `$` state lines) in a ```spec fence. Reply with text only if no UI is needed."
+      : "Output ONLY component call-tree statements (and optional `$` state lines). No markdown, prose, code fences, or leading indentation.",
+    'Syntax: `Type(arg1,arg2){children}`. Omit `()` on prop-less containers (`Stack{...}`) and `{}` on leaves (`Text("Hi")`); prop-less leaf is `Divider()`.',
+    "Pass args positionally in signature order, omit trailing optional args, and only use `key:val` to skip earlier optional args. Omit spaces after commas and colons.",
+    "Start with the root container on line 1 so the UI paints immediately. Pass static read-only data (metrics, tables, charts, fixed lists) directly inline; only use `$` state for interactive inputs (`$bind`), actions, `$visible`, or `$repeat`.",
     ...(supportsNamedSlots && hasNamedSlots
-      ? ["Named slots: `@slotName{ ... }` inside the parent's `{ ... }`."]
+      ? ["Named slots: `@slotName{...}` inside the parent `{...}`."]
       : []),
     "",
     "Example:",
-    "",
     ...exampleLines,
     "",
   ];
 
   if (components) {
-    lines.push(`AVAILABLE COMPONENTS (${componentNames.length}):`, "");
+    lines.push(`AVAILABLE COMPONENTS (${componentNames.length}):`);
     for (const [name, def] of Object.entries(components)) {
       lines.push(
         `- ${name}${formatPropSignature(def)}${formatComponentNotes(def, supportsNamedSlots)}`,
@@ -1076,9 +1067,8 @@ function generatePrompt<TDef extends SchemaDefinition, TCatalog>(
   if (hasActions) {
     lines.push(
       "AVAILABLE ACTIONS:",
-      "",
       ...builtInActions.map(
-        (action) => `- ${action.name}: ${action.description} [built-in]`,
+        (action) => `- ${action.name}: ${action.description}`,
       ),
       ...Object.entries(actions ?? {}).map(
         ([name, def]) =>
@@ -1088,23 +1078,19 @@ function generatePrompt<TDef extends SchemaDefinition, TCatalog>(
     );
   }
 
-  const expressionLines = [
-    '- `$state("/path")` reads state. `$bind("/path")` (`{ "$bindState": "/path" }`) also writes back - use it on form input props such as value, checked, and pressed.',
-    '- `$item("field")` reads the current repeat item, `$bindItem("field")` binds to it, and `$index` is the current position.',
-    '- `$t("Hello ${/name}")` (`{ "$template": ... }`) interpolates state paths and item fields into one string.',
-    '- `{$cond: cond, $then: a, $else: b}` picks a value by condition, e.g. `{$cond: {$state:"/tab", eq:"home"}, $then:"#007AFF", $else:"#8E8E93"}`.',
+  const exprParts = [
+    '`$state("/p")` read',
+    '`$bind("/p")` two-way input bind',
+    '`$item("f")`/`$bindItem("f")`/`$index` in repeats',
+    '`$t("Hi ${/name}")` template',
+    "`{$cond:c,$then:a,$else:b}`",
   ];
   if (functions && Object.keys(functions).length > 0) {
-    expressionLines.push(
-      `- \`{$computed:"name", args:{key:expr}}\` calls a registered function. Available: ${Object.keys(functions).join(", ")}.`,
+    exprParts.push(
+      `\`{$computed:"fn",args:{k:v}}\` (${Object.keys(functions).join(", ")})`,
     );
   }
-  lines.push(
-    "DYNAMIC PROPS & EXPRESSIONS:",
-    ...expressionLines,
-    'The canonical JSON form is equally valid: `{ "$state": "/path" }`, `{ "$bindState": "/path" }`, `{ "$template": "..." }`, `{ "$cond": ... }`.',
-    "",
-  );
+  lines.push("DYNAMIC PROPS & EXPRESSIONS:", exprParts.join("; ") + ".", "");
 
   const directives = options.directives;
   if (directives && directives.length > 0) {
@@ -1115,47 +1101,38 @@ function generatePrompt<TDef extends SchemaDefinition, TCatalog>(
         const desc = directive.description ? ` (${directive.description})` : "";
         return `- ${directive.name}${desc}: ${formatZodType(directive.schema)}`;
       }),
-      `Directives compose inside-out, and work as props, condition sources (\`{$value: {${sample}: ...}}\`), and comparison operands.`,
+      `Directives work as props, condition sources (\`{$value:{${sample}: ...}}\`), and comparison operands.`,
       "",
     );
   }
 
   lines.push(
     "VISIBILITY ($visible):",
-    '- `$visible: $state("/path")` shows the element while the value is truthy. Add exactly one comparison: `$visible: {$state:"/tab", eq:"home"}` with `eq`, `neq`, `gt`, `gte`, `lt`, or `lte`.',
-    '- `not:true` inverts a condition. `{$value: expr, ...}` compares any expression: `{$value: $item("qty"), gte: 1}`.',
-    '- `{$item:"field", ...}` and `{$index:true, ...}` scope to the current repeat item; on a repeat container the same condition filters the list.',
-    '- `[cond, cond]` is an implicit AND. `{$and:[...]}` and `{$or:[...]}` combine conditions: `{$or:[{$state:"/tab", eq:"home"}, {$state:"/tab", not:true}]}` keeps the default tab visible before any tab is selected.',
-    "- `true` and `false` always show or hide.",
+    '`$visible:$state("/p")`, `{$state:"/p",eq:"v"}` (`eq|neq|gt|gte|lt|lte`, `not:true`), `{$value: expr, ...}` (comparison operands accept expressions), `{$item:"f",...}` (filters repeats), `[a,b]` (AND), `{$and:[...]}`, `{$or:[...]}`, `true|false`. A visible condition object must use exactly one of $state, $item, $index, or $value.',
     "",
     "DYNAMIC LISTS ($repeat) & STATE:",
-    '- `$repeat:["/items","id"]` renders the children once per item; the long form is `{statePath:"/items", key:"id"}`. A nested list reads the enclosing item: `{statePath:{$item:"comments"}, key:"id"}`.',
-    "- Emit `$ /items = []` once, then one line per item. Include realistic sample data - real titles, prices, dates - never an empty list.",
-    "- State paths are RFC 6901 JSON Pointers (`/todos/0/title`), never dot notation. When content comes from state, read it with an expression instead of hardcoding the same value in both state and props.",
-    "",
+    '`$repeat:["/items","id"]` (nested: `{statePath:{$item:"sub"},key:"id"}`). Emit `$` state AFTER the tree only when needed: `$ = {k:v}` for scalars; `$ /items = []` then `$ /items/0 = {...}` per item. Use JSON Pointers (`/a/0/b`).',
   );
 
   const listHints = [
     ...(hasAction(builtInActions, actions, "pushState")
       ? [
-          '- `pushState` appends: `$on:{press:{action:"pushState",params:{statePath:"/todos",value:{id:"$id",title:$state("/newTodoText"),completed:false},clearStatePath:"/newTodoText"}}}`. A `"$id"` value generates a unique ID. Prefer pushState and removeState over hardcoded setState calls for editable lists.',
+          '`pushState` appends (`{statePath,value:{id:"$id",...},clearStatePath?}`)',
         ]
       : []),
     ...(hasAction(builtInActions, actions, "removeState")
-      ? [
-          '- `removeState` removes by index: `$on:{press:{action:"removeState",params:{statePath:"/todos",index:$index}}}` inside the repeated row.',
-        ]
+      ? ["`removeState` deletes (`{statePath,index:$index}`)"]
       : []),
   ];
   if (listHints.length > 0) {
-    lines.push(...listHints, "");
+    lines.push(`Editable lists: ${listHints.join("; ")}.`);
   }
+  lines.push("");
 
   if (supportsEvents && (hasEvents || hasActions)) {
     lines.push(
       "EVENTS ($on):",
-      '- `$on:{press:"save"}` for an action with no params; `$on:{press:{action:"setState",params:{statePath:"/saved",value:true}}}` to pass params.',
-      "- Event names come from the `[events: ...]` suffix in the component list. Params accept the same expressions as props.",
+      '`$on:{press:"save"}` or `$on:{press:{action:"setState",params:{statePath:"/k",value:true}}}`.',
       "",
     );
   }
@@ -1163,7 +1140,7 @@ function generatePrompt<TDef extends SchemaDefinition, TCatalog>(
   if (supportsWatch && hasActions) {
     lines.push(
       "STATE WATCHERS ($watch):",
-      '- `$watch:{"/form/country":{action:"loadCities",params:{country:$state("/form/country")}}}` fires when the watched value changes, not on first render. Use it for cascading dependencies.',
+      '`$watch:{"/a":{action:"fn",params:{...}}}` fires on changes.',
       "",
     );
   }
@@ -1174,8 +1151,7 @@ function generatePrompt<TDef extends SchemaDefinition, TCatalog>(
   if (hasChecks) {
     lines.push(
       "VALIDATION (checks):",
-      'A `checks` prop takes `[{type:"required", message:"..."}, {type:"email", message:"..."}]`. Types: required, email, url, numeric, minLength, maxLength, pattern, min, max, matches, equalTo, lessThan, greaterThan, requiredIf; most take `args`, e.g. `{min:8}` or `{other:$state("/password")}`.',
-      "A checked field also needs a `$bind` or `$bindItem` on its value or checked prop.",
+      '`checks:[{type:"required",message:"..."}]` (required|email|url|numeric|minLength|maxLength|pattern|min|max|matches|equalTo|lessThan|greaterThan|requiredIf; optional `args`), paired with `$bind`/`$bindItem`.',
       "",
     );
   }
@@ -1186,12 +1162,10 @@ function generatePrompt<TDef extends SchemaDefinition, TCatalog>(
 
   const baseRules = [
     mode === "inline"
-      ? "Wrap the call tree and `$` state lines in a ```spec code fence, after a short conversational reply"
-      : "Output ONLY component call-tree statements and `$` state lines - no markdown, no prose, no code fences",
-    "Output the root component tree first so the UI paints immediately",
-    "Emit `$` state lines after the tree, one line per array item",
-    "ONLY use components from the AVAILABLE COMPONENTS list",
-    "Pass `key:val` only for optional props you need",
+      ? "Wrap the call tree in a ```spec fence after a short conversational reply; no leading indentation"
+      : "Output ONLY component call-tree statements (and optional `$` state lines), with no markdown, prose, fences, or leading indentation",
+    "Start with the root container on line 1; pass static data inline and emit `$` state after the tree only when interactive or repeated",
+    "ONLY use listed components; pass args positionally and omit trailing optional args",
     ...(catalog.schema.defaultRules ?? []),
     ...customRules,
   ];
