@@ -1,6 +1,7 @@
 import {
   defineSchema,
   type Catalog,
+  type InferSpec,
   type Schema,
   type SchemaType,
 } from "@json-render/core";
@@ -226,9 +227,9 @@ export type ReactSchema = typeof schema;
  * Infer the spec type from a catalog
  */
 export type ReactSpec<TCatalog> = typeof schema extends {
-  createCatalog: (catalog: TCatalog) => { _specType: infer S };
+  createCatalog: (catalog: TCatalog) => { _specType: unknown };
 }
-  ? S
+  ? InferSpec<typeof schema.definition, TCatalog>
   : never;
 
 // Backward compatibility aliases
