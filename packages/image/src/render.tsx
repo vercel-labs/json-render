@@ -78,6 +78,7 @@ function renderElement(
     element.props as Record<string, unknown>,
     ctx,
   );
+  chargeResolvedValue(resolvedProps, textBudget);
   const resolvedElement: UIElement = { ...element, props: resolvedProps };
 
   const Component = registry[resolvedElement.type];

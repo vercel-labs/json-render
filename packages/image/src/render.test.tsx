@@ -117,6 +117,27 @@ describe("renderToSvg", () => {
     await expect(renderToSvg(spec)).rejects.toThrow(/entry budget/);
   });
 
+  it("charges state-backed text on every reference", async () => {
+    const spec: Spec = {
+      root: "frame",
+      state: { big: "x".repeat(1024 * 1024) },
+      elements: {
+        frame: {
+          type: "Frame",
+          props: { width: 400, height: 200, backgroundColor: "#ffffff" },
+          children: Array.from({ length: 9 }, () => "text"),
+        },
+        text: {
+          type: "Text",
+          props: { text: { $state: "/big" } },
+          children: [],
+        },
+      },
+    };
+
+    await expect(renderToSvg(spec)).rejects.toThrow(/character budget/);
+  });
+
   it("resolves dynamic Frame dimensions from state", async () => {
     const spec: Spec = {
       root: "frame",
