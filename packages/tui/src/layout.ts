@@ -13,7 +13,7 @@ import {
   type Styles,
   type Theme,
 } from "tui";
-import type { ActionBinding } from "@json-render/core";
+import { sanitizeTerminalUrl, type ActionBinding } from "@json-render/core";
 /** Resolved element data ready for immediate-mode TUI layout and rendering. */
 export interface ResolvedNode {
   readonly key: string;
@@ -111,7 +111,10 @@ export function resolveStyle(
   if (typeof props.underline === "boolean") style.underline = props.underline;
   if (typeof props.strikethrough === "boolean")
     style.strikethrough = props.strikethrough;
-  if (typeof props.link === "string") style.link = props.link;
+  if (typeof props.link === "string") {
+    const link = sanitizeTerminalUrl(props.link);
+    if (link !== undefined) style.link = link;
+  }
   const tone = typeof props.tone === "string" ? props.tone : undefined;
   const toneStyle = tone
     ? (frame.theme as unknown as Record<string, StyleInput>)[tone]
