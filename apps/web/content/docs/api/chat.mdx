@@ -43,9 +43,51 @@ The root element is a `Card`. Every component maps to a Chat SDK card element.
     <tr><td><code>Chart</code></td><td><code>chart</code>, as a pie, bar, line, or area chart</td></tr>
     <tr><td><code>Divider</code></td><td><code>divider</code></td></tr>
     <tr><td><code>Image</code></td><td><code>image</code></td></tr>
-    <tr><td><code>Actions</code>, <code>Button</code>, and <code>LinkButton</code></td><td><code>actions</code>, <code>button</code>, and <code>link-button</code></td></tr>
+    <tr><td><code>Actions</code>, <code>Button</code>, <code>LinkButton</code>, <code>Select</code>, and <code>RadioSelect</code></td><td><code>actions</code>, <code>button</code>, <code>link-button</code>, <code>select</code>, and <code>radio_select</code></td></tr>
   </tbody>
 </table>
+
+`Button` accepts `actionType`, `disabled`, `tooltip`, and `visibleTo`. `LinkButton` accepts `style`, `tooltip`, and `visibleTo`. `Select` and `RadioSelect` take `id`, `label`, `options`, `initialOption`, `optional`, and `dispatchAction`; `Select` also takes `placeholder`. Option values must be unique, and `initialOption` must match one of them.
+
+`visibleTo` hides a control from other people in Slack only. It is not server-side authorization, and other adapters show the control to everyone. `actionType: "modal"` tells adapters that a click opens a dialog; your `onAction` handler still calls `openModal` with the modal spec.
+
+Specs never carry `callbackUrl`. Chat SDK POSTs interaction and form payloads to that URL before your handlers run, so a model-authored URL is an SSRF and data-exfiltration risk. Attach trusted webhook URLs to the returned `CardElement` or `ModalElement` in application code after validation.
+
+`Select` and `RadioSelect` ids must be unique across the whole card, because Teams merges every card input into one payload. They also cannot use the ids Teams reserves: `actionId`, `msteams`, and `value`.
+
+## modalSchema
+
+The schema for modal specs. A modal is a form dialog, and its root element is a `Modal`.
+
+```typescript
+import { defineCatalog } from "@json-render/core";
+import { modalSchema, modalComponentDefinitions } from "@json-render/chat";
+
+const modalCatalog = defineCatalog(modalSchema, {
+  components: modalComponentDefinitions,
+});
+```
+
+A `Modal` holds inputs, text, and fields. Every component maps to a Chat SDK modal element.
+
+<table>
+  <thead>
+    <tr>
+      <th>Component</th>
+      <th>Chat SDK element</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr><td><code>Modal</code></td><td><code>modal</code>, the dialog itself</td></tr>
+    <tr><td><code>Text</code></td><td><code>text</code>, with markdown content</td></tr>
+    <tr><td><code>Fields</code> and <code>Field</code></td><td><code>fields</code> and <code>field</code></td></tr>
+    <tr><td><code>TextInput</code> and <code>DateInput</code></td><td><code>text_input</code> and <code>date_input</code></td></tr>
+    <tr><td><code>NumberInput</code></td><td><code>number_input</code>, integers unless <code>decimal</code> is true</td></tr>
+    <tr><td><code>Select</code> and <code>RadioSelect</code></td><td><code>select</code> and <code>radio_select</code></td></tr>
+  </tbody>
+</table>
+
+Input ids must be unique across the whole modal, at most 255 characters, and must not use the ids Teams reserves (`__callbackId`, `__contextId`, `msteams`). The submitted form arrives keyed by id. `DateInput` values use `YYYY-MM-DD`, and a `NumberInput` `initialValue` must stay within `min` and `max`. An integer `NumberInput` also needs at least one integer between `min` and `max`.
 
 ## streamCard
 
@@ -112,13 +154,55 @@ await thread.post(toCard(spec));
 
 `toPartialCard(spec)` returns a best-effort card for a spec that is still streaming. It keeps the elements whose props validate and returns `null` until the root `Card` exists.
 
+## toModal
+
+Convert a complete modal spec to a `ModalElement`. Open it with Chat SDK's `openModal`.
+
+```typescript
+import { createSpecStreamCompiler, type Spec } from "@json-render/core";
+import { toModal } from "@json-render/chat";
+
+chat.onSlashCommand("/edit", async (event) => {
+  const result = streamText({
+    model: "anthropic/claude-haiku-4.5",
+    system: modalCatalog.prompt(),
+    prompt: event.text,
+  });
+  const compiler = createSpecStreamCompiler<Spec>();
+  for await (const chunk of result.textStream) compiler.push(chunk);
+  await event.openModal(toModal(compiler.getResult()));
+});
+```
+
+`toModal` resolves state expressions and `repeat`, drops `Fields` left empty, and throws `ModalSpecError` with one issue per problem. Attach trusted webhook URLs to the returned `ModalElement` in application code; specs cannot set `callbackUrl`. Pass `limits` to reject a modal that a platform would truncate.
+
+<table>
+  <thead>
+    <tr>
+      <th>Limit</th>
+      <th>Description</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr><td><code>title</code></td><td>Characters in the modal title</td></tr>
+    <tr><td><code>submitLabel</code></td><td>Characters in the submit button label</td></tr>
+    <tr><td><code>closeLabel</code></td><td>Characters in the close button label</td></tr>
+    <tr><td><code>privateMetadata</code></td><td>Characters in private metadata</td></tr>
+    <tr><td><code>inputs</code></td><td>Text, date, and number inputs in the modal</td></tr>
+    <tr><td><code>fields</code></td><td>Fields per <code>Fields</code> element</td></tr>
+    <tr><td><code>blocks</code></td><td>Top-level blocks the modal renders, for example Slack's 100</td></tr>
+    <tr><td><code>selectOptions</code></td><td>Options per <code>Select</code></td></tr>
+    <tr><td><code>radioOptions</code></td><td>Options per <code>RadioSelect</code></td></tr>
+  </tbody>
+</table>
+
 ## State and repeat
 
-Specs can read from `spec.state`. `toCard` resolves `$state`, `$item`, `$index`, and `$template` expressions, drops elements whose `visible` condition is false, and renders the children of an element with `repeat` once per item. A `Table` with `repeat` uses its rows as a template, with one copy per item. A `Table` whose `rows` resolve to objects matches each header to the key with the same name.
+Specs can read from `spec.state`. `toCard` and `toModal` resolve `$state`, `$item`, `$index`, and `$template` expressions, drop elements whose `visible` condition is false, and render the children of an element with `repeat` once per item. A `Table` with `repeat` uses its rows as a template, with one copy per item. A `Table` whose `rows` resolve to objects matches each header to the key with the same name.
 
 A `Fields`, `Actions`, or `Section` left without children, for example after a `repeat` over an empty array, is omitted, since platforms reject empty groups. A posted message has no inputs, so `$bindState` and `$bindItem` have no effect.
 
-Expansion stops at `maxElements`, which defaults to 1000 elements and table rows, so nested repeats over state cannot grow without bound. `toCard` throws `CardSpecError` when a spec goes past it, and `toPartialCard` keeps what was expanded so far.
+Expansion stops at `maxElements`, which defaults to 1000 elements and table rows, so nested repeats over state cannot grow without bound. Table rows count whether they are literal or resolved from state. `maxElements` must be a positive safe integer, `toCard` throws `CardSpecError` when a spec goes past the budget, and `toPartialCard` keeps what was expanded so far.
 
 ## Validation and limits
 
@@ -133,6 +217,8 @@ try {
   if (error instanceof CardSpecError) console.log(error.issues);
 }
 ```
+
+`Button` ids must be unique within one `Actions` group, because Slack rejects an `actions` block that repeats an `action_id`. `Select` and `RadioSelect` ids must be unique across the whole card, because Teams merges every card input into one payload, and they cannot use the ids Teams reserves (`actionId`, `msteams`, `value`). `toPartialCard` keeps the first control of each id and drops misplaced elements while the spec streams.
 
 Platforms cap what a message can hold, and Chat SDK adapters degrade content past those caps. For example, the Slack adapter turns a second table into a code block. Pass `limits` to reject the spec instead.
 
@@ -153,5 +239,7 @@ Platforms cap what a message can hold, and Chat SDK adapters degrade content pas
     <tr><td><code>chartLabel</code></td><td>Characters in a chart category, series, or segment label</td></tr>
     <tr><td><code>chartSeries</code></td><td>Series in a chart, or segments in a pie chart</td></tr>
     <tr><td><code>chartPoints</code></td><td>Categories in a bar, line, or area chart</td></tr>
+    <tr><td><code>selectOptions</code></td><td>Options per <code>Select</code></td></tr>
+    <tr><td><code>radioOptions</code></td><td>Options per <code>RadioSelect</code></td></tr>
   </tbody>
 </table>
