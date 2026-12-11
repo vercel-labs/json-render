@@ -292,4 +292,9 @@ export type { Experimental_EvaluatorOptions } from "./experimental-evaluator";
 
 // URL safety
 export type { UrlSanitizeOptions } from "./url";
-export { SAFE_URL_SCHEMES, sanitizeUrl, isSafeUrl } from "./url";
+export {
+  SAFE_URL_SCHEMES,
+  sanitizeUrl,
+  isSafeUrl,
+  sanitizeTerminalUrl,
+} from "./url";
