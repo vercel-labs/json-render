@@ -560,6 +560,56 @@ describe("append token writes accept undefined", () => {
   });
 });
 
+describe("non-final append token writes", () => {
+  it("createStateStore rejects a path that would invent a - member", () => {
+    const store = createStateStore({ items: {} });
+    const listener = vi.fn();
+    store.subscribe(listener);
+    const before = store.getSnapshot();
+
+    store.set("/items/-/value", 1);
+    store.update({ "/items/-/value": 1 });
+
+    expect(listener).not.toHaveBeenCalled();
+    expect(store.getSnapshot()).toBe(before);
+    expect(store.getSnapshot()).toEqual({ items: {} });
+  });
+
+  it("createStateStore rejects the token when the parent is missing", () => {
+    const store = createStateStore({});
+
+    store.set("/items/-/value", 1);
+
+    expect(store.getSnapshot()).toEqual({});
+  });
+
+  it("createStateStore writes through an object member that is called -", () => {
+    const store = createStateStore({ "-": { value: "a" } });
+
+    store.set("/-/value", "b");
+
+    expect(store.getSnapshot()).toEqual({ "-": { value: "b" } });
+  });
+
+  it("createStoreAdapter rejects a path that would invent a - member", () => {
+    let snapshot: Record<string, unknown> = { items: {} };
+    const setSnapshot = vi.fn((next: Record<string, unknown>) => {
+      snapshot = next;
+    });
+    const adapter = createStoreAdapter({
+      getSnapshot: () => snapshot,
+      setSnapshot,
+      subscribe: () => () => {},
+    });
+
+    adapter.set("/items/-/value", 1);
+    adapter.update({ "/items/-/value": 1 });
+
+    expect(setSnapshot).not.toHaveBeenCalled();
+    expect(snapshot).toEqual({ items: {} });
+  });
+});
+
 describe("flattenToPointers", () => {
   it("flattens top-level keys", () => {
     expect(flattenToPointers({ a: 1, b: "hello" })).toEqual({

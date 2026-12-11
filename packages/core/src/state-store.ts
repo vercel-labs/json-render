@@ -1,5 +1,6 @@
 import {
   getByPath,
+  hasNonFinalAppendToken,
   parseArrayIndex,
   parseJsonPointer,
   type StateModel,
@@ -13,7 +14,8 @@ import {
  *
  * Array segments must be canonical RFC 6902 indexes; malformed tokens leave the
  * root unchanged. A final `-` token appends to the array, matching `setByPath`
- * and the `add` patch semantics used by the streaming renderers.
+ * and the `add` patch semantics used by the streaming renderers; `-` before the
+ * final segment is rejected unless it names an existing member called `-`.
  */
 export function immutableSetByPath(
   root: StateModel,
@@ -21,7 +23,13 @@ export function immutableSetByPath(
   value: unknown,
 ): StateModel {
   const segments = parseJsonPointer(path);
-  if (segments.length === 0 || segments.includes("__proto__")) return root;
+  if (
+    segments.length === 0 ||
+    segments.includes("__proto__") ||
+    hasNonFinalAppendToken(root, segments)
+  ) {
+    return root;
+  }
 
   const result = { ...root };
   let current: Record<string, unknown> = result;

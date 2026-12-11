@@ -555,6 +555,22 @@ describe("RFC 6902 array index grammar", () => {
       expect(data.items).toEqual([{ value: "a" }]);
     });
 
+    it("rejects the append token through a missing or plain object parent", () => {
+      const empty: Record<string, unknown> = {};
+      setByPath(empty, "/items/-/value", 1);
+      expect(empty).toEqual({});
+
+      const plain = { items: {} };
+      setByPath(plain, "/items/-/value", 1);
+      expect(plain).toEqual({ items: {} });
+    });
+
+    it("still writes through an object member that is called -", () => {
+      const data = { "-": { value: "a" } };
+      setByPath(data, "/-/value", "b");
+      expect(data).toEqual({ "-": { value: "b" } });
+    });
+
     it("sets values at canonical indexes", () => {
       const data = { items: ["a", "b", "c"] };
       setByPath(data, "/items/0", "A");
@@ -618,6 +634,16 @@ describe("RFC 6902 array index grammar", () => {
       addByPath(appended, "/items/-", "a");
       expect(appended.items).toEqual(["a"]);
     });
+
+    it("rejects the append token through a missing or plain object parent", () => {
+      const empty: Record<string, unknown> = {};
+      addByPath(empty, "/items/-/value", 1);
+      expect(empty).toEqual({});
+
+      const plain = { items: {} };
+      addByPath(plain, "/items/-/value", 1);
+      expect(plain).toEqual({ items: {} });
+    });
   });
 
   describe("removeByPath", () => {
@@ -679,6 +705,18 @@ describe("RFC 6902 array index grammar", () => {
       const data: Record<string, unknown> = {};
       setByPath(data, "/0", "zero");
       expect(data).toEqual({ "0": "zero" });
+    });
+
+    it("walks through an object member called - but never invents one", () => {
+      const existing = { "-": { value: "a" } };
+      setByPath(existing, "/-/value", "b");
+      addByPath(existing, "/-/other", 1);
+      expect(existing).toEqual({ "-": { value: "b", other: 1 } });
+
+      const invented: Record<string, unknown> = {};
+      setByPath(invented, "/-/value", "b");
+      addByPath(invented, "/-/value", "b");
+      expect(invented).toEqual({});
     });
   });
 });

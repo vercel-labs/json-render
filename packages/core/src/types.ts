@@ -420,6 +420,53 @@ function isContainer(
 }
 
 /**
+ * The value `segments` names in existing data, or undefined.
+ *
+ * Reads only: a missing container stays missing and an array index past the end
+ * stays out of reach, so callers can validate a path before writing to it.
+ */
+function valueAtSegments(obj: unknown, segments: string[]): unknown {
+  let current: unknown = obj;
+
+  for (const segment of segments) {
+    if (Array.isArray(current)) {
+      const index = parseArrayIndex(segment);
+      if (index === undefined || index >= current.length) return undefined;
+      current = current[index];
+    } else if (isContainer(current) && Object.hasOwn(current, segment)) {
+      current = (current as Record<string, unknown>)[segment];
+    } else {
+      return undefined;
+    }
+  }
+
+  return current;
+}
+
+/**
+ * True when `segments` use the append token `"-"` before the final segment
+ * without addressing an existing literal member named `-`.
+ *
+ * RFC 6901 allows `-` as an object key, so a path may walk through a member
+ * that really is named `-`. `"-"` is append syntax only as the final token of
+ * an array write, so every other occurrence is a malformed path: the write
+ * helpers reject it instead of inventing a `"-"` container.
+ */
+export function hasNonFinalAppendToken(
+  obj: unknown,
+  segments: string[],
+): boolean {
+  for (let i = 0; i < segments.length - 1; i++) {
+    if (segments[i] !== "-") continue;
+    if (!isContainer(valueAtSegments(obj, segments.slice(0, i + 1)))) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
  * Set a value in an object by JSON Pointer path (RFC 6901).
  * Automatically creates arrays when the next path segment is an array slot.
  *
@@ -427,7 +474,8 @@ function isContainer(
  * {@link parseArrayIndex}); malformed tokens leave the target unchanged. A
  * final `"-"` token appends to the array, because the streaming renderers
  * apply `add` patches such as `/elements/main/children/-` through this
- * function. `"-"` anywhere other than the final token is rejected.
+ * function. `"-"` anywhere other than the final token is rejected, unless it
+ * names an object member that really is called `-`.
  */
 export function setByPath(
   obj: Record<string, unknown>,
@@ -436,7 +484,13 @@ export function setByPath(
 ): void {
   const segments = parseJsonPointer(path);
 
-  if (segments.length === 0 || segments.includes("__proto__")) return;
+  if (
+    segments.length === 0 ||
+    segments.includes("__proto__") ||
+    hasNonFinalAppendToken(obj, segments)
+  ) {
+    return;
+  }
 
   let current: Record<string, unknown> | unknown[] = obj;
 
@@ -482,6 +536,9 @@ export function setByPath(
  * Add a value per RFC 6902 "add" semantics.
  * For objects: create-or-replace the member.
  * For arrays: insert before the given index, or append if "-".
+ *
+ * A final `"-"` token appends to the array; `"-"` anywhere earlier is rejected
+ * unless it names an object member that really is called `-`.
  */
 export function addByPath(
   obj: Record<string, unknown>,
@@ -490,7 +547,13 @@ export function addByPath(
 ): void {
   const segments = parseJsonPointer(path);
 
-  if (segments.length === 0 || segments.includes("__proto__")) return;
+  if (
+    segments.length === 0 ||
+    segments.includes("__proto__") ||
+    hasNonFinalAppendToken(obj, segments)
+  ) {
+    return;
+  }
 
   let current: Record<string, unknown> | unknown[] = obj;
 
