@@ -166,6 +166,15 @@ export function createStoreAdapter(config: StoreAdapterConfig): StateStore {
 const MAX_FLATTEN_DEPTH = 20;
 
 /**
+ * Escape a single JSON Pointer token per RFC 6901.
+ * `~` → `~0`, `/` → `~1`, so a key that contains either character reads back
+ * through {@link getByPath} instead of splitting into extra segments.
+ */
+function escapePointerToken(token: string): string {
+  return token.replace(/~/g, "~0").replace(/\//g, "~1");
+}
+
+/**
  * Recursively flatten a plain object into a `Record<string, unknown>` keyed by
  * JSON Pointer paths. Only leaf values (non-plain-object) appear in the output.
  *
@@ -188,7 +197,7 @@ export function flattenToPointers(
   const warned = _warned ?? { current: false };
   const result: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(obj)) {
-    const pointer = `${prefix}/${key}`;
+    const pointer = `${prefix}/${escapePointerToken(key)}`;
     if (
       _depth < MAX_FLATTEN_DEPTH &&
       value !== null &&
