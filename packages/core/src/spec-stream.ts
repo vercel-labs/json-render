@@ -500,6 +500,15 @@ interface ScanState {
   i: number;
   depth: number;
   quote: number;
+  escaped: boolean;
+}
+
+interface TopLevelScanState {
+  start: number;
+  i: number;
+  depth: number;
+  quote: number;
+  escaped: boolean;
 }
 
 const EMPTY_ARGS: CallArgs = { positional: [], keywords: [] };
@@ -962,15 +971,22 @@ function scanArgClose(
   start: number,
   final: boolean,
   state: ScanState | null,
+  charge: (count: number) => void,
 ): { end: number; state: ScanState | null } {
   const resume = state !== null && state.start === start;
   let index = resume ? state.i : start;
   let depth = resume ? state.depth : 0;
   let quote = resume ? state.quote : 0;
+  let escaped = resume ? state.escaped : false;
+  const from = index;
   for (; index < text.length; index += 1) {
     const code = text.charCodeAt(index);
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
     if (quote !== 0) {
-      if (code === CH_BACKSLASH) index += 1;
+      if (code === CH_BACKSLASH) escaped = true;
       else if (code === quote) quote = 0;
       continue;
     }
@@ -986,11 +1002,15 @@ function scanArgClose(
       code === CH_RBRACE
     ) {
       depth -= 1;
-      if (depth === 0) return { end: index, state: null };
+      if (depth === 0) {
+        charge(index + 1 - from);
+        return { end: index, state: null };
+      }
     }
   }
+  charge(index - from);
   if (final) throw new Error("Unterminated argument list");
-  return { end: -1, state: { start, i: index, depth, quote } };
+  return { end: -1, state: { start, i: index, depth, quote, escaped } };
 }
 
 function scanTopLevel(
@@ -1025,6 +1045,53 @@ function scanTopLevel(
     }
   }
   return -1;
+}
+
+function scanTopLevelResumable(
+  text: string,
+  start: number,
+  stop: number,
+  stopAlt: number,
+  state: TopLevelScanState | null,
+  charge: (count: number) => void,
+): { end: number; state: TopLevelScanState | null } {
+  const resume = state !== null && state.start === start;
+  let i = resume ? state.i : start;
+  let depth = resume ? state.depth : 0;
+  let quote = resume ? state.quote : 0;
+  let escaped = resume ? state.escaped : false;
+  const from = i;
+  for (; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (quote !== 0) {
+      if (code === CH_BACKSLASH) escaped = true;
+      else if (code === quote) quote = 0;
+      continue;
+    }
+    if (code === CH_QUOTE_D || code === CH_QUOTE_S) {
+      quote = code;
+      continue;
+    }
+    if (depth === 0 && (code === stop || code === stopAlt)) {
+      charge(i + 1 - from);
+      return { end: i, state: null };
+    }
+    if (code === CH_LPAREN || code === CH_LBRACKET || code === CH_LBRACE) {
+      depth += 1;
+    } else if (
+      code === CH_RPAREN ||
+      code === CH_RBRACKET ||
+      code === CH_RBRACE
+    ) {
+      depth -= 1;
+    }
+  }
+  charge(i - from);
+  return { end: -1, state: { start, i, depth, quote, escaped } };
 }
 
 function parseCallText(text: string): unknown {
@@ -1149,6 +1216,8 @@ const MAX_STREAM_PATCHES = 20_000;
 const MAX_STREAM_STATEMENTS = 50_000;
 const MAX_STREAM_PATH_BYTES = 2 * 1024 * 1024;
 const MAX_STREAM_BUFFER_BYTES = 2 * 1024 * 1024;
+const MAX_STREAM_ERRORS = 1_000;
+const MAX_STREAM_SCANNED_CHARS = 8 * 1024 * 1024;
 
 function initIdCounters(value: unknown): {
   counter: number;
@@ -1207,6 +1276,11 @@ function buildStateSubtree(
   return node;
 }
 
+const compilerDiagnostics = new WeakMap<
+  object,
+  { errorCount(): number; isExhausted(): boolean }
+>();
+
 function createCompiledStream<T>(
   initial: Partial<T> = {},
   catalog?: StreamCatalogLike,
@@ -1227,13 +1301,30 @@ function createCompiledStream<T>(
   let recordedPathBytes = 0;
   let statementCount = 0;
   let exhausted = false;
+  let errorCount = 0;
+  let scannedChars = 0;
+  let topScanState: TopLevelScanState | null = null;
 
   function exhaust(message: string): never {
     exhausted = true;
     buffer = "";
     position = 0;
     scanState = null;
+    topScanState = null;
     throw new Error(message);
+  }
+
+  function recordError(message: string): void {
+    errorCount += 1;
+    if (errors.length < MAX_STREAM_ERRORS) errors.push(message);
+  }
+
+  function chargeScan(count: number): void {
+    if (count <= 0) return;
+    scannedChars += count;
+    if (scannedChars > MAX_STREAM_SCANNED_CHARS) {
+      exhaust("Stream scan budget exceeded");
+    }
   }
 
   function record(patch: SpecStreamLine): void {
@@ -1476,7 +1567,7 @@ function createCompiledStream<T>(
     if (index < buffer.length) {
       const code = buffer.charCodeAt(index);
       if (code === CH_LPAREN) {
-        const scan = scanArgClose(buffer, index, final, scanState);
+        const scan = scanArgClose(buffer, index, final, scanState, chargeScan);
         if (scan.end < 0) {
           scanState = scan.state;
           throw NEED_MORE;
@@ -1549,8 +1640,20 @@ function createCompiledStream<T>(
   }
 
   function parseDollar(final: boolean): number {
-    const end = scanTopLevel(buffer, position + 1, CH_LF, CH_SEMI);
-    if (end < 0 && !final) throw NEED_MORE;
+    const scan = scanTopLevelResumable(
+      buffer,
+      position + 1,
+      CH_LF,
+      CH_SEMI,
+      topScanState,
+      chargeScan,
+    );
+    const end = scan.end;
+    if (end < 0 && !final) {
+      topScanState = scan.state;
+      throw NEED_MORE;
+    }
+    topScanState = null;
     const statement = parseDollarStateLine(
       (end < 0 ? buffer.slice(position) : buffer.slice(position, end)).trim(),
     );
@@ -1560,11 +1663,24 @@ function createCompiledStream<T>(
   }
 
   function parseJsonStatement(final: boolean): number {
-    const close = scanTopLevel(buffer, position + 1, CH_RBRACE);
+    const scan = scanTopLevelResumable(
+      buffer,
+      position + 1,
+      CH_RBRACE,
+      -1,
+      topScanState,
+      chargeScan,
+    );
+    const close = scan.end;
     if (close < 0) {
-      if (!final) throw NEED_MORE;
+      if (!final) {
+        topScanState = scan.state;
+        throw NEED_MORE;
+      }
+      topScanState = null;
       throw new Error("Unterminated JSON statement");
     }
+    topScanState = null;
     applyJsonStatement(buffer.slice(position, close + 1));
     return close + 1;
   }
@@ -1650,8 +1766,9 @@ function createCompiledStream<T>(
           position = start;
           break;
         }
-        errors.push(error instanceof Error ? error.message : String(error));
+        recordError(error instanceof Error ? error.message : String(error));
         scanState = null;
+        topScanState = null;
         if (exhausted) break;
         const next = recover(recovery);
         if (next < 0) {
@@ -1666,10 +1783,15 @@ function createCompiledStream<T>(
       buffer = "";
       position = 0;
       scanState = null;
+      topScanState = null;
     } else if (position > 0) {
       if (scanState !== null) {
         scanState.start -= position;
         scanState.i -= position;
+      }
+      if (topScanState !== null) {
+        topScanState.start -= position;
+        topScanState.i -= position;
       }
       buffer = buffer.slice(position);
       position = 0;
@@ -1687,16 +1809,17 @@ function createCompiledStream<T>(
     return { result, newPatches: applied.slice(before) };
   }
 
-  return {
+  const compiler: SpecStreamCompiler<T> = {
     push(chunk: string) {
       const before = applied.length;
       if (exhausted) return collect(before);
       if (buffer.length + chunk.length > MAX_STREAM_BUFFER_BYTES) {
         exhausted = true;
-        errors.push("Stream buffer limit exceeded");
+        recordError("Stream buffer limit exceeded");
         buffer = "";
         position = 0;
         scanState = null;
+        topScanState = null;
         return collect(before);
       }
       buffer += chunk;
@@ -1732,6 +1855,9 @@ function createCompiledStream<T>(
       frames = [];
       pending = null;
       scanState = null;
+      topScanState = null;
+      errorCount = 0;
+      scannedChars = 0;
       const ids = initIdCounters(result);
       idPrefix = "e";
       prefixIndex = ids.prefixIndex;
@@ -1741,6 +1867,12 @@ function createCompiledStream<T>(
       exhausted = false;
     },
   };
+
+  compilerDiagnostics.set(compiler, {
+    errorCount: () => errorCount,
+    isExhausted: () => exhausted,
+  });
+  return compiler;
 }
 
 /**
@@ -1822,6 +1954,7 @@ function createStreamScanner(
     const compiler = fence;
     if (!compiler) return;
     fence = null;
+    if (compilerDiagnostics.get(compiler)?.isExhausted()) return;
     emitPatches(compiler.flush().newPatches);
   }
 
@@ -1843,10 +1976,19 @@ function createStreamScanner(
     if (trimmed) {
       if (inSpecFence) {
         const compiler = ensureFence();
-        const before = compiler.getErrors().length;
+        const diag = compilerDiagnostics.get(compiler);
+        if (diag?.isExhausted()) return;
+        const before = handlers.onInvalidLine
+          ? diag
+            ? diag.errorCount()
+            : compiler.getErrors().length
+          : 0;
         emitPatches(compiler.push(`${raw}\n`).newPatches);
-        if (compiler.getErrors().length > before) {
-          handlers.onInvalidLine?.(raw);
+        if (
+          handlers.onInvalidLine &&
+          (diag ? diag.errorCount() : compiler.getErrors().length) > before
+        ) {
+          handlers.onInvalidLine(raw);
         }
         return;
       }

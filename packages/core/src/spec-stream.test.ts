@@ -1789,3 +1789,92 @@ describe("bare literal values and expression aliases", () => {
     expect(cat.validate(spec).success).toBe(true);
   });
 });
+
+describe("stream stress bounds", () => {
+  const INVALID_JSON_LINE = '{"op":"add"}';
+
+  it("caps retained fence errors and stays linear across thousands of invalid lines", () => {
+    const count = 5_000;
+    const stream = [
+      "```spec\n",
+      ...Array.from({ length: count }, () => `${INVALID_JSON_LINE}\n`),
+      "```\n",
+    ].join("");
+
+    const parsedPatches: SpecStreamLine[] = [];
+    const mixedStarted = performance.now();
+    const parser = createMixedStreamParser({
+      onText: () => {},
+      onPatch: (patch) => parsedPatches.push(patch),
+    });
+    parser.push(stream);
+    parser.flush();
+    const mixedElapsed = performance.now() - mixedStarted;
+
+    const splitStarted = performance.now();
+    const { invalid } = splitSpecText(stream);
+    const splitElapsed = performance.now() - splitStarted;
+
+    const compiler = createSpecStreamCompiler<Record<string, unknown>>({});
+    const compilerStarted = performance.now();
+    for (let i = 0; i < count; i += 1) {
+      compiler.push(`${INVALID_JSON_LINE}\n`);
+    }
+    compiler.flush();
+    const compilerElapsed = performance.now() - compilerStarted;
+
+    expect(parsedPatches).toEqual([]);
+    expect(invalid).toHaveLength(count);
+    expect(compiler.getErrors()).toHaveLength(1_000);
+    expect(compiler.getErrors()[0]).toBe("Unrecognized JSON statement");
+    expect(mixedElapsed).toBeLessThan(200);
+    expect(splitElapsed).toBeLessThan(200);
+    expect(compilerElapsed).toBeLessThan(200);
+  });
+
+  it("stays linear across two thousand one-line chunks of a multiline state batch", () => {
+    const itemCount = 1_996;
+    const padding = "padding ".repeat(9);
+    const text = [
+      "$ = {",
+      '  "title": "say \\"hi\\"",',
+      ...Array.from(
+        { length: itemCount },
+        (_, index) => `  "item${index}": "${padding}${index}",`,
+      ),
+      "}",
+      "",
+    ].join("\n");
+
+    const lines = text
+      .slice(0, -1)
+      .split("\n")
+      .map((line) => `${line}\n`);
+    const escapeLine = lines.findIndex((line) => line.includes('\\"'));
+    const escapeSplit = lines[escapeLine]!.indexOf('\\"') + 1;
+    const chunks = [
+      ...lines.slice(0, escapeLine),
+      lines[escapeLine]!.slice(0, escapeSplit),
+      lines[escapeLine]!.slice(escapeSplit),
+      ...lines.slice(escapeLine + 1),
+    ];
+
+    const expected: Record<string, unknown> = { title: 'say "hi"' };
+    for (let index = 0; index < itemCount; index += 1) {
+      expected[`item${index}`] = `${padding}${index}`;
+    }
+
+    const compiler = createSpecStreamCompiler<Record<string, unknown>>({});
+    const started = performance.now();
+    for (const chunk of chunks) compiler.push(chunk);
+    compiler.flush();
+    const elapsed = performance.now() - started;
+
+    expect(chunks).toHaveLength(2_000);
+    expect(chunks[escapeLine]!.endsWith("\\")).toBe(true);
+    expect(chunks[escapeLine + 1]!.startsWith('"')).toBe(true);
+    expect(compiler.getErrors()).toEqual([]);
+    expect(compiler.getResult().state).toEqual(expected);
+    expect(elapsed).toBeLessThan(200);
+  });
+});
