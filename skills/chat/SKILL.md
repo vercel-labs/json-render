@@ -1,8 +1,8 @@
 ---
 name: chat
-description: Chat SDK renderer for json-render that turns JSON specs into native chat cards (Block Kit on Slack, Adaptive Cards on Teams, and the card format of other Chat SDK adapters). Use when working with @json-render/chat, building bots that post rich messages with tables, charts, fields, selects, or buttons, opening a modal form dialog, streaming a generated card into a chat thread, or when the user mentions Chat SDK, Slack Block Kit, or Teams Adaptive Cards together with json-render.
+description: Chat SDK renderer for json-render that turns JSON specs into native chat cards (Block Kit on Slack, Adaptive Cards on Teams, and the card format of other Chat SDK adapters). Use when working with @json-render/chat, building bots that post rich messages with tables, charts, fields, selects, or buttons, opening a modal form dialog, streaming a generated card into a chat thread, rendering a data-card from a web client with cardToSpec, posting a workflow approval card with requestApproval, or when the user mentions Chat SDK, Slack Block Kit, or Teams Adaptive Cards together with json-render.
 metadata:
-  tags: chat, chat-sdk, slack, block-kit, teams, adaptive-cards, discord, json-render, modal
+  tags: chat, chat-sdk, slack, block-kit, teams, adaptive-cards, discord, workflow, approvals, json-render, modal
 ---
 
 # @json-render/chat
@@ -75,7 +75,7 @@ Standard components: `Card`, `Section`, `Text` (markdown), `Fields` with `Field`
 
 `Button` accepts `actionType`, `disabled`, `tooltip` and `visibleTo`; `LinkButton` accepts `style`, `tooltip` and `visibleTo`. `Select` and `RadioSelect` take `id`, `label`, `options`, `initialOption`, `optional` and `dispatchAction`; `Select` also takes `placeholder`. Option values must be unique, and `initialOption` must match one of them.
 
-`visibleTo` only hides a control from other people in Slack; it is not authorization and other adapters show it to everyone. `actionType: "modal"` tells adapters a click opens a dialog, but your `onAction` handler still calls `openModal`. Specs never carry `callbackUrl`: Chat SDK would POST to it before your handlers run, so attach trusted webhook URLs to the returned `CardElement` or `ModalElement` in application code after validation.
+`visibleTo` hides a control from other people on Slack, and the Web adapter strips it from the card it serves to everyone else and rejects an action that user never received; it is not authorization, since other adapters show the control to everyone and Slack only hides it. `actionType: "modal"` tells adapters a click opens a dialog, but your `onAction` handler still calls `openModal`. Specs never carry `callbackUrl`: Chat SDK would POST to it before your handlers run, so attach trusted webhook URLs to the returned `CardElement` or `ModalElement` in application code after validation.
 
 `Select` and `RadioSelect` ids must be unique across the whole card, because Teams merges every card input into one payload, and they cannot use `actionId`, `msteams` or `value`.
 
@@ -112,6 +112,53 @@ chat.onSlashCommand("/edit", async (event) => {
 ```
 
 The root must be a `Modal`. Its children are `TextInput`, `DateInput`, `NumberInput`, `Select`, `RadioSelect`, `Text` and `Fields`; `Field` is only valid inside `Fields`. Input ids must be unique across the modal, at most 255 characters, and must not use the ids Teams reserves (`__callbackId`, `__contextId`, `msteams`). `DateInput` values use `YYYY-MM-DD`. `NumberInput` holds integers unless `decimal` is true, `initialValue` must stay within `min` and `max`, and an integer field needs at least one integer between `min` and `max`. `toModal` resolves state expressions, drops `Fields` left empty, and throws `ModalSpecError` with one issue per problem. It never copies a `callbackUrl` from a spec.
+
+## Cards in the browser
+
+`@chat-adapter/web` streams posted and edited cards as `data-card` parts. `cardToSpec(card)` converts one back into a spec, so a React, Vue, Svelte, or Solid renderer can draw it.
+
+```typescript
+import { useChat, type WebUIMessage } from "@chat-adapter/web/react";
+import { cardToSpec } from "@json-render/chat";
+
+const chat = useChat<WebUIMessage>({ threadId });
+
+for (const part of message.parts) {
+  if (part.type !== "data-card" || !part.id) continue;
+  const spec = cardToSpec(part.data);
+}
+```
+
+`cardToSpec` is pure and safe in the browser, since the renderer imports `chat` for types only. It sanitizes every URL with `sanitizeUrl`, drops `Image` elements without an http or https URL, omits empty `Fields`, `Actions` and `Section` groups, drops `text_input`, and stops at `maxElements` (1000 by default). Keys are deterministic: `card`, then `el_1`, `el_2`, and so on. A card round trips, so `toCard(cardToSpec(card))` renders the same card, except for what the catalog cannot express: the card width hint, table layout options, a link button's own id, and `callbackUrl`.
+
+Send a control interaction with `sendAction` from the same hook, passing the `data-card` part id as `messageId`. The adapter checks `actionId`, `value`, and `values` against the card it issued to that user and answers a tampered payload with a 403.
+
+```typescript
+await chat.sendAction({
+  messageId: part.id,
+  actionId: "approve",
+  value: "approved",
+  values: { rollout: "canary" },
+});
+```
+
+## Approvals
+
+`requestApproval(thread, options)` from `chat/workflow` posts an approval card and suspends the workflow until someone decides. Pass `card: toCard(spec)` to keep the spec's charts, tables, and selects. Buttons with the ids `approve` and `deny` become the decision, and a card without them gets an `Approve` and `Deny` row appended.
+
+```typescript
+import { requestApproval } from "chat/workflow";
+
+const result = await requestApproval(thread, {
+  card: toCard(spec),
+  approvers: ["U01APPROVER"],
+  timeout: "24h",
+});
+
+if (result.approved) await deploy(result.values?.rollout ?? "canary");
+```
+
+`requestApproval` must run inside a `"use workflow"` function. Chat SDK verifies each click against the receipt it stored when it posted the card, so `approved`, `user`, and `values` come from the platform event, and `values` carries the `Select` and `RadioSelect` choices. With 1 to 10 `approvers`, the buttons get `visibleTo`, which hides them from everyone else on Slack while the check stays server-side. `buildApprovalCard(options, webhookUrl)` and `buildResolvedCard(options, outcome)` build the pending and resolved cards without a workflow; the resolved card keeps the body, drops buttons and selects, keeps link buttons, and appends the outcome line.
 
 ## State, repeat, and visibility
 

@@ -191,9 +191,9 @@
       "title": "@json-render/chat",
       "metadataTitle": "@json-render/chat API | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/api/chat\")\n\n# @json-render/chat\n",
-      "sourceSha256": "514da87b99ab2e148a574c48b99edf4f12dacd6f4b9ef125dcc50e528bc64715",
-      "bodySha256": "b1c05d97e0efdce5e913d6f8715058070cd0dc9123d76583f8a0f3b77347681f",
-      "markdownSha256": "0eb82977f407ca19ebdff6cc096419154fa3af028958eda8401b949621be0ca8",
+      "sourceSha256": "eaaea41930eebe1ee0e2d71d217c0a9465ba770dd36c9b38b22738189641a1da",
+      "bodySha256": "b3bb1c132dfe91286415485add84558f5e093a50f7cd646d3fd5671533fd8345",
+      "markdownSha256": "567372f895cbd7c432a8dd1b7db5b1b08bb68edc7b6659b7f1995e4965e40a4e",
       "headings": [
         {
           "title": "Install",
@@ -216,8 +216,16 @@
           "id": "tocard"
         },
         {
+          "title": "cardToSpec",
+          "id": "cardtospec"
+        },
+        {
           "title": "toModal",
           "id": "tomodal"
+        },
+        {
+          "title": "Approval cards",
+          "id": "approval-cards"
         },
         {
           "title": "State and repeat",

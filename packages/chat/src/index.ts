@@ -17,6 +17,7 @@ export {
   type CardLimits,
   type ToCardOptions,
 } from "./render";
+export { cardToSpec, type CardToSpecOptions } from "./from-card";
 export {
   toModal,
   ModalSpecError,
