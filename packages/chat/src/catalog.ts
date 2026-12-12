@@ -304,7 +304,7 @@ export const standardComponentDefinitions = {
     }),
     slots: [],
     description:
-      'Interactive button. id is the action id the bot handles with onAction. Set actionType to "modal" when the app opens a modal after the click. visibleTo hides the button from other people in Slack only; it is not authorization.',
+      'Interactive button. id is the action id the bot handles with onAction. Set actionType to "modal" when the app opens a modal after the click. visibleTo hides the button from other people on Slack, and the Web adapter strips it from the card it serves to them and rejects their action; it is not authorization, so check permissions on the server.',
     example: { id: "approve", label: "Approve", style: "primary" },
   },
   LinkButton: {
@@ -317,7 +317,7 @@ export const standardComponentDefinitions = {
     }),
     slots: [],
     description:
-      "Button that opens a URL. visibleTo hides the button from other people in Slack only; it is not authorization.",
+      "Button that opens a URL. visibleTo hides the button from other people on Slack, and the Web adapter strips it from the card it serves to them; it is not authorization, so check permissions on the server.",
     example: { label: "Open dashboard", url: "https://vercel.com" },
   },
   Select: {

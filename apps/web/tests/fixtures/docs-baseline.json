@@ -191,9 +191,9 @@
       "title": "@json-render/chat",
       "metadataTitle": "@json-render/chat API | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/api/chat\")\n\n# @json-render/chat\n",
-      "sourceSha256": "9a09e3d5def2bf3627c7bfa454fe9021fa3857ab732a9ff4fcc57f95b1c10147",
-      "bodySha256": "089edb1ca81979f5d0c31f03f2197dd0a13cceba240a29aac8f274410c315855",
-      "markdownSha256": "16bc439c3af60d5ddc84191b8f76deba796726ccec878f4ffb1c21e4eb944f75",
+      "sourceSha256": "bf3441742c0dbfff3d10739f76971c3076a6932318ad1d12b11124ea67de6693",
+      "bodySha256": "4a8d6665228ae6a1cf229ce8d8b0f19eefed442e51a07f0894603cd6215ff229",
+      "markdownSha256": "b49b8b22212a62516338c38a56b05cde3f54daad98d7215ccccbebb720d2f2b1",
       "headings": [
         {
           "title": "Install",
@@ -216,8 +216,16 @@
           "id": "tocard"
         },
         {
+          "title": "cardToSpec",
+          "id": "cardtospec"
+        },
+        {
           "title": "toModal",
           "id": "tomodal"
+        },
+        {
+          "title": "Approval cards",
+          "id": "approval-cards"
         },
         {
           "title": "MCP elicitation",

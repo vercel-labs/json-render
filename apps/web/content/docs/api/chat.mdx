@@ -49,7 +49,7 @@ The root element is a `Card`. Every component maps to a Chat SDK card element.
 
 `Button` accepts `actionType`, `disabled`, `tooltip`, and `visibleTo`. `LinkButton` accepts `style`, `tooltip`, and `visibleTo`. `Select` and `RadioSelect` take `id`, `label`, `options`, `initialOption`, `optional`, and `dispatchAction`; `Select` also takes `placeholder`. Option values must be unique, and `initialOption` must match one of them.
 
-`visibleTo` hides a control from other people in Slack only. It is not server-side authorization, and other adapters show the control to everyone. `actionType: "modal"` tells adapters that a click opens a dialog; your `onAction` handler still calls `openModal` with the modal spec.
+`visibleTo` hides a control from other people on Slack. The Web adapter goes further: it strips the control from the card it serves to every other user and rejects an action that user never received. Neither is authorization, because other adapters show the control to everyone and Slack only hides it, so check permissions on the server. `actionType: "modal"` tells adapters that a click opens a dialog; your `onAction` handler still calls `openModal` with the modal spec.
 
 Specs never carry `callbackUrl`. Chat SDK POSTs interaction and form payloads to that URL before your handlers run, so a model-authored URL is an SSRF and data-exfiltration risk. Attach trusted webhook URLs to the returned `CardElement` or `ModalElement` in application code after validation.
 
@@ -154,6 +154,57 @@ await thread.post(toCard(spec));
 
 `toPartialCard(spec)` returns a best-effort card for a spec that is still streaming. It keeps the elements whose props validate and returns `null` until the root `Card` exists.
 
+## cardToSpec
+
+Convert a `CardElement` back into a spec. This is how a browser renders a card that `@chat-adapter/web` streamed as a `data-card` part, and how an app inspects or stores a card another adapter produced.
+
+```typescript
+import { useChat, type WebUIMessage } from "@chat-adapter/web/react";
+import { cardToSpec } from "@json-render/chat";
+
+const chat = useChat<WebUIMessage>({ threadId });
+
+for (const part of message.parts) {
+  if (part.type !== "data-card" || !part.id) continue;
+  const spec = cardToSpec(part.data);
+}
+```
+
+`cardToSpec` is pure and safe in the browser: it imports `chat` for types only, and it reads props the same way `toCard` does, so a card and its spec round trip. What the catalog cannot express is not carried over: the card width hint, table layout options such as `pageSize` and `widths`, a link button's own id, and `callbackUrl`.
+
+<table>
+  <thead>
+    <tr>
+      <th>Card element</th>
+      <th>Spec element</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr><td><code>card</code></td><td><code>Card</code>, with <code>title</code>, <code>subtitle</code>, and <code>imageUrl</code></td></tr>
+    <tr><td><code>section</code>, <code>text</code>, <code>divider</code>, <code>image</code></td><td><code>Section</code>, <code>Text</code>, <code>Divider</code>, <code>Image</code></td></tr>
+    <tr><td><code>fields</code> and <code>field</code></td><td><code>Fields</code> and <code>Field</code></td></tr>
+    <tr><td><code>table</code>, <code>chart</code></td><td><code>Table</code>, <code>Chart</code>. Pie segments carry over, and series values follow the categories order.</td></tr>
+    <tr><td><code>actions</code> and its controls</td><td><code>Actions</code> with <code>Button</code>, <code>LinkButton</code>, <code>Select</code>, and <code>RadioSelect</code></td></tr>
+    <tr><td><code>link</code></td><td><code>Text</code> with a markdown link, or the plain label when the URL is unsafe</td></tr>
+    <tr><td><code>text_input</code></td><td>Dropped, because a posted card has no such component</td></tr>
+  </tbody>
+</table>
+
+Every URL passes through `sanitizeUrl`, so `javascript:` and `data:` URLs are removed. An `Image` whose URL is not http or https is dropped, since the `Image` component only accepts web URLs. `Fields`, `Actions`, and `Section` groups left without children are omitted, and conversion stops at `maxElements`, 1000 by default.
+
+Element keys are deterministic: the root is `card` and the rest are `el_1`, `el_2`, and so on in document order.
+
+Card controls post back with `sendAction` from the adapter's hook. The adapter checks the action against the card it issued to that user, and a tampered `actionId` gets a 403.
+
+```typescript
+await chat.sendAction({
+  messageId: part.id,
+  actionId: "approve",
+  value: "approved",
+  values: { rollout: "canary" },
+});
+```
+
 ## toModal
 
 Convert a complete modal spec to a `ModalElement`. Open it with Chat SDK's `openModal`.
@@ -195,6 +246,26 @@ chat.onSlashCommand("/edit", async (event) => {
     <tr><td><code>radioOptions</code></td><td>Options per <code>RadioSelect</code></td></tr>
   </tbody>
 </table>
+
+## Approval cards
+
+The `chat/workflow` entry posts a card and suspends a workflow until someone approves or denies it. Pass any card built from a spec to keep its charts, tables, and selects.
+
+```typescript
+import { requestApproval } from "chat/workflow";
+
+const result = await requestApproval(thread, {
+  card: toCard(spec),
+  approvers: ["U01APPROVER"],
+  timeout: "24h",
+});
+
+if (result.approved) await deploy(result.values?.rollout ?? "canary");
+```
+
+`requestApproval` must run inside a `"use workflow"` function. `Button` elements with the ids `approve` and `deny` become the decision, and a card without them gets an `Approve` and `Deny` row appended. Chat SDK verifies each click against a receipt it stored when it posted the card, so `approved`, `user`, and `values` come from the platform event rather than the webhook request. `values` holds the `Select` and `RadioSelect` choices on the card. With 1 to 10 `approvers`, both buttons get `visibleTo`, which hides them from everyone else on Slack; the check itself stays server-side.
+
+`buildApprovalCard({ card: toCard(spec), approvers }, webhookUrl)` and `buildResolvedCard({ card: toCard(spec) }, outcome)` build the pending and resolved cards without a workflow. The resolved card keeps the body, drops `Button` and `Select` elements, keeps link buttons, and appends the outcome line.
 
 ## MCP elicitation
 

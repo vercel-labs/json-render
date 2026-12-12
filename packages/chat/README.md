@@ -33,7 +33,7 @@ chat.onNewMention(async (thread, message) => {
 });
 ```
 
-`streamCard` posts the card as soon as its root exists, edits it as elements arrive, and finishes with a validated card. Use `toCard(spec)` to convert a complete spec without streaming.
+`streamCard` posts the card as soon as its root exists, edits it as elements arrive, and finishes with a validated card. Use `toCard(spec)` to convert a complete spec without streaming, and `cardToSpec(card)` to turn a card an adapter received back into a spec.
 
 ## Components
 
@@ -41,9 +41,64 @@ chat.onNewMention(async (thread, message) => {
 
 `Button` also accepts `actionType`, `disabled`, `tooltip` and `visibleTo`; `LinkButton` accepts `style`, `tooltip` and `visibleTo`. `Select` and `RadioSelect` take `id`, `label`, `options`, `initialOption`, `optional` and `dispatchAction`, and `Select` also takes `placeholder`.
 
-`visibleTo` only hides a control from other people in Slack. It is not server-side authorization, and other adapters show the control to everyone. `actionType: "modal"` tells adapters that a click opens a dialog; your `onAction` handler still calls `openModal` with the modal spec.
+`visibleTo` hides a control from other people on Slack, and the Web adapter strips it from the card it serves to everyone else and rejects an action that user never received. It is not authorization: other adapters show the control to everyone and Slack only hides it, so check permissions on the server. `actionType: "modal"` tells adapters that a click opens a dialog; your `onAction` handler still calls `openModal` with the modal spec.
 
 Specs never carry `callbackUrl`. Chat SDK would POST interaction and form payloads to that URL before your handlers run, so a model-authored URL is an SSRF and data-exfiltration risk. Attach trusted webhook URLs to the returned `CardElement` or `ModalElement` in application code after validation.
+
+## Cards in the browser
+
+`@chat-adapter/web` streams a posted or edited card to the browser as a `data-card` part of the message. Convert that part back into a spec and render it with any json-render renderer:
+
+```tsx
+import { useChat, type WebUIMessage } from "@chat-adapter/web/react";
+import { cardToSpec } from "@json-render/chat";
+import { Renderer } from "@json-render/react";
+
+const chat = useChat<WebUIMessage>({ threadId });
+
+for (const part of message.parts) {
+  if (part.type !== "data-card" || !part.id) continue;
+  const spec = cardToSpec(part.data);
+  // <Renderer spec={spec} registry={registry} />
+}
+```
+
+`cardToSpec` is pure and runs in the browser, because the renderer imports `chat` for types only. It sanitizes every URL with `sanitizeUrl`, drops `Fields`, `Actions` and `Section` groups left empty, and stops at `maxElements` (1000 by default). A `text_input` has no card component, so it is dropped.
+
+A card and its spec round trip through `toCard`, minus what the catalog cannot express: the card width hint, table layout options, a link button's own id, and `callbackUrl`.
+
+Card controls post back through `sendAction` from the same hook:
+
+```tsx
+await chat.sendAction({
+  messageId: part.id,
+  actionId: "approve",
+  value: "approved",
+  values: { rollout: "canary" },
+});
+```
+
+The adapter checks `actionId`, `value` and `values` against the card it issued to that user and answers a tampered payload with a 403. Controls that set `visibleTo` are removed from the card before it reaches anyone else, so the browser never sees them.
+
+## Approvals
+
+`chat/workflow` posts an approval card and suspends the workflow until someone decides. Pass a card built from a spec to keep its charts, tables and selects:
+
+```ts
+import { requestApproval } from "chat/workflow";
+
+const result = await requestApproval(thread, {
+  card: toCard(spec),
+  approvers: ["U01APPROVER"],
+  timeout: "24h",
+});
+
+if (result.approved) await deploy(result.values?.rollout ?? "canary");
+```
+
+`requestApproval` must run inside a `"use workflow"` function. `Button` elements with the ids `approve` and `deny` become the decision, and a card without them gets an `Approve` and `Deny` row appended. `values` holds the `Select` and `RadioSelect` choices from the card, taken from the click Chat SDK recorded rather than from the webhook request. With 1 to 10 `approvers`, both buttons get `visibleTo` so Slack hides them from everyone else, while the check itself stays server-side.
+
+`buildApprovalCard({ card: toCard(spec), approvers }, webhookUrl)` and `buildResolvedCard({ card: toCard(spec) }, outcome)` build the pending and resolved cards without a workflow, which keeps tests and previews simple.
 
 ## Modals
 

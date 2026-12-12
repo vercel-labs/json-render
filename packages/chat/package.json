@@ -69,10 +69,11 @@
     "zod": "^4.0.0"
   },
   "devDependencies": {
-    "@chat-adapter/slack": "^4.43.0",
-    "@chat-adapter/teams": "^4.43.0",
+    "@chat-adapter/slack": "^4.48.0",
+    "@chat-adapter/teams": "^4.48.0",
+    "@chat-adapter/web": "^4.48.0",
     "@internal/typescript-config": "workspace:*",
-    "chat": "^4.43.0",
+    "chat": "^4.48.0",
     "tsup": "^8.0.2",
     "typescript": "^5.4.5",
     "zod": "^4.0.0"

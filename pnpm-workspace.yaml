@@ -1,6 +1,12 @@
 minimumReleaseAge: 2880
 minimumReleaseAgeExclude:
   - tui
+  - "chat@4.48.0"
+  - "@chat-adapter/catalog@4.48.0"
+  - "@chat-adapter/shared@4.48.0"
+  - "@chat-adapter/slack@4.48.0"
+  - "@chat-adapter/teams@4.48.0"
+  - "@chat-adapter/web@4.48.0"
 engineStrict: true
 allowBuilds:
   '@google/genai': false
