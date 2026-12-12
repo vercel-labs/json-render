@@ -535,6 +535,10 @@ function cloneValue(
   budget = { nodes: 0 },
   depth = 0,
 ): unknown {
+  budget.nodes += 1;
+  if (budget.nodes > MAX_CLONE_NODES) {
+    throw new Error("Clone node budget exceeded");
+  }
   if (value === null || typeof value !== "object") return value;
   if (active.has(value)) {
     throw new Error("Circular reference is not supported");
@@ -544,13 +548,12 @@ function cloneValue(
   if (depth >= MAX_CLONE_DEPTH) {
     throw new Error("Clone nesting depth exceeded");
   }
-  budget.nodes += 1;
-  if (budget.nodes > MAX_CLONE_NODES) {
-    throw new Error("Clone node budget exceeded");
-  }
   active.add(value);
   try {
     if (Array.isArray(value)) {
+      if (budget.nodes + value.length > MAX_CLONE_NODES) {
+        throw new Error("Clone node budget exceeded");
+      }
       const out: unknown[] = [];
       seen.set(value, out);
       for (let i = 0; i < value.length; i += 1) {
@@ -558,11 +561,13 @@ function cloneValue(
       }
       return out;
     }
+    const entries = Object.entries(value as Record<string, unknown>);
+    if (budget.nodes + entries.length > MAX_CLONE_NODES) {
+      throw new Error("Clone node budget exceeded");
+    }
     const out: Record<string, unknown> = {};
     seen.set(value, out);
-    for (const [key, item] of Object.entries(
-      value as Record<string, unknown>,
-    )) {
+    for (const [key, item] of entries) {
       if (!FORBIDDEN_KEYS.has(key)) {
         out[key] = cloneValue(item, seen, active, budget, depth + 1);
       }
@@ -1284,6 +1289,7 @@ const compilerDiagnostics = new WeakMap<
 function createCompiledStream<T>(
   initial: Partial<T> = {},
   catalog?: StreamCatalogLike,
+  snapshotOnChange = true,
 ): SpecStreamCompiler<T> {
   const plans = createCatalogPlans(catalog);
   let result = cloneValue(initial) as T;
@@ -1805,7 +1811,7 @@ function createCompiledStream<T>(
     if (applied.length === before) {
       return { result, newPatches: [] };
     }
-    result = { ...result } as T;
+    if (snapshotOnChange) result = { ...result } as T;
     return { result, newPatches: applied.slice(before) };
   }
 
@@ -2336,6 +2342,21 @@ function readJsonObject(text: string): Record<string, unknown> | null {
   }
 }
 
+function sanitizeTransformInitial(initial: unknown): Partial<Spec> {
+  if (!isPlainObject(initial)) return {};
+  if (typeof initial.root !== "string" || !isPlainObject(initial.elements)) {
+    return {};
+  }
+  const normalized: Partial<Spec> = {
+    root: initial.root,
+    elements: initial.elements as Spec["elements"],
+  };
+  if (isPlainObject(initial.state)) {
+    normalized.state = initial.state;
+  }
+  return normalized;
+}
+
 /**
  * Create a transform that turns streamed call-tree text into RFC 6902 patch lines.
  */
@@ -2345,7 +2366,11 @@ export function createSpecStreamTransform(
 ): TransformStream<string, string> {
   type Controller = TransformStreamDefaultController<string>;
 
-  const compiler = createSpecStreamCompiler<Spec>(initial ?? {}, catalog);
+  const compiler = createCompiledStream<Spec>(
+    sanitizeTransformInitial(initial),
+    catalog,
+    false,
+  );
   let buffer = "";
   let inDiff = false;
 

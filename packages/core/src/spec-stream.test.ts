@@ -9,6 +9,7 @@ import {
   createJsonRenderTransform,
   createMixedStreamParser,
   createSpecStreamCompiler,
+  createSpecStreamTransform,
   pipeJsonRender,
   removeByPath,
   setByPath,
@@ -1876,5 +1877,36 @@ describe("stream stress bounds", () => {
     expect(compiler.getErrors()).toEqual([]);
     expect(compiler.getResult().state).toEqual(expected);
     expect(elapsed).toBeLessThan(200);
+  });
+
+  it("rejects oversized flat initial objects and strips unknown root keys in stream transforms", async () => {
+    const oversized: Record<string, number> = {};
+    for (let i = 0; i < 100_005; i += 1) oversized[`k${i}`] = i;
+    expect(() => createSpecStreamCompiler(oversized)).toThrow(
+      "Clone node budget exceeded",
+    );
+
+    const wideWithoutRoot: Record<string, unknown> = {};
+    for (let i = 0; i < 10_000; i += 1) wideWithoutRoot[`junk${i}`] = i;
+    const transform = createSpecStreamTransform(
+      streamCatalog,
+      wideWithoutRoot as Partial<Spec>,
+    );
+    const input = new ReadableStream<string>({
+      start(controller) {
+        controller.enqueue('Card("Hi"){ Text("ok") }\n');
+        controller.close();
+      },
+    });
+    const reader = input.pipeThrough(transform).getReader();
+    const lines: string[] = [];
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (value) lines.push(value);
+    }
+    const spec = compileSpecStream<Spec>(lines.join(""));
+    expect(spec.root).toBe("e1");
+    expect(Object.keys(spec)).toEqual(["elements", "root"]);
   });
 });
