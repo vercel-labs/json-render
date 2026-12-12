@@ -412,6 +412,13 @@ describe("splitSpecText", () => {
     ]);
   });
 
+  it("reports a fenced statement that only fails when the fence flushes", () => {
+    const { segments, invalid } = splitSpecText("```spec\nStack(\n```");
+
+    expect(segments).toEqual([]);
+    expect(invalid).toEqual(["Stack("]);
+  });
+
   it("returns no segments for empty text", () => {
     expect(splitSpecText("")).toEqual({ segments: [], invalid: [] });
   });
@@ -1390,6 +1397,42 @@ describe("compiler security bounds", () => {
       compiler.getErrors().some((e) => e.includes("nesting depth exceeded")),
     ).toBe(true);
   });
+
+  it("rejects a patch that exceeds the clone budget without mutating the result", () => {
+    const compiler = createSpecStreamCompiler<Record<string, unknown>>({});
+    const value = Array.from({ length: 100_001 }, (_, index) => index);
+    compiler.push(`${JSON.stringify({ op: "add", path: "/state", value })}\n`);
+    compiler.flush();
+
+    expect(compiler.getErrors()).toEqual(["Clone node budget exceeded"]);
+    expect(compiler.getResult()).toEqual({});
+    expect(compiler.getPatches()).toEqual([]);
+  });
+});
+
+describe("stream error recovery", () => {
+  function compileChunks(chunks: string[]) {
+    const compiler = createSpecStreamCompiler<Record<string, unknown>>({});
+    for (const chunk of chunks) compiler.push(chunk);
+    compiler.flush();
+    return {
+      result: compiler.getResult(),
+      errors: compiler.getErrors(),
+      patches: compiler.getPatches(),
+    };
+  }
+
+  it("discards a broken line the same way in every chunk split", () => {
+    const text = 'Text(@bad) Text("stray")\n';
+    const whole = compileChunks([text]);
+    const afterArguments = compileChunks(["Text(@bad)", ' Text("stray")\n']);
+    const perCharacter = compileChunks([...text]);
+
+    expect(whole.result).toEqual({});
+    expect(whole.errors).toHaveLength(1);
+    expect(afterArguments).toEqual(whole);
+    expect(perCharacter).toEqual(whole);
+  });
 });
 
 const conformanceSchema = defineSchema((s) => ({
@@ -1951,6 +1994,58 @@ describe("stream stress bounds", () => {
     expect(compiler.getErrors()).toEqual([]);
     expect(compiler.getResult().state).toEqual(expected);
     expect(elapsed).toBeLessThan(200);
+  });
+
+  it("stays linear across thousands of one-line chunks of an unterminated state statement", () => {
+    const compiler = createSpecStreamCompiler<Record<string, unknown>>({});
+    const started = performance.now();
+    for (let i = 0; i < 8_000; i += 1) compiler.push("$ = {\n");
+    compiler.flush();
+    const elapsed = performance.now() - started;
+
+    expect(compiler.getResult()).toEqual({});
+    expect(compiler.getErrors().length).toBeGreaterThan(0);
+    expect(elapsed).toBeLessThan(200);
+  });
+
+  it("stays linear across thousands of one-line chunks of an unterminated JSON patch", () => {
+    const compiler = createSpecStreamCompiler<Record<string, unknown>>({});
+    const started = performance.now();
+    for (let i = 0; i < 8_000; i += 1) compiler.push('{"op":"add",\n');
+    compiler.flush();
+    const elapsed = performance.now() - started;
+
+    expect(compiler.getResult()).toEqual({});
+    expect(compiler.getErrors().length).toBeGreaterThan(0);
+    expect(elapsed).toBeLessThan(200);
+  });
+
+  it("stays linear across block and line chunks of an unterminated argument list", () => {
+    const chunked = (text: string, size: number) => {
+      const compiler = createSpecStreamCompiler<Record<string, unknown>>({});
+      const started = performance.now();
+      for (let i = 0; i < text.length; i += size) {
+        compiler.push(text.slice(i, i + size));
+      }
+      compiler.flush();
+      return {
+        elapsed: performance.now() - started,
+        result: compiler.getResult(),
+        errors: compiler.getErrors(),
+      };
+    };
+
+    const megabyte = "Stack(\n".repeat(Math.ceil((1024 * 1024) / 7));
+    const quarterMegabyte = "Stack(\n".repeat(Math.ceil((256 * 1024) / 7));
+    const whole = chunked(quarterMegabyte, quarterMegabyte.length);
+    const blocks = chunked(megabyte, 1024);
+    const lines = chunked(quarterMegabyte, 7);
+
+    expect(whole.elapsed).toBeLessThan(200);
+    expect(blocks.elapsed).toBeLessThan(200);
+    expect(lines.elapsed).toBeLessThan(200);
+    expect(lines.result).toEqual(whole.result);
+    expect(lines.errors).toEqual(whole.errors);
   });
 
   it("rejects oversized flat initial objects and strips unknown root keys in stream transforms", async () => {

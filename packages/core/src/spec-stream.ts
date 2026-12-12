@@ -569,12 +569,16 @@ interface ScanState {
   escaped: boolean;
 }
 
+type HoldKind = "args" | "top" | "line";
+
 interface TopLevelScanState {
   start: number;
   i: number;
   depth: number;
   quote: number;
   escaped: boolean;
+  stop: number;
+  stopAlt: number;
 }
 
 const EMPTY_ARGS: CallArgs = { positional: [], keywords: [] };
@@ -1052,13 +1056,14 @@ function readName(reader: CallReader, token: RegExp, message: string): string {
 
 function scanArgClose(
   text: string,
+  base: number,
   start: number,
   final: boolean,
   state: ScanState | null,
   charge: (count: number) => void,
 ): { end: number; state: ScanState | null } {
-  const resume = state !== null && state.start === start;
-  let index = resume ? state.i : start;
+  const resume = state !== null && state.i >= base && state.i >= start;
+  let index = resume ? state.i - base : start - base;
   let depth = resume ? state.depth : 0;
   let quote = resume ? state.quote : 0;
   let escaped = resume ? state.escaped : false;
@@ -1088,13 +1093,13 @@ function scanArgClose(
       depth -= 1;
       if (depth === 0) {
         charge(index + 1 - from);
-        return { end: index, state: null };
+        return { end: base + index, state: null };
       }
     }
   }
   charge(index - from);
   if (final) throw new Error("Unterminated argument list");
-  return { end: -1, state: { start, i: index, depth, quote, escaped } };
+  return { end: -1, state: { start, i: base + index, depth, quote, escaped } };
 }
 
 function scanTopLevel(
@@ -1133,14 +1138,15 @@ function scanTopLevel(
 
 function scanTopLevelResumable(
   text: string,
+  base: number,
   start: number,
   stop: number,
   stopAlt: number,
   state: TopLevelScanState | null,
   charge: (count: number) => void,
 ): { end: number; state: TopLevelScanState | null } {
-  const resume = state !== null && state.start === start;
-  let i = resume ? state.i : start;
+  const resume = state !== null && state.i >= base && state.i >= start;
+  let i = resume ? state.i - base : start - base;
   let depth = resume ? state.depth : 0;
   let quote = resume ? state.quote : 0;
   let escaped = resume ? state.escaped : false;
@@ -1162,7 +1168,7 @@ function scanTopLevelResumable(
     }
     if (depth === 0 && (code === stop || code === stopAlt)) {
       charge(i + 1 - from);
-      return { end: i, state: null };
+      return { end: base + i, state: null };
     }
     if (code === CH_LPAREN || code === CH_LBRACKET || code === CH_LBRACE) {
       depth += 1;
@@ -1175,7 +1181,18 @@ function scanTopLevelResumable(
     }
   }
   charge(i - from);
-  return { end: -1, state: { start, i, depth, quote, escaped } };
+  return {
+    end: -1,
+    state: {
+      start,
+      i: base + i,
+      depth,
+      quote,
+      escaped,
+      stop,
+      stopAlt,
+    },
+  };
 }
 
 function parseCallText(text: string): unknown {
@@ -1389,6 +1406,8 @@ function createCompiledStream<T>(
   let errorCount = 0;
   let scannedChars = 0;
   let topScanState: TopLevelScanState | null = null;
+  let holdKind: HoldKind | null = null;
+  let skippingToLineEnd = false;
 
   function exhaust(message: string): never {
     exhausted = true;
@@ -1396,6 +1415,8 @@ function createCompiledStream<T>(
     position = 0;
     scanState = null;
     topScanState = null;
+    holdKind = null;
+    skippingToLineEnd = false;
     throw new Error(message);
   }
 
@@ -1420,9 +1441,10 @@ function createCompiledStream<T>(
     if (nextPathBytes > MAX_STREAM_PATH_BYTES) {
       exhaust("Stream path budget exceeded");
     }
+    const cloned = clonePatch(patch);
     applySpecStreamPatch(result as unknown as Record<string, unknown>, patch);
     recordedPathBytes = nextPathBytes;
-    applied.push(clonePatch(patch));
+    applied.push(cloned);
   }
 
   function hasElement(id: string): boolean {
@@ -1633,9 +1655,22 @@ function createCompiledStream<T>(
   function recover(start: number): number {
     for (let i = start; i < buffer.length; i += 1) {
       const code = buffer.charCodeAt(i);
-      if (code === CH_LF || code === CH_SEMI) return i + 1;
+      if (code === CH_LF || code === CH_SEMI) {
+        chargeScan(i + 1 - start);
+        return i + 1;
+      }
     }
+    chargeScan(buffer.length - start);
     return -1;
+  }
+
+  function recoverGuarded(start: number): number {
+    try {
+      return recover(start);
+    } catch (error) {
+      recordError(error instanceof Error ? error.message : String(error));
+      return -1;
+    }
   }
 
   function parseNode(final: boolean, start = position): number {
@@ -1652,7 +1687,14 @@ function createCompiledStream<T>(
     if (index < buffer.length) {
       const code = buffer.charCodeAt(index);
       if (code === CH_LPAREN) {
-        const scan = scanArgClose(buffer, index, final, scanState, chargeScan);
+        const scan = scanArgClose(
+          buffer,
+          0,
+          index,
+          final,
+          scanState,
+          chargeScan,
+        );
         if (scan.end < 0) {
           scanState = scan.state;
           throw NEED_MORE;
@@ -1727,6 +1769,7 @@ function createCompiledStream<T>(
   function parseDollar(final: boolean): number {
     const scan = scanTopLevelResumable(
       buffer,
+      0,
       position + 1,
       CH_LF,
       CH_SEMI,
@@ -1750,6 +1793,7 @@ function createCompiledStream<T>(
   function parseJsonStatement(final: boolean): number {
     const scan = scanTopLevelResumable(
       buffer,
+      0,
       position + 1,
       CH_RBRACE,
       -1,
@@ -1772,10 +1816,22 @@ function createCompiledStream<T>(
 
   function pump(final: boolean): void {
     if (exhausted) return;
+    let nextHold: HoldKind | null = null;
     for (;;) {
       if (exhausted) break;
+      if (skippingToLineEnd) {
+        const next = recoverGuarded(position);
+        if (next < 0) {
+          position = buffer.length;
+          break;
+        }
+        position = next;
+        skippingToLineEnd = false;
+        continue;
+      }
       const start = position;
       let recovery = position;
+      let awaitingLine = false;
       try {
         let index = position;
         while (index < buffer.length) {
@@ -1823,6 +1879,7 @@ function createCompiledStream<T>(
           continue;
         }
         if (code === CH_BACKTICK) {
+          awaitingLine = true;
           const end = buffer.indexOf("\n", position);
           if (end < 0) {
             if (!final) throw NEED_MORE;
@@ -1835,6 +1892,7 @@ function createCompiledStream<T>(
         if (code === 47) {
           if (position + 1 >= buffer.length && !final) throw NEED_MORE;
           if (buffer.charCodeAt(position + 1) === 47) {
+            awaitingLine = true;
             const end = buffer.indexOf("\n", position);
             if (end < 0) {
               if (!final) throw NEED_MORE;
@@ -1848,6 +1906,14 @@ function createCompiledStream<T>(
         position = parseNode(final);
       } catch (error) {
         if (error === NEED_MORE) {
+          nextHold =
+            scanState !== null
+              ? "args"
+              : topScanState !== null
+                ? "top"
+                : awaitingLine
+                  ? "line"
+                  : null;
           position = start;
           break;
         }
@@ -1855,8 +1921,9 @@ function createCompiledStream<T>(
         scanState = null;
         topScanState = null;
         if (exhausted) break;
-        const next = recover(recovery);
+        const next = recoverGuarded(recovery);
         if (next < 0) {
+          if (!exhausted) skippingToLineEnd = !final;
           position = buffer.length;
           break;
         }
@@ -1881,6 +1948,39 @@ function createCompiledStream<T>(
       buffer = buffer.slice(position);
       position = 0;
     }
+    holdKind = nextHold;
+  }
+
+  function holdReady(chunk: string): boolean {
+    if (holdKind === "args" && scanState !== null) {
+      const scan = scanArgClose(
+        chunk,
+        scanState.i,
+        scanState.start,
+        false,
+        scanState,
+        chargeScan,
+      );
+      if (scan.end >= 0) return true;
+      scanState = scan.state;
+      return false;
+    }
+    if (holdKind === "top" && topScanState !== null) {
+      const scan = scanTopLevelResumable(
+        chunk,
+        topScanState.i,
+        topScanState.start,
+        topScanState.stop,
+        topScanState.stopAlt,
+        topScanState,
+        chargeScan,
+      );
+      if (scan.end >= 0) return true;
+      topScanState = scan.state;
+      return false;
+    }
+    if (holdKind === "line") return chunk.indexOf("\n") >= 0;
+    return true;
   }
 
   function collect(before: number): {
@@ -1905,10 +2005,23 @@ function createCompiledStream<T>(
         position = 0;
         scanState = null;
         topScanState = null;
+        holdKind = null;
+        skippingToLineEnd = false;
         return collect(before);
       }
       buffer += chunk;
-      if (STATEMENT_TRIGGER.test(chunk)) pump(false);
+      if (holdKind === null) {
+        if (STATEMENT_TRIGGER.test(chunk)) pump(false);
+        return collect(before);
+      }
+      let ready: boolean;
+      try {
+        ready = holdReady(chunk);
+      } catch (error) {
+        recordError(error instanceof Error ? error.message : String(error));
+        return collect(before);
+      }
+      if (ready) pump(false);
       return collect(before);
     },
 
@@ -1941,6 +2054,8 @@ function createCompiledStream<T>(
       pending = null;
       scanState = null;
       topScanState = null;
+      holdKind = null;
+      skippingToLineEnd = false;
       errorCount = 0;
       scannedChars = 0;
       const ids = initIdCounters(result);
@@ -2016,6 +2131,7 @@ function createStreamScanner(
   let lineKind: "undecided" | "candidate" | "prose" = "undecided";
   let pending = "";
   let fence: SpecStreamCompiler<Spec> | null = null;
+  let lastFenceLine: string | null = null;
 
   function emitPending(): void {
     if (!pending) return;
@@ -2037,10 +2153,25 @@ function createStreamScanner(
 
   function flushFence(): void {
     const compiler = fence;
-    if (!compiler) return;
+    const raw = lastFenceLine;
     fence = null;
-    if (compilerDiagnostics.get(compiler)?.isExhausted()) return;
+    lastFenceLine = null;
+    if (!compiler) return;
+    const diag = compilerDiagnostics.get(compiler);
+    if (diag?.isExhausted()) return;
+    const before = handlers.onInvalidLine
+      ? diag
+        ? diag.errorCount()
+        : compiler.getErrors().length
+      : 0;
     emitPatches(compiler.flush().newPatches);
+    if (
+      handlers.onInvalidLine &&
+      raw !== null &&
+      (diag ? diag.errorCount() : compiler.getErrors().length) > before
+    ) {
+      handlers.onInvalidLine(raw);
+    }
   }
 
   function classifyLine(terminated: boolean): void {
@@ -2068,7 +2199,9 @@ function createStreamScanner(
             ? diag.errorCount()
             : compiler.getErrors().length
           : 0;
-        emitPatches(compiler.push(`${raw}\n`).newPatches);
+        const patches = compiler.push(`${raw}\n`).newPatches;
+        lastFenceLine = patches.length ? null : raw;
+        emitPatches(patches);
         if (
           handlers.onInvalidLine &&
           (diag ? diag.errorCount() : compiler.getErrors().length) > before
