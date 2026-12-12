@@ -4,13 +4,13 @@ title: "Generation Modes"
 
 json-render supports two modes for AI-generated UI: **Standalone mode** for standalone UI and **Inline mode** for inline UI within a conversation.
 
-The mode controls how the AI formats its output and how your app processes the stream. The underlying JSONL patch format is the same in both modes.
+The mode controls how the model formats its output and whether it may reply with text only. Both modes compile to the same RFC 6902 patch stream, so renderers and streaming hooks receive the same data in either case.
 
 <GenerationModesDiagram />
 
 ## Standalone Mode
 
-In standalone mode, the AI outputs **only JSONL patches** — no prose, no markdown. The entire response is a UI spec.
+In standalone mode, the AI outputs **only component call-tree statements and `$` state lines**. The entire response is a UI spec, with no prose and no code fences.
 
 This is the default mode and is ideal for:
 
@@ -23,6 +23,7 @@ This is the default mode and is ideal for:
 
 ```typescript
 import { streamText } from "ai";
+import { catalog } from "@/lib/catalog";
 
 // Standalone mode is the default (no mode option needed)
 const systemPrompt = catalog.prompt({
@@ -37,11 +38,22 @@ const result = streamText({
   system: systemPrompt,
   prompt: userPrompt,
 });
+
+// Compile the model's call tree into RFC 6902 patch lines
+const stream = result.textStream
+  .pipeThrough(catalog.createStreamTransform())
+  .pipeThrough(new TextEncoderStream());
+
+return new Response(stream, {
+  headers: { "Content-Type": "text/plain; charset=utf-8" },
+});
 ```
+
+`createStreamTransform()` compiles each call-tree statement and `$` state line into patch lines, which are what the client reads. Pass an existing spec as the first argument when generating an edit so anchored statements resolve against it and new element ids continue after the current highest id.
 
 ### Client
 
-On the client, use `useUIStream` from `@json-render/react` or the lower-level `createSpecStreamCompiler` from `@json-render/core` to compile the JSONL stream into a spec:
+The client receives the compiled patch stream, not the call tree. Use `useUIStream` from `@json-render/react` to apply the patches as they arrive and expose the growing spec:
 
 ```tsx
 import { useUIStream } from "@json-render/react";
@@ -63,19 +75,25 @@ function Playground() {
 
 ### Example output
 
-The AI outputs only JSONL — one patch per line, no surrounding text:
+The AI streams a call tree and state lines, with no surrounding text:
 
 ```
-{"op":"add","path":"/root","value":"card-1"}
-{"op":"add","path":"/elements/card-1","value":{"type":"Card","props":{"title":"Sign In"},"children":["email","password","submit"]}}
-{"op":"add","path":"/elements/email","value":{"type":"Input","props":{"label":"Email","name":"email","type":"email"}}}
-{"op":"add","path":"/elements/password","value":{"type":"Input","props":{"label":"Password","name":"password","type":"password"}}}
-{"op":"add","path":"/elements/submit","value":{"type":"Button","props":{"label":"Sign In"}}}
+Card("Sign In"){
+  Stack(direction:"column", gap:"sm"){
+    Input(label:"Email", name:"email", type:"email")
+    Input(label:"Password", name:"password", type:"password")
+    Button("Sign In")
+  }
+}
+$ /form/email = ""
+$ /form/password = ""
 ```
+
+The transform turns those statements into `add` operations for `/elements/...`, `/root`, and `/state/...` before the response reaches the client.
 
 ## Inline Mode
 
-In inline mode, the AI responds **conversationally first**, then outputs JSONL patches on their own lines. Text-only replies are allowed when no UI is needed (e.g. greetings, clarifying questions).
+In inline mode, the AI responds **conversationally first**, then wraps its call tree and `$` state lines in a `spec` code fence. Text-only replies are allowed when no UI is needed (e.g. greetings, clarifying questions).
 
 This is ideal for:
 
@@ -101,17 +119,17 @@ const result = streamText({
 });
 
 // In your API route, pipe the stream through pipeJsonRender
-// to separate text from JSONL patches
+// to separate text from compiled spec parts
 const stream = createUIMessageStream({
   execute: async ({ writer }) => {
-    writer.merge(pipeJsonRender(result.toUIMessageStream()));
+    writer.merge(pipeJsonRender(result.toUIMessageStream(), catalog));
   },
 });
 
 return createUIMessageStreamResponse({ stream });
 ```
 
-`pipeJsonRender` inspects each line of the AI's response. Lines that parse as JSONL patches are emitted as `data-spec` parts (which the renderer picks up). Everything else is passed through as text.
+`pipeJsonRender` inspects each line of the AI's response. Lines inside the `spec` fence are compiled with the catalog and emitted as `data-spec` patch parts, which the renderer picks up. RFC 6902 patch lines are emitted the same way, and everything else is passed through as text. Without the catalog, fenced call-tree lines still compile, but positional arguments keep their `_0`, `_1` keys because there is no prop order to map them onto.
 
 ### Client
 
@@ -160,19 +178,23 @@ This renders all text before the UI. To keep text, tools, and the UI in their or
 
 ### Example output
 
-The AI writes a brief explanation, then JSONL patches on their own lines:
+The AI writes a brief explanation, then a `spec` fence holding the call tree and state lines:
 
-```
+````
 Here's a dashboard showing the latest crypto prices:
 
-{"op":"add","path":"/root","value":"dashboard"}
-{"op":"add","path":"/state/prices","value":[{"name":"Bitcoin","price":98450},{"name":"Ethereum","price":3120}]}
-{"op":"add","path":"/elements/dashboard","value":{"type":"Grid","props":{"columns":"2"},"children":["btc","eth"]}}
-{"op":"add","path":"/elements/btc","value":{"type":"Metric","props":{"label":"Bitcoin","value":{"$state":"/prices/0/price"}}}}
-{"op":"add","path":"/elements/eth","value":{"type":"Metric","props":{"label":"Ethereum","value":{"$state":"/prices/1/price"}}}}
+```spec
+Grid(columns:"2"){
+  Metric(label:"Bitcoin", value:$state("/prices/0/price"))
+  Metric(label:"Ethereum", value:$state("/prices/1/price"))
+}
+$ /prices = []
+$ /prices/0 = {name:"Bitcoin", price:98450}
+$ /prices/1 = {name:"Ethereum", price:3120}
 ```
+````
 
-If the user asks a simple question ("what does BTC stand for?"), the AI replies with text only — no JSONL.
+If the user asks a simple question ("what does BTC stand for?"), the AI replies with text only, without a fence.
 
 ## Quick Comparison
 
@@ -188,8 +210,8 @@ If the user asks a simple question ("what does BTC stand for?"), the AI replies 
     <tbody>
       <tr>
         <td>Output format</td>
-        <td>JSONL only</td>
-        <td>Text + JSONL</td>
+        <td>Call tree only</td>
+        <td>Text + <code>{"spec"}</code> fence</td>
       </tr>
       <tr>
         <td>Text-only replies</td>
@@ -215,7 +237,7 @@ If the user asks a simple question ("what does BTC stand for?"), the AI replies 
   </table>
 </div>
 
-Both modes use the same JSONL patch format (RFC 6902) and the same catalog/registry system. The only difference is whether the AI is allowed to include prose alongside the patches.
+Both modes produce the same RFC 6902 patch stream for the client. The difference is whether the model wraps its statements in a fence, and whether it may answer with text alone.
 
 ## Next
 

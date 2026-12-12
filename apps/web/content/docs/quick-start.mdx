@@ -107,9 +107,18 @@ export async function POST(req: Request) {
     prompt,
   });
 
-  return result.toTextStreamResponse();
+  // Compile the model's call tree into RFC 6902 patch lines
+  const stream = result.textStream
+    .pipeThrough(catalog.createStreamTransform())
+    .pipeThrough(new TextEncoderStream());
+
+  return new Response(stream, {
+    headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+  });
 }
 ```
+
+The transform compiles the model's call tree into the patch lines that `useUIStream` applies on the client.
 
 ## 4. Render the UI
 
