@@ -600,6 +600,7 @@ class CallReader {
     readonly text: string,
     public pos: number,
     readonly final: boolean,
+    readonly charge?: (count: number) => void,
   ) {}
 
   skipWhitespace(): void {
@@ -662,12 +663,18 @@ function decodeEscapes(body: string): string {
   return out;
 }
 
-function scanStringEnd(text: string, position: number, final: boolean): number {
+function scanStringEnd(
+  text: string,
+  position: number,
+  final: boolean,
+  charge?: (count: number) => void,
+): number {
   const quote = text[position]!;
   let index = position + 1;
   for (;;) {
     const close = text.indexOf(quote, index);
     if (close < 0) {
+      charge?.(text.length - position);
       if (final) throw new Error("Unterminated string");
       throw NEED_MORE;
     }
@@ -683,6 +690,7 @@ function scanStringEnd(text: string, position: number, final: boolean): number {
       index = close + 1;
       continue;
     }
+    charge?.(close - position + 1);
     return close;
   }
 }
@@ -693,7 +701,12 @@ function stringBody(text: string, start: number, close: number): string {
 }
 
 function readStringValue(reader: CallReader): string {
-  const close = scanStringEnd(reader.text, reader.pos, reader.final);
+  const close = scanStringEnd(
+    reader.text,
+    reader.pos,
+    reader.final,
+    reader.charge,
+  );
   const value = stringBody(reader.text, reader.pos, close);
   reader.pos = close + 1;
   return value;
@@ -1560,7 +1573,7 @@ function createCompiledStream<T>(
   }
 
   function parseNode(final: boolean, start = position): number {
-    const reader = new CallReader(buffer, start, final);
+    const reader = new CallReader(buffer, start, final, chargeScan);
     const name = readName(reader, NAME_STICKY, "Expected a component name");
     let index = reader.pos;
     while (index < buffer.length) {
@@ -1603,7 +1616,7 @@ function createCompiledStream<T>(
   }
 
   function parseAt(final: boolean): number {
-    const reader = new CallReader(buffer, position + 1, final);
+    const reader = new CallReader(buffer, position + 1, final, chargeScan);
     const name = readName(reader, ANCHOR_STICKY, "Expected a name");
     reader.skipWhitespace();
     let slot: string | null = null;
@@ -1946,7 +1959,7 @@ function createStreamScanner(
   }
 
   function ensureFence(): SpecStreamCompiler<Spec> {
-    fence = fence ?? createSpecStreamCompiler<Spec>({}, catalog);
+    fence = fence ?? createCompiledStream<Spec>({}, catalog, false);
     return fence;
   }
 
