@@ -82,6 +82,8 @@ $ node swift/JSONRender/Tools/conformance/render-fixtures.mjs --check
 
 ## Pull requests
 
+Before you start a new package or renderer, propose it in [Discussions](https://github.com/vercel-labs/json-render/discussions/new?category=ideas) so the scope is agreed before review. Large features can land as a series of focused pull requests, for example a catalog first, then the renderers, an example, and the documentation.
+
 Open pull requests against `main` and keep each one focused on a single change. Before opening a pull request, run:
 
 ```console
@@ -110,6 +112,14 @@ A new public `@json-render/*` package needs:
 - Entries in `apps/web/content/docs/api/meta.json`, `apps/web/lib/docs-navigation.ts`, and `apps/web/lib/page-titles.ts`.
 - A skill under `skills/<name>/`.
 - The same version as `@json-render/core`. Run `pnpm version:sync` after setting the version in `packages/core/package.json`.
+
+Reviewers also check that a new package:
+
+- Declares every package it imports in `package.json`. Libraries the app provides, such as `react` or `ink`, belong in `peerDependencies`, with the same version ranges the documentation gives.
+- Styles components only with what it depends on. A package without Tailwind CSS uses inline styles, not utility classes.
+- Sets an upper limit on numeric props that size or repeat output, such as `z.number().max(500)` for a width. Specs often come from a model, and the limit stops a malformed spec from requesting an unbounded layout. See [Designing Props for Generated Specs](https://json-render.dev/docs/catalog#designing-props-for-generated-specs).
+- Passes every URL from a spec through `sanitizeUrl` from `@json-render/core` before rendering it. See [Security](https://json-render.dev/docs/renderers#security).
+- Renders the component its name describes. A simplified stand-in says so in its name and description.
 
 ## Releases
 
