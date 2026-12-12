@@ -180,7 +180,13 @@ type PropCoercion =
   | { kind: "enum"; values: ReadonlySet<string> }
   | { kind: "string" }
   | { kind: "number" }
-  | { kind: "boolean" };
+  | { kind: "boolean" }
+  | {
+      kind: "object";
+      nullable: ReadonlySet<string>;
+      fields: ReadonlyMap<string, PropCoercion>;
+    }
+  | { kind: "array"; element: PropCoercion };
 
 const propOrderCache = new WeakMap<object, ComponentPropOrder>();
 const nullableMaterialize = new WeakMap<
@@ -277,7 +283,11 @@ function zodKind(def: Record<string, unknown>): string {
   return typeof type === "string" ? type.replace(/^Zod/, "").toLowerCase() : "";
 }
 
-function inferPropCoercion(def: Record<string, unknown>): PropCoercion | null {
+function inferPropCoercion(
+  def: Record<string, unknown>,
+  depth = 0,
+): PropCoercion | null {
+  if (depth >= 8) return null;
   const kind = zodKind(def);
   if (kind === "string") return { kind: "string" };
   if (kind === "number") return { kind: "number" };
@@ -314,13 +324,47 @@ function inferPropCoercion(def: Record<string, unknown>): PropCoercion | null {
     for (const option of def.options) {
       const optDef = zodDefinition(option);
       if (!optDef) return null;
-      const sub = inferPropCoercion(optDef);
+      const sub = inferPropCoercion(optDef, depth + 1);
       if (!sub || sub.kind !== "enum") return null;
       for (const value of sub.values) values.add(value);
     }
     if (values.size > 0) return { kind: "enum", values };
   }
+  if (kind === "object") {
+    const shape =
+      typeof def.shape === "function"
+        ? (def.shape as () => unknown)()
+        : def.shape;
+    if (!shape || typeof shape !== "object") return null;
+    const nullable = new Set<string>();
+    const fields = new Map<string, PropCoercion>();
+    for (const [name, field] of Object.entries(
+      shape as Record<string, unknown>,
+    )) {
+      const flags = fieldFlags(field, depth + 1);
+      if (flags.nullable && !flags.acceptsUndefined) nullable.add(name);
+      if (flags.coercion) fields.set(name, flags.coercion);
+    }
+    if (nullable.size > 0 || fields.size > 0) {
+      return { kind: "object", nullable, fields };
+    }
+  }
+  if (kind === "array") {
+    const itemSchema =
+      def.element ?? (typeof def.type === "object" ? def.type : null);
+    if (itemSchema) {
+      const flags = fieldFlags(itemSchema, depth + 1);
+      if (flags.coercion) return { kind: "array", element: flags.coercion };
+    }
+  }
   return null;
+}
+
+function isExpressionObject(value: Record<string, unknown>): boolean {
+  for (const key of Object.keys(value)) {
+    if (key.startsWith("$")) return true;
+  }
+  return false;
 }
 
 function coercePropValue(
@@ -328,6 +372,25 @@ function coercePropValue(
   coercion: PropCoercion | undefined,
 ): unknown {
   if (!coercion || value === null || value === undefined) return value;
+  if (coercion.kind === "array") {
+    if (!Array.isArray(value)) return value;
+    return value.map((item) => coercePropValue(item, coercion.element));
+  }
+  if (coercion.kind === "object") {
+    if (!isPlainObject(value) || isExpressionObject(value)) return value;
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) {
+      if (!FORBIDDEN_KEYS.has(key)) {
+        out[key] = coercePropValue(item, coercion.fields.get(key));
+      }
+    }
+    for (const key of coercion.nullable) {
+      if (!Object.hasOwn(out, key) && !FORBIDDEN_KEYS.has(key)) {
+        out[key] = null;
+      }
+    }
+    return out;
+  }
   if (typeof value === "object") return value;
   if (coercion.kind === "string") {
     if (typeof value === "number" || typeof value === "boolean") {
@@ -359,7 +422,10 @@ function coercePropValue(
   return value;
 }
 
-function fieldFlags(field: unknown): {
+function fieldFlags(
+  field: unknown,
+  depth = 0,
+): {
   optional: boolean;
   nullable: boolean;
   acceptsUndefined: boolean;
@@ -371,7 +437,7 @@ function fieldFlags(field: unknown): {
   let coercion: PropCoercion | null = null;
   let node: unknown = field;
 
-  for (let depth = 0; depth < 8; depth += 1) {
+  for (let step = 0; step < 8; step += 1) {
     const def = zodDefinition(node);
     if (!def) break;
     const kind = zodKind(def);
@@ -390,7 +456,7 @@ function fieldFlags(field: unknown): {
       nullable = true;
     }
     if (!wrapped) {
-      coercion = inferPropCoercion(def);
+      coercion = inferPropCoercion(def, depth);
       break;
     }
     node = def.innerType ?? def.in ?? def.wrapped ?? def.schema;

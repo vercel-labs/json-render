@@ -1789,6 +1789,80 @@ describe("bare literal values and expression aliases", () => {
     });
     expect(cat.validate(spec).success).toBe(true);
   });
+
+  it("materializes required nullable keys inside nested object and array props", () => {
+    const flatSchema = defineSchema((s) => ({
+      spec: s.object({
+        root: s.string(),
+        elements: s.record(
+          s.object({
+            type: s.ref("catalog.components"),
+            props: s.propsOf("catalog.components"),
+            children: s.array(s.string()),
+          }),
+        ),
+      }),
+      catalog: s.object({
+        components: s.map({
+          props: s.zod(),
+          slots: s.array(s.string()),
+          description: s.string(),
+        }),
+      }),
+    }));
+    const cat = defineCatalog(flatSchema, {
+      components: {
+        Root: { props: z.object({}), slots: ["default"], description: "Root" },
+        Table: {
+          props: z.object({
+            columns: z.array(
+              z.object({
+                header: z.string(),
+                width: z.string().nullable(),
+                align: z.enum(["left", "center", "right"]).nullable(),
+              }),
+            ),
+          }),
+          slots: [],
+          description: "Table",
+        },
+        Mesh: {
+          props: z.object({
+            material: z
+              .object({
+                color: z.string().nullable(),
+                metalness: z.number().nullable(),
+                wireframe: z.boolean().nullable(),
+              })
+              .nullable(),
+          }),
+          slots: [],
+          description: "Mesh",
+        },
+      },
+    });
+
+    const compiler = cat.createStreamCompiler();
+    compiler.push(
+      'Root{ Table([{header:"Item"},{header:"Qty",align:"right"}]); Mesh({color:"#fff",metalness:"0.5"}); Mesh($state("/mat")) }\n',
+    );
+    const { result: spec } = compiler.flush();
+
+    expect(compiler.getErrors()).toEqual([]);
+    expect(spec.elements.e2?.props).toEqual({
+      columns: [
+        { header: "Item", width: null, align: null },
+        { header: "Qty", width: null, align: "right" },
+      ],
+    });
+    expect(spec.elements.e3?.props).toEqual({
+      material: { color: "#fff", metalness: 0.5, wireframe: null },
+    });
+    expect(spec.elements.e4?.props).toEqual({
+      material: { $state: "/mat" },
+    });
+    expect(cat.validate(spec).success).toBe(true);
+  });
 });
 
 describe("stream stress bounds", () => {
