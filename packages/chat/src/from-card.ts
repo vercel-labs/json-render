@@ -253,13 +253,22 @@ export function cardToSpec(
 
   // An empty array means "everyone can see it" in Chat SDK, while the catalog
   // rejects an empty `visibleTo`, so the spec leaves the prop out instead.
-  const visibleTo = (value: unknown) => {
+  // If `visibleTo` is present and non-empty but cannot be read completely
+  // within the work budget (or holds no valid string ids), return `ok: false`
+  // so the caller omits the control rather than dropping its audience list.
+  const readVisibleTo = (
+    value: unknown,
+  ): { ok: true; ids: string[] | undefined } | { ok: false } => {
+    if (value === undefined || value === null)
+      return { ok: true, ids: undefined };
+    if (!Array.isArray(value)) return { ok: false };
+    if (value.length === 0) return { ok: true, ids: undefined };
     const ids = new Set<string>();
-    for (const id of asChildren(value)) {
-      if (!spend(1)) break;
+    for (const id of value) {
+      if (!spend(1)) return { ok: false };
       if (typeof id === "string" && id.length > 0) ids.add(id);
     }
-    return ids.size ? [...ids] : undefined;
+    return ids.size ? { ok: true, ids: [...ids] } : { ok: false };
   };
 
   const normalizeOptions = (list: unknown): Record<string, unknown>[] => {
@@ -363,7 +372,8 @@ export function cardToSpec(
     if (!control) return null;
     switch (control.type) {
       case "button": {
-        if (!control.id || !control.label) return null;
+        const audience = readVisibleTo(control.visibleTo);
+        if (!audience.ok || !control.id || !control.label) return null;
         return open(
           "Button",
           provided({
@@ -374,13 +384,14 @@ export function cardToSpec(
             actionType: control.actionType || undefined,
             disabled: control.disabled ?? undefined,
             tooltip: control.tooltip || undefined,
-            visibleTo: visibleTo(control.visibleTo),
+            visibleTo: audience.ids,
           }),
         );
       }
       case "link-button": {
+        const audience = readVisibleTo(control.visibleTo);
         const url = navUrl(control.url);
-        if (!url || !control.label) return null;
+        if (!audience.ok || !url || !control.label) return null;
         return open(
           "LinkButton",
           provided({
@@ -388,7 +399,7 @@ export function cardToSpec(
             url,
             style: control.style || undefined,
             tooltip: control.tooltip || undefined,
-            visibleTo: visibleTo(control.visibleTo),
+            visibleTo: audience.ids,
           }),
         );
       }

@@ -786,11 +786,94 @@ describe("cardToSpec work-budget regressions", () => {
 
     expect(performance.now() - start).toBeLessThan(500);
     expect(byType(tableSpec, "Table")).toEqual([]);
-    const button = byType(visibleSpec, "Button")[0];
-    expect((button?.props.visibleTo as string[]).length).toBeLessThanOrEqual(
-      4000,
-    );
+    // Oversized visibleTo drops the restricted control instead of truncating or clearing it.
+    expect(byType(visibleSpec, "Button")).toEqual([]);
     expect(byType(nullSpec, "Fields")).toEqual([]);
     expect(only(scalarSpec, "Table").props.rows).toEqual([[""]]);
+  });
+
+  it("omits restricted controls when remaining work exhausts before reading visibleTo", () => {
+    // Work budget is 4000: 1 table + 2 headers + 1997 rows * 2 + 1 text = 3998,
+    // leaving 2 units: 1 for Actions + 1 for Button + 0 left for visibleTo.
+    const rows = Array.from({ length: 1997 }, (_, i) => ["k", String(i)]);
+    const zeroLeft = cardToSpec(
+      card(
+        [
+          { type: "table", headers: ["A", "B"], rows },
+          { type: "text", content: "padding" },
+          {
+            type: "actions",
+            children: [
+              {
+                type: "button",
+                id: "approve",
+                label: "Approve",
+                visibleTo: ["U01APPROVER"],
+              },
+              {
+                type: "link-button",
+                url: "https://example.com/admin",
+                label: "Admin",
+                visibleTo: ["U01APPROVER"],
+              },
+            ],
+          },
+        ],
+        { title: "Boundary zero" },
+      ),
+      { maxElements: 10 },
+    );
+    expect(byType(zeroLeft, "Button")).toEqual([]);
+    expect(byType(zeroLeft, "LinkButton")).toEqual([]);
+
+    // Same setup with 1 unit left for a 2-id visibleTo: partial truncation also drops the control.
+    const partialLeft = cardToSpec(
+      card(
+        [
+          { type: "table", headers: ["A", "B"], rows },
+          {
+            type: "actions",
+            children: [
+              {
+                type: "button",
+                id: "approve",
+                label: "Approve",
+                visibleTo: ["U01APPROVER", "U02APPROVER"],
+              },
+            ],
+          },
+        ],
+        { title: "Boundary partial" },
+      ),
+      { maxElements: 10 },
+    );
+    expect(byType(partialLeft, "Button")).toEqual([]);
+
+    // Non-array or empty-string-only visibleTo also drops the control.
+    const malformed = cardToSpec(
+      card(
+        [
+          {
+            type: "actions",
+            children: [
+              {
+                type: "button",
+                id: "b1",
+                label: "Bad1",
+                visibleTo: "U01" as unknown as string[],
+              },
+              {
+                type: "button",
+                id: "b2",
+                label: "Bad2",
+                visibleTo: [""],
+              },
+            ],
+          },
+        ],
+        { title: "Malformed" },
+      ),
+    );
+    expect(byType(malformed, "Button")).toEqual([]);
   });
 });
