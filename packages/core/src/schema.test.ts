@@ -410,8 +410,8 @@ describe("catalog.prompt", () => {
       actions: {},
     });
     const prompt = catalog.prompt();
-    expect(prompt).toContain("MyBox(0)");
-    expect(prompt).toContain('MyLabel("example")');
+    expect(prompt).toContain("MyBox(padding:0)");
+    expect(prompt).toContain('MyLabel(text:"example")');
   });
 
   it("does not include hardcoded component names not in catalog", () => {
@@ -457,7 +457,9 @@ describe("catalog.prompt", () => {
       actions: {},
     });
     const prompt = catalog.prompt();
-    expect(prompt).toContain('Widget("example", 0, true, "primary")');
+    expect(prompt).toContain(
+      'Widget(title:"example", count:0, active:true, variant:"primary")',
+    );
   });
 
   it("uses explicit example over Zod-generated values", () => {
@@ -476,7 +478,7 @@ describe("catalog.prompt", () => {
       actions: {},
     });
     const prompt = catalog.prompt();
-    expect(prompt).toContain('Heading("Welcome", "h1")');
+    expect(prompt).toContain('Heading(text:"Welcome", level:"h1")');
   });
 
   it("uses custom promptTemplate when schema has one", () => {
@@ -571,6 +573,143 @@ describe("catalog.prompt", () => {
     expect(prompt).toContain("{$value: expr, ...}");
     expect(prompt).toContain("comparison operands");
     expect(prompt).toContain("{$scale: ...}");
+  });
+
+  it("teaches named arguments and object expressions only", () => {
+    const catalog = defineCatalog(testSchema, {
+      components: {
+        Text: {
+          props: z.object({ content: z.string() }),
+          description: "",
+          slots: [],
+        },
+      },
+      actions: {},
+    });
+    const prompt = catalog.prompt();
+
+    expect(prompt).toContain("`<Type>(name:value, ...){children}`");
+    expect(prompt).not.toContain("Container{");
+    expect(prompt).toContain("write every argument as `name:value`");
+    expect(prompt).toContain("never pass `undefined`");
+    expect(prompt).toContain("Start with one single root component");
+    expect(prompt).toContain("never emit sibling top-level calls");
+    expect(prompt).toContain(
+      "A `{...}` child block holds component calls only",
+    );
+    expect(prompt).not.toContain("positionally");
+    expect(prompt).not.toContain('$state("/p")');
+    expect(prompt).not.toContain('$bindState("/p")');
+    expect(prompt).not.toContain('$item("f")');
+  });
+
+  it("documents every object expression form", () => {
+    const catalog = defineCatalog(testSchema, {
+      components: {
+        Text: {
+          props: z.object({ content: z.string() }),
+          description: "",
+          slots: [],
+        },
+      },
+      actions: {},
+    });
+    const prompt = catalog.prompt();
+
+    expect(prompt).toContain('`{$state:"/p"}` read');
+    expect(prompt).toContain('`{$bindState:"/p"}` two-way input bind');
+    expect(prompt).toContain('`{$item:"f"}`/`{$bindItem:"f"}`/`{$index:true}`');
+    expect(prompt).toContain('`{$template:"Hi ${/name}"}` template');
+    expect(prompt).toContain('`{$cond:{$state:"/p"},$then:a,$else:b}`');
+  });
+
+  it("documents both state seeding forms", () => {
+    const catalog = defineCatalog(testSchema, {
+      components: {
+        Text: {
+          props: z.object({ content: z.string() }),
+          description: "",
+          slots: [],
+        },
+      },
+      actions: {},
+    });
+    const prompt = catalog.prompt();
+
+    expect(prompt).toContain("$ = {a:{b:v}}");
+    expect(prompt).toContain("$ /a/b = v");
+    expect(prompt).toContain("never write a literal slash key");
+  });
+
+  it("prints tuples compactly and explains the notation", () => {
+    const catalog = defineCatalog(testSchema, {
+      components: {
+        Mesh: {
+          props: z.object({
+            position: z.tuple([z.number(), z.number(), z.number()]),
+            label: z.tuple([z.number(), z.string()]),
+          }),
+          description: "",
+          slots: [],
+        },
+      },
+      actions: {},
+    });
+    const prompt = catalog.prompt();
+
+    expect(prompt).toContain("position: number[3]");
+    expect(prompt).toContain("label: [number, string]");
+    expect(prompt).toContain("a fixed 3-item tuple");
+  });
+
+  it("nests example children only in a component that accepts them", () => {
+    const catalog = defineCatalog(testSchema, {
+      components: {
+        Sphere: {
+          props: z.object({ radius: z.number() }),
+          description: "",
+          slots: [],
+        },
+        Box: {
+          props: z.object({ width: z.number() }),
+          description: "",
+          slots: [],
+        },
+      },
+      actions: {},
+    });
+    const prompt = catalog.prompt();
+    const example = prompt.split("Example:\n")[1]!.split("\n\n")[0]!;
+
+    expect(example).toMatch(/^(Box|Sphere)\((width|radius):0\)$/);
+    expect(example.split("\n")).toHaveLength(1);
+  });
+
+  it("lists two example children on their own lines under a container root", () => {
+    const catalog = defineCatalog(testSchema, {
+      components: {
+        Box: {
+          props: z.object({ width: z.number() }),
+          description: "",
+          slots: [],
+        },
+        Sphere: {
+          props: z.object({ radius: z.number() }),
+          description: "",
+          slots: [],
+        },
+        Group: {
+          props: z.object({}),
+          description: "",
+          slots: ["default"],
+        },
+      },
+      actions: {},
+    });
+    const prompt = catalog.prompt();
+    const example = prompt.split("Example:\n")[1]!.split("\n\n")[0]!;
+
+    expect(example).toBe("Group{\nBox(width:0)\nSphere(radius:0)\n}");
   });
 });
 

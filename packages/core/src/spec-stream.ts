@@ -583,6 +583,13 @@ interface TopLevelScanState {
 
 const EMPTY_ARGS: CallArgs = { positional: [], keywords: [] };
 
+const OMITTED_ARG = Symbol("omitted-arg");
+
+const DISCARDED_OWNER = "";
+
+const MULTIPLE_ROOTS_ERROR =
+  "Multiple top-level roots are not allowed; wrap children in a single root component";
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -996,6 +1003,24 @@ function tryReadKeyword(reader: CallReader): string | null {
   return key;
 }
 
+/**
+ * Read one argument value, marking a bare `undefined` as passed so the catalog
+ * plan can decide whether to drop it. A quoted `"undefined"` stays a string.
+ */
+function readArgValue(reader: CallReader): unknown {
+  reader.skipWhitespace();
+  const match = stickyMatch(BARE_STICKY, reader.text, reader.pos);
+  if (match && match[0] === "undefined") {
+    const next = reader.pos + match[0].length;
+    if (next >= reader.text.length && !reader.final) {
+      reader.needMore("Unterminated argument list");
+    }
+    reader.pos = next;
+    return OMITTED_ARG;
+  }
+  return readCallValue(reader);
+}
+
 function readCallArgs(reader: CallReader): CallArgs {
   const text = reader.text;
   reader.skipWhitespace();
@@ -1017,10 +1042,10 @@ function readCallArgs(reader: CallReader): CallArgs {
     const save = reader.pos;
     const key = tryReadKeyword(reader);
     if (key !== null) {
-      keywords.push([key, readCallValue(reader)]);
+      keywords.push([key, readArgValue(reader)]);
     } else {
       reader.pos = save;
-      positional.push(readCallValue(reader));
+      positional.push(readArgValue(reader));
     }
     reader.skipWhitespace();
     if (reader.pos >= text.length)
@@ -1251,18 +1276,43 @@ function mapCallArgs(
   type: string,
   args: CallArgs,
   plan: ComponentPropOrder | undefined,
-): { props: Record<string, unknown>; meta: ElementMeta | null } {
+): {
+  props: Record<string, unknown>;
+  meta: ElementMeta | null;
+  errors: string[];
+} {
   const ordered = plan ? plan.ordered : EMPTY_PROP_ORDER.ordered;
   const coercions = plan ? propCoercions.get(plan) : undefined;
   const props: Record<string, unknown> = {};
+  const errors: string[] = [];
   for (let i = 0; i < args.positional.length; i += 1) {
     const key = i < ordered.length ? ordered[i]! : `_${i}`;
-    if (!FORBIDDEN_KEYS.has(key)) {
-      props[key] = coercePropValue(args.positional[i], coercions?.get(key));
+    if (FORBIDDEN_KEYS.has(key)) continue;
+    const value = args.positional[i];
+    if (value === OMITTED_ARG) {
+      if (!plan) {
+        errors.push(
+          `${type}: bare undefined passed for positional argument ${i}`,
+        );
+      } else if (plan.required.has(key)) {
+        errors.push(
+          `${type}: bare undefined passed for required prop "${key}"`,
+        );
+      }
+      continue;
     }
+    props[key] = coercePropValue(value, coercions?.get(key));
   }
   let meta: ElementMeta | null = null;
   for (const [key, value] of args.keywords) {
+    if (value === OMITTED_ARG) {
+      if (plan?.required.has(key)) {
+        errors.push(
+          `${type}: bare undefined passed for required prop "${key}"`,
+        );
+      }
+      continue;
+    }
     if (key === "$visible") {
       meta = meta ?? {};
       meta.visible = value;
@@ -1287,7 +1337,7 @@ function mapCallArgs(
       }
     }
   }
-  return { props, meta };
+  return { props, meta, errors };
 }
 
 function createCatalogPlans(
@@ -1408,6 +1458,7 @@ function createCompiledStream<T>(
   let topScanState: TopLevelScanState | null = null;
   let holdKind: HoldKind | null = null;
   let skippingToLineEnd = false;
+  let callRootEmitted = false;
 
   function exhaust(message: string): never {
     exhausted = true;
@@ -1623,12 +1674,23 @@ function createCompiledStream<T>(
   }
 
   function emitNode(name: string, args: CallArgs): string {
-    const mapped = mapCallArgs(name, args, plans.get(name));
-    const id = addElement(name, mapped.props, mapped.meta);
     const frame = frames[frames.length - 1];
-    if (!frame) record({ op: "add", path: "/root", value: id });
-    else if (frame.kind === "slot") appendSlot(frame.owner, frame.slot, id);
-    else appendChild(frame.owner, id);
+    if (frame?.owner === DISCARDED_OWNER) return DISCARDED_OWNER;
+    if (!frame && callRootEmitted) {
+      recordError(MULTIPLE_ROOTS_ERROR);
+      return DISCARDED_OWNER;
+    }
+    const mapped = mapCallArgs(name, args, plans.get(name));
+    for (const message of mapped.errors) recordError(message);
+    const id = addElement(name, mapped.props, mapped.meta);
+    if (!frame) {
+      callRootEmitted = true;
+      record({ op: "add", path: "/root", value: id });
+    } else if (frame.kind === "slot") {
+      appendSlot(frame.owner, frame.slot, id);
+    } else {
+      appendChild(frame.owner, id);
+    }
     return id;
   }
 
@@ -2027,7 +2089,13 @@ function createCompiledStream<T>(
 
     flush() {
       const before = applied.length;
-      if (!exhausted) pump(true);
+      if (!exhausted) {
+        pump(true);
+        if (frames.length > 0) {
+          frames = [];
+          pending = null;
+        }
+      }
       return collect(before);
     },
 
@@ -2065,6 +2133,7 @@ function createCompiledStream<T>(
       recordedPathBytes = 0;
       statementCount = 0;
       exhausted = false;
+      callRootEmitted = false;
     },
   };
 

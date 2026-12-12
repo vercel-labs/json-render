@@ -1016,23 +1016,17 @@ function generatePrompt<TDef extends SchemaDefinition, TCatalog>(
   const supportsEvents = elementShape?.on !== undefined;
   const supportsWatch = elementShape?.watch !== undefined;
 
+  const componentNames = catalog.componentNames;
   const componentDefs = Object.values(components ?? {});
   const hasNamedSlots = componentDefs.some((def) =>
     (def.slots ?? []).some((slot) => slot !== "default"),
   );
   const hasEvents = componentDefs.some((def) => (def.events ?? []).length > 0);
+  const hasTuples = componentDefs.some((def) =>
+    def.props ? /\w\[\d+\]/.test(formatZodType(def.props)) : false,
+  );
 
-  const componentNames = catalog.componentNames;
-  const comp1 = componentNames[0] ?? "Component";
-  const comp2 = componentNames[1] ?? comp1;
-  const comp1Def = components?.[comp1];
-  const comp2Def = components?.[comp2];
-
-  const calls = [
-    `${formatExampleCall(comp1, comp1Def, "container")}{`,
-    formatExampleCall(comp2, comp2Def, "leaf"),
-    "}",
-  ];
+  const calls = formatExampleTree(components);
   const exampleLines = mode === "inline" ? ["```spec", ...calls, "```"] : calls;
 
   const lines: string[] = [
@@ -1042,9 +1036,14 @@ function generatePrompt<TDef extends SchemaDefinition, TCatalog>(
     mode === "inline"
       ? "Reply conversationally in 1-3 sentences, then wrap component call-tree statements (and optional `$` state lines) in a ```spec fence. Reply with text only if no UI is needed."
       : "Output ONLY component call-tree statements (and optional `$` state lines). No markdown, prose, code fences, or leading indentation.",
-    'Syntax: `Type(arg1,arg2){children}`. Omit `()` on prop-less containers (`Container{...}`) and `{}` on leaves (`Leaf("Hi")`); prop-less leaf is `Leaf()`.',
-    'Pass args positionally in signature order, omit trailing optional args, or name a prop directly (e.g. `gap:"md"` — never write literal `key:`) to skip earlier optional args. Put `$visible`, `$on`, `$repeat`, and `$watch` INSIDE `(...)` as named args, never after `)`. Never use JS ternaries (`a?b:c`); use `{$cond:a,$then:b,$else:c}`.',
-    "Start with the root container on line 1 so the UI paints immediately. Pass static read-only data (metrics, tables, charts, fixed lists) directly inline; only use `$` state for interactive inputs (`$bindState`), actions, `$visible`, or `$repeat`.",
+    'Syntax: `<Type>(name:value, ...){children}`. Omit `()` when passing no props (`<Type>{...}`) and `{}` on leaves (`<Type>(name:"Hi")`); a prop-less leaf is `<Type>()`.',
+    'Write every argument as `name:value`, in any order: skip optional `?` props you do not use and never pass `undefined`. Put element options (`$visible`, `$repeat`, `$on`, `$watch`) INSIDE `(...)` as named options, never after `)`; bind state/item props as named prop values (`value:{$bindState:"/p"}`, `checked:{$bindItem:"f"}`), never as bare `$bindState:"/p"`. A `{...}` child block holds component calls only, never bare expressions. Never use JS ternaries (`a?b:c`); use `{$cond:{$state:"/a"},$then:b,$else:c}`.',
+    'Start with one single root component on line 1 that wraps the whole UI in `{...}` (never emit sibling top-level calls). Pass static read-only data (metrics, tables, charts, fixed lists) directly inline; only use `$` state for interactive inputs (`value:{$bindState:"/p"}`), actions, `$visible`, or `$repeat`.',
+    ...(hasTuples
+      ? [
+          "A type written `number[3]` is a fixed 3-item tuple; pass an array such as `[0,1,0]`.",
+        ]
+      : []),
     ...(supportsNamedSlots && hasNamedSlots
       ? ["Named slots: `@slotName{...}` inside the parent `{...}`."]
       : []),
@@ -1079,11 +1078,11 @@ function generatePrompt<TDef extends SchemaDefinition, TCatalog>(
   }
 
   const exprParts = [
-    '`$state("/p")` read',
-    '`$bindState("/p")` two-way input bind',
-    '`$item("f")`/`$bindItem("f")`/`$index` in repeats',
-    '`$template("Hi ${/name}")` template',
-    "`{$cond:c,$then:a,$else:b}`",
+    '`{$state:"/p"}` read',
+    '`{$bindState:"/p"}` two-way input bind',
+    '`{$item:"f"}`/`{$bindItem:"f"}`/`{$index:true}` in repeats',
+    '`{$template:"Hi ${/name}"}` template',
+    '`{$cond:{$state:"/p"},$then:a,$else:b}` conditional value',
   ];
   if (functions && Object.keys(functions).length > 0) {
     exprParts.push(
@@ -1108,10 +1107,10 @@ function generatePrompt<TDef extends SchemaDefinition, TCatalog>(
 
   lines.push(
     "VISIBILITY ($visible):",
-    'Put `$visible` inside `(...)`: `Container($visible:{$state:"/tab",eq:"a"}){...}`. Supports `$state("/p")`, `{$state:"/p",eq:"v"}` (`eq|neq|gt|gte|lt|lte`, `not:true`), `{$value: expr, ...}` (comparison operands accept expressions), `{$item:"f",...}` (filters repeats), `[a,b]` (AND), `{$and:[...]}`, `{$or:[...]}`, `true|false`. A visible condition object must use exactly one of $state, $item, $index, or $value.',
+    'Put `$visible` inside `(...)`: `<Type>($visible:{$state:"/tab",eq:"a"}){...}`. Supports `{$state:"/p",eq:"v"}` (`eq|neq|gt|gte|lt|lte`, `not:true`), `{$value: expr, ...}` (comparison operands accept expressions), `{$item:"f",...}` (filters repeats), `[a,b]` (AND), `{$and:[...]}`, `{$or:[...]}`, `true|false`. A visible condition object must use exactly one of $state, $item, $index, or $value.',
     "",
     "DYNAMIC LISTS ($repeat) & STATE:",
-    'Put `$repeat` on the parent container call and `$bindState("/p")` / `$bindItem("f")` directly as prop args inside `(...)`: `Container($repeat:["/items","id"]){ Leaf($bindItem("title")) }`. Nested repeat: `{statePath:{$item:"sub"},key:"id"}`. Emit `$` state AFTER the tree only when needed: `$ = {k:v}` for scalars; `$ /items = []` then `$ /items/0 = {...}` per item. Use JSON Pointers (`/a/0/b`).',
+    'Put `$repeat` on the parent call and bind props as named prop values (`value:{$bindState:"/p"}`, `checked:{$bindItem:"f"}`): `<Parent>($repeat:["/items","id"]){ <Child>(label:{$item:"title"}, checked:{$bindItem:"done"}) }`. Nested repeat: `{statePath:{$item:"sub"},key:"id"}`. Emit `$` state AFTER the tree only when needed: `$ = {a:{b:v}}` replaces all state, while `$ /a/b = v` sets one nested path (`state.a.b`) — never write a literal slash key such as `$ = {"/a/b": v}`. Lists: `$ /items = []` then `$ /items/0 = {...}` per item. Paths are JSON Pointers (`/a/0/b`).',
   );
 
   const listHints = [
@@ -1121,7 +1120,7 @@ function generatePrompt<TDef extends SchemaDefinition, TCatalog>(
         ]
       : []),
     ...(hasAction(builtInActions, actions, "removeState")
-      ? ["`removeState` deletes (`{statePath,index:$index}`)"]
+      ? ["`removeState` deletes (`{statePath,index:{$index:true}}`)"]
       : []),
   ];
   if (listHints.length > 0) {
@@ -1132,7 +1131,7 @@ function generatePrompt<TDef extends SchemaDefinition, TCatalog>(
   if (supportsEvents && (hasEvents || hasActions)) {
     lines.push(
       "EVENTS ($on):",
-      'Always wire interactive buttons/controls with `$on` inside `(...)`: `Control("Submit",$on:{press:"submit"})` or `Control("General",$on:{press:{action:"setState",params:{statePath:"/tab",value:"general"}}})`.',
+      'Always wire interactive buttons/controls with `$on` inside `(...)`: `<Type>(label:"Submit",$on:{press:"submit"})` or `<Type>(label:"General",$on:{press:{action:"setState",params:{statePath:"/tab",value:"general"}}})`.',
       "",
     );
   }
@@ -1165,7 +1164,7 @@ function generatePrompt<TDef extends SchemaDefinition, TCatalog>(
       ? "Wrap the call tree in a ```spec fence after a short conversational reply; no leading indentation"
       : "Output ONLY component call-tree statements (and optional `$` state lines), with no markdown, prose, fences, or leading indentation",
     "Start with the root container on line 1; pass static data inline and emit `$` state after the tree only when interactive or repeated",
-    "ONLY use listed components; pass args positionally and omit trailing optional args",
+    "ONLY use listed components; write every argument as `name:value` and omit the optional props you do not use",
     ...(catalog.schema.defaultRules ?? []),
     ...customRules,
   ];
@@ -1283,6 +1282,11 @@ function generateExampleValue(schema: z.ZodType): unknown {
     case "ZodArray":
     case "array":
       return [];
+    case "ZodTuple":
+    case "tuple": {
+      const items = Array.isArray(def.items) ? (def.items as z.ZodType[]) : [];
+      return items.map((item) => generateExampleValue(item));
+    }
     case "ZodObject":
     case "object":
       return generateExamplePropsFromZod(schema);
@@ -1356,50 +1360,60 @@ function formatComponentNotes(
 }
 
 /**
+ * Build the example call tree for a catalog using only its declared slot metadata.
+ *
+ * When a catalog declares `slots` on its components, children nest only inside a
+ * component with a `"default"` slot; when a catalog omits `slots` everywhere, any
+ * component accepts children so the first component wraps the next two.
+ */
+function formatExampleTree(
+  components: Record<string, CatalogComponentDef> | undefined,
+): string[] {
+  const entries = Object.entries(components ?? {});
+  if (entries.length === 0) return ["<Type>()"];
+  const hasSlotMeta = entries.some(([, def]) => Array.isArray(def.slots));
+  const acceptsChildren = (def: CatalogComponentDef) =>
+    hasSlotMeta ? (def.slots ?? []).includes("default") : true;
+  const root = entries.find(([, def]) => acceptsChildren(def));
+  if (!root) {
+    const [name, def] = entries[0]!;
+    return [formatExampleCall(name, def, "leaf")];
+  }
+  const children = entries.filter(([name]) => name !== root[0]).slice(0, 2);
+  if (children.length === 0) {
+    return [formatExampleCall(root[0], root[1], "leaf")];
+  }
+  return [
+    `${formatExampleCall(root[0], root[1], "container")}{`,
+    ...children.map(([name, def]) => formatExampleCall(name, def, "leaf")),
+    "}",
+  ];
+}
+
+/**
  * Format an example call for a catalog component, filled with example props.
  */
 function formatExampleCall(
   name: string,
   def: CatalogComponentDef | undefined,
   kind: "container" | "leaf",
-  extraArg?: string,
-  useRepeatItem?: boolean,
 ): string {
-  const propArgs = formatExampleArgs(def, useRepeatItem);
-  const allArgs = [propArgs, extraArg].filter(Boolean).join(", ");
-  if (allArgs) return `${name}(${allArgs})`;
+  const propArgs = formatExampleArgs(def);
+  if (propArgs) return `${name}(${propArgs})`;
   return kind === "leaf" ? `${name}()` : name;
 }
 
 /**
- * Format example positional args for a component in signature order.
+ * Format the example named arguments for a component.
  */
-function formatExampleArgs(
-  def: CatalogComponentDef | undefined,
-  useRepeatItem?: boolean,
-): string {
+function formatExampleArgs(def: CatalogComponentDef | undefined): string {
   if (!def?.props) return "";
   const values = getExampleProps(def);
   const { ordered } = getComponentPropOrder(def.props);
   const parts: string[] = [];
-  let positional = true;
-  let substitutedItem = false;
   for (const name of ordered) {
     if (name in values) {
-      let rendered: string;
-      if (
-        useRepeatItem &&
-        !substitutedItem &&
-        typeof values[name] === "string"
-      ) {
-        rendered = '$item("title")';
-        substitutedItem = true;
-      } else {
-        rendered = JSON.stringify(values[name]);
-      }
-      parts.push(positional ? rendered : `${name}:${rendered}`);
-    } else {
-      positional = false;
+      parts.push(`${name}:${JSON.stringify(values[name])}`);
     }
   }
   return parts.join(", ");
@@ -1436,8 +1450,8 @@ function getZodTypeName(schema: z.ZodType): string {
 /**
  * Format a Zod type into a human-readable string
  */
-function formatZodType(schema: z.ZodType): string {
-  if (!schema || !schema._def) return "unknown";
+function formatZodType(schema: z.ZodType, depth = 0): string {
+  if (!schema || !schema._def || depth >= 10) return "unknown";
   const def = schema._def as unknown as Record<string, unknown>;
   const typeName = getZodTypeName(schema);
 
@@ -1481,7 +1495,19 @@ function formatZodType(schema: z.ZodType): string {
             ? def.type
             : undefined
       ) as z.ZodType | undefined;
-      return inner ? `Array<${formatZodType(inner)}>` : "Array<unknown>";
+      return inner
+        ? `Array<${formatZodType(inner, depth + 1)}>`
+        : "Array<unknown>";
+    }
+    case "ZodTuple":
+    case "tuple": {
+      const items = Array.isArray(def.items) ? (def.items as z.ZodType[]) : [];
+      if (items.length === 0) return "[]";
+      const formatted = items.map((item) => formatZodType(item, depth + 1));
+      const uniform = formatted.every((type) => type === formatted[0]);
+      return uniform
+        ? `${formatted[0]}[${items.length}]`
+        : `[${formatted.join(", ")}]`;
     }
     case "ZodObject":
     case "object": {
@@ -1499,7 +1525,7 @@ function formatZodType(schema: z.ZodType): string {
             innerTypeName === "ZodNullable" ||
             innerTypeName === "optional" ||
             innerTypeName === "nullable";
-          return `${key}${isOptional ? "?" : ""}: ${formatZodType(value)}`;
+          return `${key}${isOptional ? "?" : ""}: ${formatZodType(value, depth + 1)}`;
         })
         .join(", ");
       return `{ ${props} }`;
@@ -1509,13 +1535,13 @@ function formatZodType(schema: z.ZodType): string {
     case "ZodNullable":
     case "nullable": {
       const inner = (def.innerType as z.ZodType) ?? (def.wrapped as z.ZodType);
-      return inner ? formatZodType(inner) : "unknown";
+      return inner ? formatZodType(inner, depth + 1) : "unknown";
     }
     case "ZodUnion":
     case "union": {
       const options = def.options as z.ZodType[] | undefined;
       return options
-        ? options.map((opt) => formatZodType(opt)).join(" | ")
+        ? options.map((opt) => formatZodType(opt, depth + 1)).join(" | ")
         : "unknown";
     }
     case "ZodRecord":
@@ -1523,14 +1549,16 @@ function formatZodType(schema: z.ZodType): string {
       const keyType = (def.keyType as z.ZodType) ?? undefined;
       const valueType =
         (def.valueType as z.ZodType) ?? (def.element as z.ZodType) ?? undefined;
-      const keyStr = keyType ? formatZodType(keyType) : "string";
-      const valueStr = valueType ? formatZodType(valueType) : "unknown";
+      const keyStr = keyType ? formatZodType(keyType, depth + 1) : "string";
+      const valueStr = valueType
+        ? formatZodType(valueType, depth + 1)
+        : "unknown";
       return `Record<${keyStr}, ${valueStr}>`;
     }
     case "ZodDefault":
     case "default": {
       const inner = (def.innerType as z.ZodType) ?? (def.wrapped as z.ZodType);
-      return inner ? formatZodType(inner) : "unknown";
+      return inner ? formatZodType(inner, depth + 1) : "unknown";
     }
     default:
       return "unknown";

@@ -1908,6 +1908,111 @@ describe("bare literal values and expression aliases", () => {
   });
 });
 
+describe("call tree diagnostics", () => {
+  it("keeps the first root and drops a second top-level call with its children block", () => {
+    const compiler = createSpecStreamCompiler<Record<string, unknown>>(
+      {},
+      streamCatalog,
+    );
+    compiler.push(
+      'Stack{ Card("a") }\nText("stray"){ Divider() }\n$ /tab = "a"\n',
+    );
+    compiler.flush();
+
+    expect(compiler.getErrors()).toEqual([
+      "Multiple top-level roots are not allowed; wrap children in a single root component",
+    ]);
+    expect(compiler.getResult()).toEqual({
+      root: "e1",
+      elements: {
+        e1: { type: "Stack", props: {}, children: ["e2"] },
+        e2: { type: "Card", props: { padding: "a" }, children: [] },
+      },
+      state: { tab: "a" },
+    });
+  });
+
+  it("still lets the first unanchored call replace a seeded root", () => {
+    const compiler = createSpecStreamCompiler<Record<string, unknown>>(
+      {
+        root: "e1",
+        elements: { e1: { type: "Stack", props: {}, children: [] } },
+      },
+      streamCatalog,
+    );
+    compiler.push('Card("a")\n');
+    compiler.flush();
+
+    expect(compiler.getErrors()).toEqual([]);
+    expect(compiler.getResult().root).toBe("e2");
+  });
+
+  it("closes an open root block cleanly at EOF without losing emitted children", () => {
+    const compiler = createSpecStreamCompiler<Record<string, unknown>>(
+      {},
+      streamCatalog,
+    );
+    compiler.push('Stack{ Text("a")\n$ = {"ready":true}');
+    compiler.flush();
+
+    expect(compiler.getErrors()).toEqual([]);
+    const elements = compiler.getResult().elements as Record<
+      string,
+      Record<string, unknown>
+    >;
+    expect(elements.e1?.children).toEqual(["e2"]);
+    expect(compiler.getResult().state).toEqual({ ready: true });
+  });
+
+  it("omits bare undefined so later positional and named props keep their slot", () => {
+    const positional = conformanceCatalog.createStreamCompiler();
+    positional.push('Stack{ Label("hello", undefined, "warm") }');
+    positional.flush();
+
+    expect(positional.getErrors()).toEqual([]);
+    expect(
+      (positional.getResult() as Record<string, unknown>).elements,
+    ).toMatchObject({
+      e2: { props: { text: "hello", hint: null, tone: "warm" } },
+    });
+
+    const named = conformanceCatalog.createStreamCompiler();
+    named.push('Stack{ Label(text:"hi", hint:undefined, tone:"cool") }');
+    named.flush();
+
+    expect(named.getErrors()).toEqual([]);
+    expect(
+      (named.getResult() as Record<string, unknown>).elements,
+    ).toMatchObject({
+      e2: { props: { text: "hi", hint: null, tone: "cool" } },
+    });
+  });
+
+  it('keeps quoted "undefined" a string and reports bare undefined for a required prop', () => {
+    const quoted = conformanceCatalog.createStreamCompiler();
+    quoted.push('Stack{ Label(text:"undefined", hint:"undefined") }');
+    quoted.flush();
+
+    expect(quoted.getErrors()).toEqual([]);
+    expect(
+      (quoted.getResult() as Record<string, unknown>).elements,
+    ).toMatchObject({
+      e2: { props: { text: "undefined", hint: "undefined" } },
+    });
+
+    const required = conformanceCatalog.createStreamCompiler();
+    required.push("Stack{ Label(undefined) }");
+    required.flush();
+
+    expect(required.getErrors()).toEqual([
+      'Label: bare undefined passed for required prop "text"',
+    ]);
+    expect(
+      (required.getResult() as Record<string, unknown>).elements,
+    ).toMatchObject({ e2: { props: { hint: null } } });
+  });
+});
+
 describe("stream stress bounds", () => {
   const INVALID_JSON_LINE = '{"op":"add"}';
 
