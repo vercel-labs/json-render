@@ -1,3 +1,6 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { Client } from "@modelcontextprotocol/client";
@@ -10,6 +13,11 @@ import { schema as reactSchema } from "../../react/src/schema";
 import { schema as imageSchema } from "../../image/src/schema";
 import { shadcnComponentDefinitions } from "../../shadcn/src/catalog";
 import { createMcpApp } from "./server";
+import type {
+  CreateMcpAppModeOptions,
+  CreateMcpAppOptions,
+  McpImageOptions,
+} from "./types";
 
 const one = (
   type: string,
@@ -544,6 +552,83 @@ describe("@json-render/mcp server", () => {
       expect(contents?.[0]?.mimeType).toBe("text/html;profile=mcp-app");
     } finally {
       await handler.close();
+    }
+  });
+});
+
+async function loadImageFonts(): Promise<McpImageOptions["fonts"]> {
+  return [
+    {
+      name: "Geist",
+      data: await readFile(
+        path.join(
+          path.dirname(fileURLToPath(import.meta.url)),
+          "../../../apps/web/public/Geist-Regular.ttf",
+        ),
+      ),
+      weight: 400,
+    },
+  ];
+}
+
+async function connectApp(
+  options: CreateMcpAppOptions | CreateMcpAppModeOptions,
+) {
+  const server = await createMcpApp(options);
+  const client = new Client({ name: "c", version: "0" });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(b), client.connect(a)]);
+  return {
+    client,
+    toolNames: async () =>
+      (await client.listTools()).tools.map((tool) => tool.name),
+    close: () => Promise.allSettled([client.close(), server.close()]),
+  };
+}
+
+describe("@json-render/mcp createMcpApp modes", () => {
+  it("rejects mixed options", async () => {
+    await expect(
+      createMcpApp({
+        name: "test",
+        version: "0.0.0",
+        mode: { kind: "image", image: { fonts: [] } },
+        catalog: reproCatalog,
+      } as never),
+    ).rejects.toThrow("either mode");
+  });
+
+  it("registers render-ui and render-image for ui+image", async () => {
+    const app = await connectApp({
+      name: "test",
+      version: "0.0.0",
+      mode: {
+        kind: "ui+image",
+        catalog: reproCatalog,
+        html: "<p>view</p>",
+        image: { fonts: await loadImageFonts() },
+      },
+    });
+    try {
+      expect((await app.toolNames()).sort()).toEqual([
+        "render-image",
+        "render-ui",
+      ]);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("registers only render-image for image", async () => {
+    const app = await connectApp({
+      name: "test",
+      version: "0.0.0",
+      mode: { kind: "image", image: { fonts: await loadImageFonts() } },
+    });
+    try {
+      expect(await app.toolNames()).toEqual(["render-image"]);
+    } finally {
+      await app.close();
     }
   });
 });

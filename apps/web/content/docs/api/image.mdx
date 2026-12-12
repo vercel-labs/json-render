@@ -54,6 +54,7 @@ interface RenderOptions {
   fonts?: SatoriOptions['fonts'];
   width?: number;
   height?: number;
+  maxNodes?: number;
 }
 ```
 
@@ -102,6 +103,12 @@ interface RenderOptions {
       <td><code>{"Record<string, unknown>"}</code></td>
       <td><code>{"{}"}</code></td>
       <td>Initial state for <code>$state</code> / <code>$cond</code> dynamic prop resolution</td>
+    </tr>
+    <tr>
+      <td><code>maxNodes</code></td>
+      <td><code>number</code></td>
+      <td>unlimited</td>
+      <td>Maximum rendered elements, including repeat instances</td>
     </tr>
   </tbody>
 </table>

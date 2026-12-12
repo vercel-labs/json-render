@@ -153,6 +153,7 @@ const png = await renderToPng(spec, { fonts });
 | `registry` | `Record<string, Component>` | `{}` | Custom component overrides |
 | `includeStandard` | `boolean` | `true` | Include standard components |
 | `state` | `Record<string, unknown>` | `{}` | Initial state values |
+| `maxNodes` | `number` | unlimited | Maximum rendered elements, including repeat instances |
 
 ## Server-Safe Import
 

@@ -46,6 +46,120 @@ describe("renderToSvg", () => {
     expect(svg).toContain('height="600"');
   });
 
+  it("rejects specs that exceed the node budget", async () => {
+    const spec: Spec = {
+      root: "frame",
+      state: {
+        items: Array.from({ length: 20 }, (_, index) => ({ id: index })),
+      },
+      elements: {
+        frame: {
+          type: "Frame",
+          props: { width: 400, height: 200, backgroundColor: "#ffffff" },
+          children: ["item"],
+        },
+        item: {
+          type: "Box",
+          props: { width: 10, height: 10, backgroundColor: "#ff0000" },
+          children: [],
+          repeat: { statePath: "/items", key: "id" },
+        },
+      },
+    };
+
+    await expect(renderToSvg(spec, { maxNodes: 10 })).rejects.toThrow(
+      "maximum of 10 nodes",
+    );
+  });
+
+  it("shares one text budget across repeated references", async () => {
+    const template = Array.from({ length: 1000 }, () => "${/big}").join(" ");
+    const spec: Spec = {
+      root: "frame",
+      state: { big: "x".repeat(1024) },
+      elements: {
+        frame: {
+          type: "Frame",
+          props: { width: 400, height: 200, backgroundColor: "#ffffff" },
+          children: Array.from({ length: 9 }, () => "text"),
+        },
+        text: {
+          type: "Text",
+          props: { text: { $template: template } },
+          children: [],
+        },
+      },
+    };
+
+    await expect(renderToSvg(spec)).rejects.toThrow(/character budget/);
+  });
+
+  it("shares one resolved-entry budget across repeated references", async () => {
+    const container = Array.from({ length: 5000 }, () => ({}));
+    const spec: Spec = {
+      root: "frame",
+      elements: {
+        frame: {
+          type: "Frame",
+          props: { width: 400, height: 200, backgroundColor: "#ffffff" },
+          children: Array.from({ length: 12 }, () => "text"),
+        },
+        text: {
+          type: "Text",
+          props: {
+            text: { $cond: true, $then: container, $else: "" },
+          },
+          children: [],
+        },
+      },
+    };
+
+    await expect(renderToSvg(spec)).rejects.toThrow(/entry budget/);
+  });
+
+  it("charges state-backed text on every reference", async () => {
+    const spec: Spec = {
+      root: "frame",
+      state: { big: "x".repeat(1024 * 1024) },
+      elements: {
+        frame: {
+          type: "Frame",
+          props: { width: 400, height: 200, backgroundColor: "#ffffff" },
+          children: Array.from({ length: 9 }, () => "text"),
+        },
+        text: {
+          type: "Text",
+          props: { text: { $state: "/big" } },
+          children: [],
+        },
+      },
+    };
+
+    await expect(renderToSvg(spec)).rejects.toThrow(/character budget/);
+  });
+
+  it("resolves dynamic Frame dimensions from state", async () => {
+    const spec: Spec = {
+      root: "frame",
+      state: { width: 640, height: 360 },
+      elements: {
+        frame: {
+          type: "Frame",
+          props: {
+            width: { $state: "/width" },
+            height: { $state: "/height" },
+            backgroundColor: "#ffffff",
+          },
+          children: [],
+        },
+      },
+    };
+
+    const svg = await renderToSvg(spec);
+    expect(svg).toContain('width="640"');
+    expect(svg).toContain('height="360"');
+  });
+
   it("falls back to defaults when Frame has no dimensions", async () => {
     const spec: Spec = {
       root: "frame",

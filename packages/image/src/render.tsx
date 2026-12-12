@@ -7,6 +7,8 @@ import {
   resolveRepeatStatePath,
   evaluateVisibility,
   getByPath,
+  TextBudget,
+  chargeResolvedValue,
   type PropResolutionContext,
 } from "@json-render/core";
 import { standardComponents } from "./components/standard";
@@ -23,27 +25,46 @@ export interface RenderOptions {
   width?: number;
   /** Override the Frame height. When omitted, uses the Frame component's height prop. */
   height?: number;
+  /** Maximum number of rendered elements, including repeat instances. */
+  maxNodes?: number;
 }
 
 const noopEmit = () => {};
+
+interface RenderBudget {
+  remaining: number;
+  limit: number;
+}
+
+function takeNode(budget?: RenderBudget): void {
+  if (!budget) return;
+  if (budget.remaining <= 0) {
+    throw new Error(`Image spec exceeds the maximum of ${budget.limit} nodes.`);
+  }
+  budget.remaining -= 1;
+}
 
 function renderElement(
   elementKey: string,
   spec: Spec,
   registry: ComponentRegistry,
   stateModel: Record<string, unknown>,
+  textBudget: TextBudget,
   repeatItem?: unknown,
   repeatIndex?: number,
   repeatBasePath?: string,
+  budget?: RenderBudget,
 ): React.ReactElement | null {
   const element = spec.elements[elementKey];
   if (!element) return null;
+  takeNode(budget);
 
   const ctx: PropResolutionContext = {
     stateModel,
     repeatItem,
     repeatIndex,
     repeatBasePath,
+    textBudget,
   };
 
   if (element.visible !== undefined) {
@@ -52,10 +73,12 @@ function renderElement(
     }
   }
 
+  chargeResolvedValue(element.props as Record<string, unknown>, textBudget);
   const resolvedProps = resolveElementProps(
     element.props as Record<string, unknown>,
     ctx,
   );
+  chargeResolvedValue(resolvedProps, textBudget);
   const resolvedElement: UIElement = { ...element, props: resolvedProps };
 
   const Component = registry[resolvedElement.type];
@@ -80,6 +103,7 @@ function renderElement(
           ? String((item as Record<string, unknown>)[repeat.key!] ?? index)
           : String(index);
 
+      takeNode(budget);
       const childPath = resolveRepeatItemStatePath(statePath, index);
       const children = resolvedElement.children?.map((childKey) =>
         renderElement(
@@ -87,9 +111,11 @@ function renderElement(
           spec,
           registry,
           stateModel,
+          textBudget,
           item,
           index,
           childPath,
+          budget,
         ),
       );
 
@@ -109,9 +135,11 @@ function renderElement(
       spec,
       registry,
       stateModel,
+      textBudget,
       repeatItem,
       repeatIndex,
       repeatBasePath,
+      budget,
     ),
   );
 
@@ -127,44 +155,66 @@ interface ImageDimensions {
   height: number;
 }
 
+function resolveState(
+  spec: Spec,
+  options: RenderOptions = {},
+): Record<string, unknown> {
+  return {
+    ...spec.state,
+    ...options.state,
+  };
+}
+
 function getDimensions(
   spec: Spec,
   options: RenderOptions = {},
+  state: Record<string, unknown> = resolveState(spec, options),
+  textBudget: TextBudget = new TextBudget(),
 ): ImageDimensions {
   if (options.width && options.height) {
     return { width: options.width, height: options.height };
   }
 
   const rootElement = spec.elements[spec.root];
-  const props = rootElement?.props as Record<string, unknown> | undefined;
+  const props = resolveElementProps(
+    (rootElement?.props as Record<string, unknown> | undefined) ?? {},
+    { stateModel: state, textBudget },
+  );
 
   return {
-    width: options.width ?? (props?.width as number) ?? 1200,
-    height: options.height ?? (props?.height as number) ?? 630,
+    width: options.width ?? (props.width as number) ?? 1200,
+    height: options.height ?? (props.height as number) ?? 630,
   };
 }
 
 function buildTree(
   spec: Spec,
   options: RenderOptions = {},
+  state: Record<string, unknown> = resolveState(spec, options),
+  textBudget: TextBudget = new TextBudget(),
 ): React.ReactElement {
-  const {
-    registry: customRegistry,
-    includeStandard = true,
-    state = {},
-  } = options;
-
-  const mergedState: Record<string, unknown> = {
-    ...spec.state,
-    ...state,
-  };
+  const { registry: customRegistry, includeStandard = true } = options;
 
   const registry: ComponentRegistry = {
     ...(includeStandard ? standardComponents : {}),
     ...customRegistry,
   };
+  const budget =
+    options.maxNodes === undefined
+      ? undefined
+      : { remaining: options.maxNodes, limit: options.maxNodes };
 
-  const root = renderElement(spec.root, spec, registry, mergedState);
+  const root = renderElement(
+    spec.root,
+    spec,
+    registry,
+    state,
+    textBudget,
+    undefined,
+    undefined,
+    undefined,
+    budget,
+  );
   return root ?? <></>;
 }
 
@@ -178,8 +228,10 @@ export async function renderToSvg(
   spec: Spec,
   options: RenderOptions = {},
 ): Promise<string> {
-  const tree = buildTree(spec, options);
-  const { width, height } = getDimensions(spec, options);
+  const state = resolveState(spec, options);
+  const textBudget = new TextBudget({ maxResolvedEntries: 50_000 });
+  const tree = buildTree(spec, options, state, textBudget);
+  const { width, height } = getDimensions(spec, options, state, textBudget);
 
   return satori(tree as React.ReactNode, {
     width,
