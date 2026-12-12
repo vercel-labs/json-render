@@ -312,11 +312,14 @@ function Chart({ block, colors }: { block: AnyBlock; colors: string[] }) {
   const ticks = niceTicks(Math.min(0, ...values), Math.max(1, ...values));
   const lo = ticks[0]!;
   const hi = ticks.at(-1)!;
+  const scale = Math.max(Math.abs(hi), Math.abs(lo), 1);
+  const nLo = lo / scale;
+  const nRange = hi / scale - nLo || 1;
   const W = 428;
   const T = 8;
   const B = 334;
   const L = 74;
-  const y = (v: number) => B - ((v - lo) / (hi - lo)) * (B - T);
+  const y = (v: number) => B - ((v / scale - nLo) / nRange) * (B - T);
   const isBar = chart.type === "bar";
   // Bars use a band scale over the full width. Lines end early so the last label fits.
   const R = isBar
@@ -374,8 +377,10 @@ function Chart({ block, colors }: { block: AnyBlock; colors: string[] }) {
                     x(i) - (barWidth * series.length) / 2 + barWidth * si;
                   const top = Math.min(y(d.value), y(0));
                   const h = Math.abs(y(0) - y(d.value));
-                  const w = barWidth - (series.length > 1 ? 2 : 0);
-                  const r = Math.min(4, h, w / 2);
+                  const gap =
+                    series.length > 1 ? Math.min(2, barWidth * 0.25) : 0;
+                  const w = Math.max(1, barWidth - gap);
+                  const r = Math.max(0, Math.min(4, h, w / 2));
                   return (
                     <path
                       key={`${si}-${i}`}

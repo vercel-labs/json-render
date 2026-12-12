@@ -217,15 +217,20 @@ function MiniChart({
   );
   const max = Math.max(0, ...values);
   const min = Math.min(0, ...values);
-  const range = max - min || 1;
+  // Normalize before subtracting so opposite-sign extremes never overflow to Infinity.
+  const scale = Math.max(Math.abs(max), Math.abs(min), 1);
+  const nMin = min / scale;
+  const nRange = max / scale - nMin || 1;
   const W = 100;
   const H = 40;
-  const y = (value: number) => H - ((value - min) / range) * H;
+  const y = (value: number) => H - ((value / scale - nMin) / nRange) * H;
   const zero = y(0);
   const x = (index: number) =>
     categories.length > 1 ? (index / (categories.length - 1)) * W : W / 2;
   const band = W / Math.max(1, categories.length);
   const barWidth = (band * 0.6) / Math.max(1, series.length);
+  const gap = series.length > 1 ? Math.min(1, barWidth * 0.2) : 0;
+  const rectWidth = Math.max(0.25, barWidth - gap);
 
   return (
     <figure className="wb-chart">
@@ -243,12 +248,13 @@ function MiniChart({
                       index * band +
                       band / 2 -
                       (barWidth * series.length) / 2 +
-                      barWidth * seriesIndex
+                      barWidth * seriesIndex +
+                      gap / 2
                     }
                     y={Math.min(y(value), zero)}
-                    width={barWidth - 1}
+                    width={rectWidth}
                     height={height}
-                    rx={1}
+                    rx={Math.min(1, rectWidth / 2, height / 2)}
                     fill={PALETTE[seriesIndex % PALETTE.length]}
                   />
                 );

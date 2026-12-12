@@ -62,6 +62,25 @@ const asRecord = (value: unknown): Record<string, any> | undefined =>
 const asChildren = (value: unknown): unknown[] =>
   Array.isArray(value) ? value : [];
 
+// Scalar-only coercion so a malformed array or object cannot expand via
+// `toString()` outside the work budget.
+const asText = (value: unknown): string =>
+  typeof value === "string"
+    ? value
+    : typeof value === "number" || typeof value === "boolean"
+      ? String(value)
+      : "";
+
+const asFiniteNumber = (value: unknown): number => {
+  if (typeof value === "number")
+    return Number.isFinite(value) ? value : Number.NaN;
+  if (typeof value === "string" && value.trim().length > 0) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : Number.NaN;
+  }
+  return Number.NaN;
+};
+
 /**
  * A URL for a prop that the chat catalog accepts as http or https. Relative
  * URLs pass `sanitizeUrl` but have no host for a card image, so they are
@@ -90,29 +109,16 @@ function navUrl(value: unknown): string | undefined {
   }
 }
 
-// An empty array means "everyone can see it" in Chat SDK, while the catalog
-// rejects an empty `visibleTo`, so the spec leaves the prop out instead.
-function visibleTo(value: unknown) {
-  const ids = [
-    ...new Set(
-      asChildren(value).filter(
-        (id): id is string => typeof id === "string" && id.length > 0,
-      ),
-    ),
-  ];
-  return ids.length ? ids : undefined;
-}
-
 function fieldProps(value: unknown): Record<string, unknown> | null {
   const field = asRecord(value) as FieldElement | undefined;
   if (!field) return null;
-  const label = String(field.label ?? "");
+  const label = asText(field.label);
   if (!label) return null;
-  return { label, value: String(field.value ?? "") };
+  return { label, value: asText(field.value) };
 }
 
 function textProps(text: TextElement): Record<string, unknown> | null {
-  const content = String(text.content ?? "");
+  const content = asText(text.content);
   if (!content) return null;
   return provided({ content, style: text.style || undefined });
 }
@@ -133,7 +139,7 @@ const escapeLinkTarget = (value: string) =>
  * markdown link. An unsafe URL keeps the label as literal text.
  */
 function linkText(link: LinkElement) {
-  const label = escapeMarkdown(String(link.label ?? ""));
+  const label = escapeMarkdown(asText(link.label));
   const url = sanitizeUrl(link.url);
   return url ? `[${label}](${escapeLinkTarget(url)})` : label;
 }
@@ -152,8 +158,8 @@ function seriesValues(
   for (const entry of data ?? []) {
     const point = asRecord(entry) as ChartDataPoint | undefined;
     if (!point) continue;
-    const label = String(point.label ?? "");
-    const value = Number(point.value);
+    const label = asText(point.label);
+    const value = asFiniteNumber(point.value);
     if (!label) {
       unlabeled.push(value);
       continue;
@@ -245,21 +251,35 @@ export function cardToSpec(
     return key;
   };
 
+  // An empty array means "everyone can see it" in Chat SDK, while the catalog
+  // rejects an empty `visibleTo`, so the spec leaves the prop out instead.
+  const visibleTo = (value: unknown) => {
+    const ids = new Set<string>();
+    for (const id of asChildren(value)) {
+      if (!spend(1)) break;
+      if (typeof id === "string" && id.length > 0) ids.add(id);
+    }
+    return ids.size ? [...ids] : undefined;
+  };
+
   const normalizeOptions = (list: unknown): Record<string, unknown>[] => {
     const seen = new Set<string>();
     const out: Record<string, unknown>[] = [];
     for (const raw of asChildren(list)) {
+      if (!spend(1)) break;
       const option = asRecord(raw) as SelectOptionElement | undefined;
       if (!option) continue;
-      if (!spend(1)) break;
-      const value = String(option.value ?? "").slice(0, OPTION_VALUE_MAX);
+      const value = asText(option.value).slice(0, OPTION_VALUE_MAX);
       if (!value || seen.has(value)) continue;
       seen.add(value);
       out.push(
         provided({
-          label: String(option.label ?? "") || value,
+          label: asText(option.label) || value,
           value,
-          description: option.description || undefined,
+          description:
+            typeof option.description === "string" && option.description
+              ? option.description
+              : undefined,
         }),
       );
     }
@@ -267,39 +287,40 @@ export function cardToSpec(
   };
 
   const tableProps = (table: TableElement): Record<string, unknown> | null => {
-    const headers = asChildren(table.headers).map((header) => String(header));
-    if (!headers.length) return null;
+    const rawHeaders = asChildren(table.headers);
+    if (!rawHeaders.length || !spend(rawHeaders.length)) return null;
+    const headers = rawHeaders.map((header) => asText(header));
     // `toCard` rejects a row whose cell count differs from the header count, so
     // the spec pads short rows and drops extra cells.
     const rows: string[][] = [];
     for (const row of asChildren(table.rows)) {
       if (!spend(headers.length)) break;
       const cells: any = Array.isArray(row) ? row : asRecord(row);
-      rows.push(headers.map((_, index) => String(cells?.[index] ?? "")));
+      rows.push(headers.map((_, index) => asText(cells?.[index])));
     }
     return provided({
       headers,
       rows,
       align:
         Array.isArray(table.align) && table.align.length
-          ? table.align
+          ? table.align.slice(0, headers.length)
           : undefined,
       caption: table.caption || undefined,
     });
   };
 
   const chartProps = (chart: ChartElement): Record<string, unknown> | null => {
-    const title = String(chart.title ?? "");
+    const title = asText(chart.title);
     const definition = asRecord(chart.chart);
     if (!title || !definition) return null;
     if (definition.type === "pie") {
       const segments: { label: string; value: number }[] = [];
       for (const raw of asChildren(definition.segments)) {
+        if (!spend(1)) break;
         const segment = asRecord(raw);
         if (!segment) continue;
-        if (!spend(1)) break;
-        const label = String(segment.label ?? "");
-        const value = Number(segment.value);
+        const label = asText(segment.label);
+        const value = asFiniteNumber(segment.value);
         // A pie segment needs a label and a share above zero.
         if (!label || !Number.isFinite(value) || value <= 0) continue;
         segments.push({ label, value });
@@ -308,19 +329,22 @@ export function cardToSpec(
         ? { title, chart: { type: "pie", segments } }
         : null;
     }
-    const categories = asChildren(definition.categories).map((category) =>
-      String(category),
-    );
+    const rawCategories = asChildren(definition.categories);
+    if (!rawCategories.length || !spend(rawCategories.length)) return null;
+    const categories = rawCategories.map((category) => asText(category));
     const series: { name: string; values: number[] }[] = [];
     for (const [index, raw] of asChildren(definition.series).entries()) {
+      if (!spend(1)) break;
       const item = asRecord(raw);
       if (!item) continue;
-      const name = String(item.name ?? "") || `Series ${index + 1}`;
+      const name = asText(item.name) || `Series ${index + 1}`;
       const points = asChildren(item.data) as ChartDataPoint[];
-      if (!spend(points.length)) break;
+      // Charge both scanned input points and the emitted value slot per category
+      // so sparse or empty series cannot amplify memory past the work budget.
+      if (!spend(points.length + categories.length)) break;
       series.push({ name, values: seriesValues(categories, points) });
     }
-    if (!categories.length || !series.length) return null;
+    if (!series.length) return null;
     return {
       title,
       chart: provided({
@@ -334,9 +358,9 @@ export function cardToSpec(
   };
 
   const convertControl = (value: unknown) => {
+    if (!spend(1)) return null;
     const control = asRecord(value);
     if (!control) return null;
-    if (!spend(1)) return null;
     switch (control.type) {
       case "button": {
         if (!control.id || !control.label) return null;
@@ -426,12 +450,12 @@ export function cardToSpec(
   };
 
   const convert: Convert = (value, depth) => {
+    if (!spend(1)) return null;
     const child = asRecord(value) as CardChild | undefined;
     if (!child || depth > MAX_DEPTH) return null;
     if (ancestors.has(child)) return null;
     ancestors.add(child);
     try {
-      if (!spend(1)) return null;
       switch (child.type) {
         case "text": {
           const props = textProps(child);
@@ -450,6 +474,7 @@ export function cardToSpec(
           return group("Fields", () => {
             const keys: string[] = [];
             for (const field of asChildren(child.children)) {
+              if (!spend(1)) break;
               const props = fieldProps(field);
               if (!props) continue;
               const key = open("Field", props);

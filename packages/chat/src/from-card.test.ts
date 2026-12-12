@@ -520,9 +520,9 @@ describe("cardToSpec budgets", () => {
       { maxElements: 20 },
     );
 
-    // The work budget is max(20 * 4, 4000) points. The table element costs one
-    // of them and each row costs two, so 1999 rows fit.
-    expect(only(spec, "Table").props.rows).toHaveLength(1999);
+    // The work budget is max(20 * 4, 4000) points. The table element costs one,
+    // the two headers cost two, and each row costs two, so 1998 rows fit.
+    expect(only(spec, "Table").props.rows).toHaveLength(1998);
   });
 });
 
@@ -706,5 +706,91 @@ describe("cardToSpec links", () => {
       "a\\*b\\_c",
       "[Docs](https://example.com/docs)",
     ]);
+  });
+});
+
+describe("cardToSpec work-budget regressions", () => {
+  it("bounds sparse chart series with empty data against the work budget", () => {
+    const categories = Array.from({ length: 1000 }, (_, i) => `c${i}`);
+    const series = Array.from({ length: 1000 }, (_, i) => ({
+      name: `s${i}`,
+      data: [],
+    }));
+    const start = performance.now();
+    const spec = cardToSpec(
+      card(
+        [
+          {
+            type: "chart",
+            title: "Sparse",
+            chart: { type: "bar", categories, series },
+          },
+        ],
+        { title: "Sparse card" },
+      ),
+      { maxElements: 10 },
+    );
+    expect(performance.now() - start).toBeLessThan(500);
+    const chart = byType(spec, "Chart")[0];
+    const emitted =
+      chart && (chart.props.chart as { series: { values: number[] }[] }).series;
+    // Budget is 4000 work units; 1000 categories + at most 3 series of 1000 values.
+    expect((emitted ?? []).length).toBeLessThanOrEqual(4);
+    expect(toCard(spec)).toBeDefined();
+  });
+
+  it("bounds oversized table headers, visibleTo lists, malformed children, and nested scalar arrays independently", () => {
+    const headers = Array.from({ length: 50_000 }, (_, i) => `h${i}`);
+    const ids = Array.from({ length: 50_000 }, (_, i) => `U${i}`);
+    const nulls = Array.from({ length: 50_000 }, () => null);
+    const hugeNested = Array.from({ length: 50_000 }, (_, i) => `x${i}`);
+
+    const start = performance.now();
+    const tableSpec = cardToSpec(
+      card([{ type: "table", headers, rows: [] }], { title: "Headers" }),
+      { maxElements: 10 },
+    );
+    const visibleSpec = cardToSpec(
+      card(
+        [
+          {
+            type: "actions",
+            children: [
+              { type: "button", id: "ok", label: "Ok", visibleTo: ids },
+            ],
+          },
+        ],
+        { title: "Visible" },
+      ),
+      { maxElements: 10 },
+    );
+    const nullSpec = cardToSpec(
+      card([{ type: "fields", children: nulls } as unknown as CardChild], {
+        title: "Nulls",
+      }),
+      { maxElements: 10 },
+    );
+    const scalarSpec = cardToSpec(
+      card(
+        [
+          {
+            type: "table",
+            headers: ["Name"],
+            rows: [[hugeNested as unknown as string]],
+          },
+        ],
+        { title: "Scalar" },
+      ),
+      { maxElements: 10 },
+    );
+
+    expect(performance.now() - start).toBeLessThan(500);
+    expect(byType(tableSpec, "Table")).toEqual([]);
+    const button = byType(visibleSpec, "Button")[0];
+    expect((button?.props.visibleTo as string[]).length).toBeLessThanOrEqual(
+      4000,
+    );
+    expect(byType(nullSpec, "Fields")).toEqual([]);
+    expect(only(scalarSpec, "Table").props.rows).toEqual([[""]]);
   });
 });
