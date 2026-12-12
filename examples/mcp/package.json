@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@json-render/core": "workspace:*",
+    "@json-render/image": "workspace:*",
     "@json-render/mcp": "workspace:*",
     "@json-render/react": "workspace:*",
     "@json-render/shadcn": "workspace:*",
@@ -19,11 +20,14 @@
     "@modelcontextprotocol/ext-apps": "^2.0.4",
     "@modelcontextprotocol/node": "^2.1.2",
     "@modelcontextprotocol/server": "^2.4.0",
+    "@resvg/resvg-js": "^2.6.2",
+    "geist": "^1.9.2",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "zod": "^4.3.6"
   },
   "devDependencies": {
+    "@types/node": "^22.15.3",
     "@types/react": "19.2.3",
     "@types/react-dom": "19.2.3",
     "@tailwindcss/vite": "^4.2.1",

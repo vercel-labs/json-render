@@ -1,13 +1,17 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import type { Catalog, Spec } from "@json-render/core";
-import { formatSpecIssues, validateSpec } from "@json-render/core";
+import type { Catalog } from "@json-render/core";
 import {
   buildMcpSpecSchema,
   type BuiltCatalogSpecSchema,
 } from "./spec-schema.js";
+import { evaluateSpec } from "./spec-tool.js";
 import type {
+  CreateMcpAppModeOptions,
   CreateMcpAppOptions,
+  McpAppMode,
+  McpImageOptions,
+  McpToolOptions,
   RegisterToolOptions,
   RegisterResourceOptions,
 } from "./types.js";
@@ -64,24 +68,6 @@ function buildToolDescription(
   return parts.join("\n\n");
 }
 
-type SpecEvaluation =
-  | { status: "valid"; spec: unknown }
-  | { status: "invalid"; message: string };
-
-function evaluateToolSpec(
-  built: BuiltCatalogSpecSchema,
-  parsedSpec: unknown,
-): SpecEvaluation {
-  if (built.kind === "custom") {
-    return { status: "valid", spec: parsedSpec };
-  }
-  const structural = validateSpec(parsedSpec as Spec);
-  if (!structural.valid) {
-    return { status: "invalid", message: formatSpecIssues(structural.issues) };
-  }
-  return { status: "valid", spec: parsedSpec };
-}
-
 async function getExtApps() {
   return import("@modelcontextprotocol/ext-apps/server");
 }
@@ -110,7 +96,7 @@ export async function registerJsonRenderTool(
       _meta: { ui: { resourceUri } },
     },
     async (args: { spec?: unknown }) => {
-      const outcome = evaluateToolSpec(compiled.built, args.spec);
+      const outcome = evaluateSpec(compiled.built, args.spec);
       return outcome.status === "invalid"
         ? {
             isError: true,
@@ -161,27 +147,81 @@ export async function registerJsonRenderResource(
   );
 }
 
+interface UiMode {
+  catalog: Catalog;
+  html: string;
+  tool?: McpToolOptions;
+}
+
+async function registerUiMode(server: McpServer, mode: UiMode): Promise<void> {
+  const toolName = mode.tool?.name ?? "render-ui";
+  const toolTitle = mode.tool?.title ?? "Render UI";
+  const resourceUri = `ui://${toolName}/view.html`;
+
+  await registerJsonRenderTool(server, {
+    catalog: mode.catalog,
+    name: toolName,
+    title: toolTitle,
+    description: mode.tool?.description,
+    resourceUri,
+  });
+  await registerJsonRenderResource(server, {
+    resourceUri,
+    html: mode.html,
+  });
+}
+
+async function registerImageMode(
+  server: McpServer,
+  image: McpImageOptions,
+): Promise<void> {
+  const { registerJsonRenderImageTool } = await import("./image.js");
+  await registerJsonRenderImageTool(server, image);
+}
+
+type McpAppOptions = CreateMcpAppOptions | CreateMcpAppModeOptions;
+
+function resolveMode(options: McpAppOptions): McpAppMode {
+  if ("mode" in options) {
+    if ("catalog" in options || "html" in options || "tool" in options) {
+      throw new Error(
+        "Pass either mode or the catalog/html shorthand, not both.",
+      );
+    }
+    return options.mode;
+  }
+  return {
+    kind: "ui",
+    catalog: options.catalog,
+    html: options.html,
+    tool: options.tool,
+  };
+}
+
 /**
  * Create a fully-configured MCP server that serves a json-render catalog
  * as an MCP App.
+ *
+ * Pass `mode` to choose which tools are registered, or use the legacy
+ * `catalog`/`html` shorthand for a single UI tool.
  */
-export async function createMcpApp(
-  options: CreateMcpAppOptions,
-): Promise<McpServer> {
-  const { name, version, catalog, html, tool } = options;
-  const toolName = tool?.name ?? "render-ui";
-  const toolTitle = tool?.title ?? "Render UI";
-  const resourceUri = `ui://${toolName}/view.html`;
+export async function createMcpApp(options: McpAppOptions): Promise<McpServer> {
+  const { name, version } = options;
+  const mode = resolveMode(options);
   const server = new McpServer({ name, version });
 
-  await registerJsonRenderTool(server, {
-    catalog,
-    name: toolName,
-    title: toolTitle,
-    description: tool?.description,
-    resourceUri,
-  });
-  await registerJsonRenderResource(server, { resourceUri, html });
+  switch (mode.kind) {
+    case "ui":
+      await registerUiMode(server, mode);
+      break;
+    case "image":
+      await registerImageMode(server, mode.image);
+      break;
+    case "ui+image":
+      await registerUiMode(server, mode);
+      await registerImageMode(server, mode.image);
+      break;
+  }
 
   return server;
 }

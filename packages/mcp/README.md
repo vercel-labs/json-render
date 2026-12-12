@@ -1,6 +1,6 @@
 # @json-render/mcp
 
-MCP Apps integration for [json-render](https://github.com/vercel-labs/json-render). Serve json-render UIs as interactive MCP Apps inside Claude, ChatGPT, Cursor, VS Code, and other MCP-capable clients.
+MCP Apps integration for [json-render](https://github.com/vercel-labs/json-render). Serve json-render UIs as interactive MCP Apps inside Claude, ChatGPT, Cursor, VS Code, and other MCP-capable clients, or render specs as SVG and PNG images.
 
 ## What are MCP Apps?
 
@@ -16,6 +16,12 @@ For Node HTTP transports, also install `@modelcontextprotocol/node`. The Quick S
 
 ```bash
 npm install @json-render/react @json-render/shadcn react react-dom
+```
+
+For image output, also install `@json-render/image`, and `@resvg/resvg-js` when the tool produces PNG:
+
+```bash
+npm install @json-render/image @resvg/resvg-js
 ```
 
 ## Quick Start
@@ -92,13 +98,106 @@ Add to `.cursor/mcp.json` or Claude Desktop config:
 }
 ```
 
+## Rendering images
+
+The package also serves json-render image specs. Choose the tools a server exposes with `mode` on `createMcpApp`, or register the image tool directly on a server you already have.
+
+### With `createMcpApp`
+
+```ts
+import { createMcpApp } from "@json-render/mcp";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import fs from "node:fs";
+
+serveStdio(() =>
+  createMcpApp({
+    name: "Image Server",
+    version: "1.0.0",
+    mode: {
+      kind: "image",
+      image: {
+        fonts: [
+          {
+            name: "Inter",
+            data: fs.readFileSync("./Inter-Regular.ttf"),
+            weight: 400,
+            style: "normal",
+          },
+        ],
+        format: "png",
+      },
+    },
+  }),
+);
+```
+
+The three modes are `ui`, `image`, and `ui+image`. `ui+image` registers both `render-ui` and `render-image` on the same server, and callers can use either tool.
+
+### With an existing server
+
+```ts
+import { McpServer } from "@modelcontextprotocol/server";
+import { registerJsonRenderImageTool } from "@json-render/mcp/image";
+
+const server = new McpServer({ name: "My Server", version: "1.0.0" });
+
+await registerJsonRenderImageTool(server, {
+  fonts: [{ name: "Inter", data: fontData, weight: 400 }],
+  format: "svg",
+});
+```
+
+The tool defaults to the name `render-image`, the title `Render Image`, the format `png`, and the catalog `standardImageCatalog`.
+
+PNG output returns an MCP image content block with base64 `data` and `mimeType: "image/png"`. SVG output returns a text content block that contains the SVG string. Invalid specs return `isError: true` with the validation messages.
+
+Fonts are required for any spec that renders text. Shapes render without a font, but the `fonts` option is still required. The tool caps each image dimension at 2048 pixels and the rendered tree at 2000 elements, including repeat instances.
+
+### Custom catalogs
+
+A custom catalog needs a matching renderer for each component it adds. Pass those renderers in `registry`, which merges over the standard components.
+
+```ts
+import { defineCatalog } from "@json-render/core";
+import { schema } from "@json-render/image/server";
+import { standardComponentDefinitions } from "@json-render/image/catalog";
+import { z } from "zod";
+
+const catalog = defineCatalog(schema, {
+  components: {
+    ...standardComponentDefinitions,
+    Badge: {
+      props: z.object({ label: z.string(), color: z.string().nullable() }),
+      slots: [],
+      description: "A colored badge label",
+    },
+  },
+});
+
+await registerJsonRenderImageTool(server, {
+  fonts,
+  catalog,
+  registry: {
+    Badge: ({ element }) => (
+      <span style={{ color: element.props.color ?? "#000" }}>
+        {element.props.label}
+      </span>
+    ),
+  },
+});
+```
+
+`standardComponentDefinitions` includes `Image`, so a catalog built from it opts back in to the component that the default catalog omits.
+
 ## API Reference
 
 ### Server Side (main export)
 
 #### `createMcpApp(options)`
 
-Creates a fully-configured `McpServer` with a json-render tool and UI resource. Returns a `Promise<McpServer>` that resolves once both are registered. `serveStdio` accepts that promise directly; if you wire a transport yourself, await it first.
+Creates a fully-configured `McpServer` with json-render tools and UI resources. Returns a `Promise<McpServer>` that resolves once they are registered. Pass a factory that returns that promise to `serveStdio`; if you wire a transport yourself, await it first.
+
+Pass `mode` to declare what the server serves. The `catalog`/`html` shorthand still works and registers a single UI tool.
 
 The tool's `inputSchema` is generated from the catalog, so component props, events, actions, and visibility are validated before anything renders. When `tool.description` is omitted, a concise description of the spec format is generated from the catalog. A spec that fails validation returns `isError: true` with the validation messages instead of a partial UI.
 
@@ -110,6 +209,51 @@ The tool's `inputSchema` is generated from the catalog, so component props, even
 | `html`    | `string`         | Bundled HTML for the iframe UI                    |
 | `tool`    | `McpToolOptions` | Optional tool name/title/description overrides    |
 
+`createMcpApp` also accepts `CreateMcpAppModeOptions` for explicit modes. Use one shape or the other, not both.
+
+#### `CreateMcpAppModeOptions`
+
+| Option    | Type         | Description                     |
+| --------- | ------------ | ------------------------------- |
+| `name`    | `string`     | Server name shown in client UIs |
+| `version` | `string`     | Server version                  |
+| `mode`    | `McpAppMode` | Tools and views to register     |
+
+#### `McpAppMode`
+
+```ts
+type McpAppMode =
+  | { kind: "ui"; catalog: Catalog; html: string; tool?: McpToolOptions }
+  | { kind: "image"; image: McpImageOptions }
+  | {
+      kind: "ui+image";
+      catalog: Catalog;
+      html: string;
+      tool?: McpToolOptions;
+      image: McpImageOptions;
+    };
+```
+
+| `kind`     | Registers                                             |
+| ---------- | ----------------------------------------------------- |
+| `ui`       | The `render-ui` tool and its UI resource              |
+| `image`    | The `render-image` tool                               |
+| `ui+image` | Both `render-ui` with its resource and `render-image` |
+
+#### `McpImageOptions`
+
+Options for the image tool, used by the `image` and `ui+image` modes and by `registerJsonRenderImageTool`.
+
+| Option     | Type                      | Description                                                     |
+| ---------- | ------------------------- | --------------------------------------------------------------- |
+| `fonts`    | `ImageFont[]`             | Font data for rendering text                                    |
+| `catalog`  | `Catalog`                 | Image catalog. Defaults to `standardImageCatalog`               |
+| `registry` | `Record<string, unknown>` | Custom component renderers, merged over the standard components |
+| `format`   | `"png" \| "svg"`          | Output format. Defaults to `"png"`                              |
+| `width`    | `number`                  | Override the image width                                        |
+| `height`   | `number`                  | Override the image height                                       |
+| `tool`     | `McpToolOptions`          | Optional tool name/title/description overrides                  |
+
 #### `registerJsonRenderTool(server, options)`
 
 Register a json-render tool on an existing `McpServer`. Returns a `Promise<void>` that resolves once the tool is registered. The `inputSchema` comes from the catalog, and `description` is optional: when omitted, a concise description is generated from the catalog. Invalid specs return `isError: true` with the validation messages.
@@ -117,6 +261,20 @@ Register a json-render tool on an existing `McpServer`. Returns a `Promise<void>
 #### `registerJsonRenderResource(server, options)`
 
 Register a json-render UI resource on an existing `McpServer`. Returns a `Promise<void>` that resolves once the resource is registered.
+
+### Image Tool (`@json-render/mcp/image`)
+
+#### `registerJsonRenderImageTool(server, options)`
+
+Register a json-render image tool on an existing `McpServer`. Returns a `Promise<void>` that resolves once the tool is registered. Options are `McpImageOptions`.
+
+The tool defaults to the name `render-image`, the title `Render Image`, the format `png`, and the catalog `standardImageCatalog`. Pass `tool` to override the name, title, or description. It requires `@json-render/image`, and `@resvg/resvg-js` for PNG output.
+
+Invalid specs return `isError: true` with the validation messages instead of an image.
+
+#### `standardImageCatalog`
+
+Default catalog for the image tool. It combines the `@json-render/image` schema with the standard image components, except `Image`: Satori fetches `Image.src` on the server, so the default catalog cannot make a spec fetch arbitrary URLs. Pass a custom catalog built from the standard component definitions when you need `Image`.
 
 ### Client Side (`@json-render/mcp/app`)
 
