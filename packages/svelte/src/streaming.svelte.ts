@@ -1,10 +1,8 @@
-import type { Spec, JsonPatch } from "@json-render/core";
+import type { Spec, StreamCatalogLike } from "@json-render/core";
 import {
-  setByPath,
-  getByPath,
-  removeByPath,
-  createMixedStreamParser,
   applySpecPatch,
+  createMixedStreamParser,
+  createSpecStreamCompiler,
 } from "@json-render/core";
 
 /**
@@ -45,162 +43,24 @@ export interface UIStreamReturn {
  */
 export interface UIStreamOptions {
   api: string;
+  catalog?: StreamCatalogLike;
   onComplete?: (spec: Spec) => void;
   onError?: (error: Error) => void;
 }
 
-type ParsedLine =
-  | { type: "patch"; patch: JsonPatch }
-  | { type: "usage"; usage: TokenUsage }
-  | null;
-
-function parseLine(line: string): ParsedLine {
+function parseUsageMeta(line: string): TokenUsage | null {
+  if (!line.startsWith("{")) return null;
   try {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("//")) {
-      return null;
-    }
-    const parsed = JSON.parse(trimmed);
-
-    if (parsed.__meta === "usage") {
-      return {
-        type: "usage",
-        usage: {
-          promptTokens: parsed.promptTokens ?? 0,
-          completionTokens: parsed.completionTokens ?? 0,
-          totalTokens: parsed.totalTokens ?? 0,
-        },
-      };
-    }
-
-    return { type: "patch", patch: parsed as JsonPatch };
+    const parsed = JSON.parse(line);
+    if (parsed?.__meta !== "usage") return null;
+    return {
+      promptTokens: parsed.promptTokens ?? 0,
+      completionTokens: parsed.completionTokens ?? 0,
+      totalTokens: parsed.totalTokens ?? 0,
+    };
   } catch {
     return null;
   }
-}
-
-function setSpecValue(newSpec: Spec, path: string, value: unknown): void {
-  if (path === "/root") {
-    newSpec.root = value as string;
-    return;
-  }
-
-  if (path === "/state") {
-    newSpec.state = value as Record<string, unknown>;
-    return;
-  }
-
-  if (path.startsWith("/state/")) {
-    if (!newSpec.state) newSpec.state = {};
-    const statePath = path.slice("/state".length);
-    setByPath(newSpec.state as Record<string, unknown>, statePath, value);
-    return;
-  }
-
-  if (path.startsWith("/elements/")) {
-    const pathParts = path.slice("/elements/".length).split("/");
-    const elementKey = pathParts[0];
-    if (!elementKey) return;
-
-    if (pathParts.length === 1) {
-      newSpec.elements[elementKey] = value as Spec["elements"][string];
-    } else {
-      const element = newSpec.elements[elementKey];
-      if (element) {
-        const propPath = "/" + pathParts.slice(1).join("/");
-        const newElement = { ...element };
-        setByPath(
-          newElement as unknown as Record<string, unknown>,
-          propPath,
-          value,
-        );
-        newSpec.elements[elementKey] = newElement;
-      }
-    }
-  }
-}
-
-function removeSpecValue(newSpec: Spec, path: string): void {
-  if (path === "/state") {
-    delete newSpec.state;
-    return;
-  }
-
-  if (path.startsWith("/state/") && newSpec.state) {
-    const statePath = path.slice("/state".length);
-    removeByPath(newSpec.state as Record<string, unknown>, statePath);
-    return;
-  }
-
-  if (path.startsWith("/elements/")) {
-    const pathParts = path.slice("/elements/".length).split("/");
-    const elementKey = pathParts[0];
-    if (!elementKey) return;
-
-    if (pathParts.length === 1) {
-      const { [elementKey]: _, ...rest } = newSpec.elements;
-      newSpec.elements = rest;
-    } else {
-      const element = newSpec.elements[elementKey];
-      if (element) {
-        const propPath = "/" + pathParts.slice(1).join("/");
-        const newElement = { ...element };
-        removeByPath(
-          newElement as unknown as Record<string, unknown>,
-          propPath,
-        );
-        newSpec.elements[elementKey] = newElement;
-      }
-    }
-  }
-}
-
-function getSpecValue(spec: Spec, path: string): unknown {
-  if (path === "/root") return spec.root;
-  if (path === "/state") return spec.state;
-  if (path.startsWith("/state/") && spec.state) {
-    const statePath = path.slice("/state".length);
-    return getByPath(spec.state as Record<string, unknown>, statePath);
-  }
-  return getByPath(spec as unknown as Record<string, unknown>, path);
-}
-
-function applyPatch(spec: Spec, patch: JsonPatch): Spec {
-  const newSpec = {
-    ...spec,
-    elements: { ...spec.elements },
-    ...(spec.state ? { state: { ...spec.state } } : {}),
-  };
-
-  switch (patch.op) {
-    case "add":
-    case "replace": {
-      setSpecValue(newSpec, patch.path, patch.value);
-      break;
-    }
-    case "remove": {
-      removeSpecValue(newSpec, patch.path);
-      break;
-    }
-    case "move": {
-      if (!patch.from) break;
-      const moveValue = getSpecValue(newSpec, patch.from);
-      removeSpecValue(newSpec, patch.from);
-      setSpecValue(newSpec, patch.path, moveValue);
-      break;
-    }
-    case "copy": {
-      if (!patch.from) break;
-      const copyValue = getSpecValue(newSpec, patch.from);
-      setSpecValue(newSpec, patch.path, copyValue);
-      break;
-    }
-    case "test": {
-      break;
-    }
-  }
-
-  return newSpec;
 }
 
 /**
@@ -208,6 +68,7 @@ function applyPatch(spec: Spec, patch: JsonPatch): Spec {
  */
 export function createUIStream({
   api,
+  catalog,
   onComplete,
   onError,
 }: UIStreamOptions): UIStreamReturn {
@@ -268,7 +129,23 @@ export function createUIStream({
       if (!reader) throw new Error("No response body");
 
       const decoder = new TextDecoder();
+      const compiler = createSpecStreamCompiler<Spec>(currentSpec, catalog);
       let buffer = "";
+
+      const consume = (line: string) => {
+        const trimmed = line.trim();
+        if (!trimmed) return;
+        const meta = parseUsageMeta(trimmed);
+        if (meta) {
+          usage = meta;
+          return;
+        }
+        const { result, newPatches } = compiler.push(`${line}\n`);
+        if (newPatches.length === 0) return;
+        rawLines = [...rawLines, trimmed];
+        currentSpec = result;
+        spec = { ...currentSpec };
+      };
 
       while (true) {
         const { done, value } = await reader.read();
@@ -278,35 +155,12 @@ export function createUIStream({
         const lines = buffer.split("\n");
         buffer = lines.pop() ?? "";
 
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed) continue;
-          const result = parseLine(trimmed);
-          if (!result) continue;
-          if (result.type === "usage") {
-            usage = result.usage;
-          } else {
-            rawLines = [...rawLines, trimmed];
-            currentSpec = applyPatch(currentSpec, result.patch);
-            spec = { ...currentSpec };
-          }
-        }
+        for (const line of lines) consume(line);
       }
 
-      if (buffer.trim()) {
-        const trimmed = buffer.trim();
-        const result = parseLine(trimmed);
-        if (result) {
-          if (result.type === "usage") {
-            usage = result.usage;
-          } else {
-            rawLines = [...rawLines, trimmed];
-            currentSpec = applyPatch(currentSpec, result.patch);
-            spec = { ...currentSpec };
-          }
-        }
-      }
-
+      consume(buffer);
+      currentSpec = compiler.getResult();
+      spec = { ...currentSpec };
       onComplete?.(currentSpec);
     } catch (err) {
       if ((err as Error).name === "AbortError") return;
@@ -354,6 +208,7 @@ export interface ChatMessage {
  */
 export interface ChatUIOptions {
   api: string;
+  catalog?: StreamCatalogLike;
   onComplete?: (message: ChatMessage) => void;
   onError?: (error: Error) => void;
 }
@@ -386,6 +241,7 @@ function generateChatId(): string {
  */
 export function createChatUI({
   api,
+  catalog,
   onComplete,
   onError,
 }: ChatUIOptions): ChatUIReturn {
@@ -457,32 +313,35 @@ export function createChatUI({
 
       const decoder = new TextDecoder();
 
-      const parser = createMixedStreamParser({
-        onPatch(patch) {
-          hasSpec = true;
-          applySpecPatch(currentSpec, patch);
-          messages = messages.map((m) =>
-            m.id === assistantId
-              ? {
-                  ...m,
-                  spec: {
-                    root: currentSpec.root,
-                    elements: { ...currentSpec.elements },
-                    ...(currentSpec.state
-                      ? { state: { ...currentSpec.state } }
-                      : {}),
-                  },
-                }
-              : m,
-          );
+      const parser = createMixedStreamParser(
+        {
+          onPatch(patch) {
+            hasSpec = true;
+            applySpecPatch(currentSpec, patch);
+            messages = messages.map((m) =>
+              m.id === assistantId
+                ? {
+                    ...m,
+                    spec: {
+                      root: currentSpec.root,
+                      elements: { ...currentSpec.elements },
+                      ...(currentSpec.state
+                        ? { state: { ...currentSpec.state } }
+                        : {}),
+                    },
+                  }
+                : m,
+            );
+          },
+          onText(text) {
+            accumulatedText += text;
+            messages = messages.map((m) =>
+              m.id === assistantId ? { ...m, text: accumulatedText } : m,
+            );
+          },
         },
-        onText(text) {
-          accumulatedText += text;
-          messages = messages.map((m) =>
-            m.id === assistantId ? { ...m, text: accumulatedText } : m,
-          );
-        },
-      });
+        catalog,
+      );
 
       while (true) {
         const { done, value } = await reader.read();

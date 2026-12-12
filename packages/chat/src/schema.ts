@@ -11,6 +11,7 @@ export const schema = defineSchema(
   (s) => ({
     spec: s.object({
       root: s.string(),
+      state: { ...s.record(s.any()), ...s.optional() },
       elements: s.record(
         s.object({
           type: s.ref("catalog.components"),
@@ -40,7 +41,6 @@ export const schema = defineSchema(
       "Field elements MUST be children of a Fields element. Button, LinkButton, Select and RadioSelect elements MUST be children of an Actions element.",
       "Control ids MUST be unique within one Actions element and at most 255 characters. For one control per item, repeat a Section that holds the Actions and keep a fixed id.",
       "Every series in a bar, line or area Chart has exactly one value per category, in category order.",
-      'Every element MUST include a "children" array. Leaf elements use "children": [].',
     ],
   },
 );
