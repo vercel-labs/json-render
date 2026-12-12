@@ -316,6 +316,24 @@ export function parseJsonPointer(path: string): string[] {
   return raw.map(unescapeJsonPointer);
 }
 
+const ARRAY_INDEX_PATTERN = /^(?:0|[1-9]\d*)$/;
+
+/**
+ * Parse an RFC 6902 array index token.
+ *
+ * An array index is `"0"` or a non-zero digit followed by digits, and it must
+ * be a safe integer. Everything else (`"01"`, `"1foo"`, `"1.5"`, `"-1"`,
+ * `" 1"`, `"+1"`, values beyond `Number.MAX_SAFE_INTEGER`) is rejected.
+ *
+ * `"-"` is not an index. {@link addByPath} and {@link setByPath} treat it as
+ * append syntax when it is the final token; reads and removes reject it.
+ */
+export function parseArrayIndex(segment: string): number | undefined {
+  if (!ARRAY_INDEX_PATTERN.test(segment)) return undefined;
+  const index = Number(segment);
+  return Number.isSafeInteger(index) ? index : undefined;
+}
+
 /**
  * Get a value from an object by JSON Pointer path (RFC 6901)
  */
@@ -334,7 +352,8 @@ export function getByPath(obj: unknown, path: string): unknown {
     }
 
     if (Array.isArray(current)) {
-      const index = parseInt(segment, 10);
+      const index = parseArrayIndex(segment);
+      if (index === undefined) return undefined;
       current = current[index];
     } else if (typeof current === "object" && Object.hasOwn(current, segment)) {
       current = (current as Record<string, unknown>)[segment];
@@ -380,18 +399,10 @@ function joinStatePath(basePath: string, childPath: string): string {
   return `${basePath}/${child}`;
 }
 
-/**
- * Check if a string is a numeric index
- */
-function isNumericIndex(str: string): boolean {
-  return /^\d+$/.test(str);
-}
-
-/** Returns the index a segment names in `arr`, or undefined unless it is a number no larger than the length, so writes never leave holes. */
+/** Returns the index a segment names in `arr`, or undefined unless it is a canonical safe index no larger than the length, so writes never leave holes. */
 function denseIndex(arr: unknown[], segment: string): number | undefined {
-  return isNumericIndex(segment) && Number(segment) <= arr.length
-    ? Number(segment)
-    : undefined;
+  const index = parseArrayIndex(segment);
+  return index !== undefined && index <= arr.length ? index : undefined;
 }
 
 /**
@@ -409,8 +420,65 @@ function isContainer(
 }
 
 /**
+ * True when `segments` use the append token `"-"` before the final segment
+ * without addressing an existing literal member named `-`.
+ *
+ * RFC 6901 allows `-` as an object key, so a path may walk through a member
+ * that really is named `-`. `"-"` is append syntax only as the final token of
+ * an array write, so every other occurrence is a malformed path: the write
+ * helpers reject it instead of inventing a `"-"` container.
+ *
+ * The data is walked in one pass, reading only existing members, so validating
+ * a path costs the same as walking it. A spec is untrusted input, and a value
+ * that resolves to nothing ends the walk: a `"-"` left in the segments after it
+ * is one this path cannot address either, so it is rejected just as well
+ * without descending again for every token.
+ */
+export function hasNonFinalAppendToken(
+  obj: unknown,
+  segments: string[],
+): boolean {
+  const lastIndex = segments.length - 1;
+  let current: unknown = obj;
+
+  for (let i = 0; i < lastIndex; i++) {
+    const segment = segments[i]!;
+
+    if (Array.isArray(current)) {
+      const index = parseArrayIndex(segment);
+      current =
+        index === undefined || index >= current.length
+          ? undefined
+          : current[index];
+    } else if (isContainer(current) && Object.hasOwn(current, segment)) {
+      current = (current as Record<string, unknown>)[segment];
+    } else {
+      current = undefined;
+    }
+
+    if (segment === "-" && !isContainer(current)) return true;
+
+    if (current === undefined) {
+      for (let rest = i + 1; rest < lastIndex; rest++) {
+        if (segments[rest] === "-") return true;
+      }
+      return false;
+    }
+  }
+
+  return false;
+}
+
+/**
  * Set a value in an object by JSON Pointer path (RFC 6901).
- * Automatically creates arrays when the path segment is a numeric index.
+ * Automatically creates arrays when the next path segment is an array slot.
+ *
+ * Array segments must be canonical RFC 6902 indexes (see
+ * {@link parseArrayIndex}); malformed tokens leave the target unchanged. A
+ * final `"-"` token appends to the array, because the streaming renderers
+ * apply `add` patches such as `/elements/main/children/-` through this
+ * function. `"-"` anywhere other than the final token is rejected, unless it
+ * names an object member that really is called `-`.
  */
 export function setByPath(
   obj: Record<string, unknown>,
@@ -419,27 +487,36 @@ export function setByPath(
 ): void {
   const segments = parseJsonPointer(path);
 
-  if (segments.length === 0 || segments.includes("__proto__")) return;
+  if (
+    segments.length === 0 ||
+    segments.includes("__proto__") ||
+    hasNonFinalAppendToken(obj, segments)
+  ) {
+    return;
+  }
 
   let current: Record<string, unknown> | unknown[] = obj;
 
   for (let i = 0; i < segments.length - 1; i++) {
     const segment = segments[i]!;
     const nextSegment = segments[i + 1];
-    const nextIsNumeric =
+    // A missing container is created as an array only when the next token is a
+    // valid array slot: a canonical index, or "-" as the final append token.
+    const nextIsArraySlot =
       nextSegment !== undefined &&
-      (isNumericIndex(nextSegment) || nextSegment === "-");
+      (parseArrayIndex(nextSegment) !== undefined ||
+        (nextSegment === "-" && i + 1 === segments.length - 1));
 
     if (Array.isArray(current)) {
       const index = denseIndex(current, segment);
       if (index === undefined) return;
       if (current[index] === undefined || !isContainer(current[index])) {
-        current[index] = nextIsNumeric ? [] : {};
+        current[index] = nextIsArraySlot ? [] : {};
       }
       current = current[index] as Record<string, unknown> | unknown[];
     } else {
       if (!Object.hasOwn(current, segment) || !isContainer(current[segment])) {
-        current[segment] = nextIsNumeric ? [] : {};
+        current[segment] = nextIsArraySlot ? [] : {};
       }
       current = current[segment] as Record<string, unknown> | unknown[];
     }
@@ -449,10 +526,10 @@ export function setByPath(
   if (Array.isArray(current)) {
     if (lastSegment === "-") {
       current.push(value);
-    } else {
-      const index = denseIndex(current, lastSegment);
-      if (index !== undefined) current[index] = value;
+      return;
     }
+    const index = denseIndex(current, lastSegment);
+    if (index !== undefined) current[index] = value;
   } else {
     current[lastSegment] = value;
   }
@@ -462,6 +539,9 @@ export function setByPath(
  * Add a value per RFC 6902 "add" semantics.
  * For objects: create-or-replace the member.
  * For arrays: insert before the given index, or append if "-".
+ *
+ * A final `"-"` token appends to the array; `"-"` anywhere earlier is rejected
+ * unless it names an object member that really is called `-`.
  */
 export function addByPath(
   obj: Record<string, unknown>,
@@ -470,27 +550,36 @@ export function addByPath(
 ): void {
   const segments = parseJsonPointer(path);
 
-  if (segments.length === 0 || segments.includes("__proto__")) return;
+  if (
+    segments.length === 0 ||
+    segments.includes("__proto__") ||
+    hasNonFinalAppendToken(obj, segments)
+  ) {
+    return;
+  }
 
   let current: Record<string, unknown> | unknown[] = obj;
 
   for (let i = 0; i < segments.length - 1; i++) {
     const segment = segments[i]!;
     const nextSegment = segments[i + 1];
-    const nextIsNumeric =
+    // A missing container is created as an array only when the next token is a
+    // valid array slot: a canonical index, or "-" as the final append token.
+    const nextIsArraySlot =
       nextSegment !== undefined &&
-      (isNumericIndex(nextSegment) || nextSegment === "-");
+      (parseArrayIndex(nextSegment) !== undefined ||
+        (nextSegment === "-" && i + 1 === segments.length - 1));
 
     if (Array.isArray(current)) {
       const index = denseIndex(current, segment);
       if (index === undefined) return;
       if (current[index] === undefined || !isContainer(current[index])) {
-        current[index] = nextIsNumeric ? [] : {};
+        current[index] = nextIsArraySlot ? [] : {};
       }
       current = current[index] as Record<string, unknown> | unknown[];
     } else {
       if (!Object.hasOwn(current, segment) || !isContainer(current[segment])) {
-        current[segment] = nextIsNumeric ? [] : {};
+        current[segment] = nextIsArraySlot ? [] : {};
       }
       current = current[segment] as Record<string, unknown> | unknown[];
     }
@@ -525,8 +614,12 @@ export function removeByPath(obj: Record<string, unknown>, path: string): void {
     const segment = segments[i]!;
 
     if (Array.isArray(current)) {
-      const index = parseInt(segment, 10);
-      if (current[index] === undefined || !isContainer(current[index])) {
+      const index = parseArrayIndex(segment);
+      if (
+        index === undefined ||
+        current[index] === undefined ||
+        !isContainer(current[index])
+      ) {
         return; // path does not exist
       }
       current = current[index] as Record<string, unknown> | unknown[];
@@ -540,8 +633,8 @@ export function removeByPath(obj: Record<string, unknown>, path: string): void {
 
   const lastSegment = segments[segments.length - 1]!;
   if (Array.isArray(current)) {
-    const index = parseInt(lastSegment, 10);
-    if (index >= 0 && index < current.length) {
+    const index = parseArrayIndex(lastSegment);
+    if (index !== undefined && index < current.length) {
       current.splice(index, 1);
     }
   } else {
