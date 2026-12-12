@@ -191,9 +191,9 @@
       "title": "@json-render/chat",
       "metadataTitle": "@json-render/chat API | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/api/chat\")\n\n# @json-render/chat\n",
-      "sourceSha256": "eaaea41930eebe1ee0e2d71d217c0a9465ba770dd36c9b38b22738189641a1da",
-      "bodySha256": "b3bb1c132dfe91286415485add84558f5e093a50f7cd646d3fd5671533fd8345",
-      "markdownSha256": "567372f895cbd7c432a8dd1b7db5b1b08bb68edc7b6659b7f1995e4965e40a4e",
+      "sourceSha256": "bf3441742c0dbfff3d10739f76971c3076a6932318ad1d12b11124ea67de6693",
+      "bodySha256": "4a8d6665228ae6a1cf229ce8d8b0f19eefed442e51a07f0894603cd6215ff229",
+      "markdownSha256": "b49b8b22212a62516338c38a56b05cde3f54daad98d7215ccccbebb720d2f2b1",
       "headings": [
         {
           "title": "Install",
@@ -226,6 +226,10 @@
         {
           "title": "Approval cards",
           "id": "approval-cards"
+        },
+        {
+          "title": "MCP elicitation",
+          "id": "mcp-elicitation"
         },
         {
           "title": "State and repeat",

@@ -160,6 +160,66 @@ if (result.approved) await deploy(result.values?.rollout ?? "canary");
 
 `requestApproval` must run inside a `"use workflow"` function. Chat SDK verifies each click against the receipt it stored when it posted the card, so `approved`, `user`, and `values` come from the platform event, and `values` carries the `Select` and `RadioSelect` choices. With 1 to 10 `approvers`, the buttons get `visibleTo`, which hides them from everyone else on Slack while the check stays server-side. `buildApprovalCard(options, webhookUrl)` and `buildResolvedCard(options, outcome)` build the pending and resolved cards without a workflow; the resolved card keeps the body, drops buttons and selects, keeps link buttons, and appends the outcome line.
 
+## MCP elicitation
+
+`@json-render/chat/mcp` bridges MCP elicitation to Chat SDK modals and cards with no extra dependency. Use it when a server asks the user for input or for an out-of-band URL.
+
+```typescript
+import {
+  elicitationCancelledResult,
+  elicitationToModal,
+  validateElicitationSubmission,
+} from "@json-render/chat/mcp";
+
+const callbackId = "mcp_elicit";
+const key = `${callbackId}:${event.user.userId}`;
+const compiled = elicitationToModal(request, {
+  callbackId,
+  privateMetadata: key,
+});
+
+if (compiled.kind === "card") {
+  await thread.post(compiled.card);
+} else {
+  await store.set(`elicitation:${key}`, {
+    request,
+    fieldMap: compiled.fieldMap,
+  });
+  await event.openModal(compiled.modal);
+}
+```
+
+Form mode builds one input per flat property and `fieldMap` maps each input id (`f_0`, `f_1`, ...) back to the property. URL mode builds a card with the message, destination origin, an Open link button, and a Decline button carrying the `elicitationId`.
+
+Keep the pending `{ request, fieldMap }` in the Chat SDK state adapter and pass an opaque key such as a signed session or elicitation id as `privateMetadata`, never the schema. Return only the responses Chat SDK accepts: `{ action: "errors", errors }` to keep the dialog open, and `undefined` once your own resolver has completed the MCP request.
+
+```typescript
+chat.onModalSubmit("mcp_elicit", async (event) => {
+  const key = event.privateMetadata ?? `${event.callbackId}:${event.user.userId}`;
+  const pending = await store.get(`elicitation:${key}`);
+  if (!pending)
+    return { action: "errors", errors: { f_0: "This request expired" } };
+
+  const outcome = validateElicitationSubmission(pending.request, event.values);
+  if (!outcome.ok) return { action: "errors", errors: outcome.errors };
+
+  await resolvePendingElicitation(pending, outcome.result);
+});
+
+chat.onModalClose("mcp_elicit", async (event) => {
+  const key = event.privateMetadata ?? `${event.callbackId}:${event.user.userId}`;
+  const pending = await store.get(`elicitation:${key}`);
+  if (pending)
+    await resolvePendingElicitation(pending, elicitationCancelledResult());
+});
+```
+
+Slack round-trips `privateMetadata` on submit and close. Teams omits it on dialog submit, so the sample falls back to `${callbackId}:${user.userId}` and your stored state; also expire pending requests with a timeout. A URL-mode card only opens the destination; the elicitation completes when your completion webhook or callback resolves it, not when the user clicks Open link.
+
+Server messages are escaped before rendering, so they cannot inject links or mentions. URL mode shows the normalized origin, rejects credentials, and accepts `https:` by default, `http:` only with `allowHttpUrl: true`, and never `mailto:`, `javascript:` or `data:`.
+
+`elicitationToModal` throws `ElicitationError` for nested objects, arrays, unknown types, reserved property names, invalid ranges, invalid defaults, and malformed enum options, and lets `ModalSpecError` and `CardSpecError` propagate when a platform limit fails.
+
 ## State, repeat, and visibility
 
 `$state`, `$item`, `$index`, and `$template` resolve against `spec.state`. `visible` conditions drop elements. `repeat` renders an element's children once per item. A repeated `Table` expands its rows as a template, and object rows map to headers by key name. `$bindState` and `$bindItem` have no effect because posted messages have no inputs. Expansion stops at `maxElements` (default 1000 elements and table rows); `toCard` throws past it.

@@ -267,6 +267,88 @@ if (result.approved) await deploy(result.values?.rollout ?? "canary");
 
 `buildApprovalCard({ card: toCard(spec), approvers }, webhookUrl)` and `buildResolvedCard({ card: toCard(spec) }, outcome)` build the pending and resolved cards without a workflow. The resolved card keeps the body, drops `Button` and `Select` elements, keeps link buttons, and appends the outcome line.
 
+## MCP elicitation
+
+The `@json-render/chat/mcp` entry point turns an MCP elicitation request into a Chat SDK modal or card. It adds no runtime dependency.
+
+```typescript
+import {
+  elicitationCancelledResult,
+  elicitationToModal,
+  validateElicitationSubmission,
+} from "@json-render/chat/mcp";
+
+const callbackId = "mcp_elicit";
+const key = `${callbackId}:${event.user.userId}`;
+const compiled = elicitationToModal(request, {
+  callbackId,
+  privateMetadata: key,
+});
+
+if (compiled.kind === "card") {
+  await thread.post(compiled.card);
+} else {
+  await store.set(`elicitation:${key}`, {
+    request,
+    fieldMap: compiled.fieldMap,
+  });
+  await event.openModal(compiled.modal);
+}
+```
+
+Form mode becomes a `Modal` with one input per flat schema property. `fieldMap` maps each input id (`f_0`, `f_1`, and so on) back to its property. URL mode becomes a card with the message, the destination origin, an Open link button, and a Decline button carrying the `elicitationId`.
+
+Store the pending `{ request, fieldMap }` in the Chat SDK state adapter and pass an opaque key, such as a signed session or elicitation id, as `privateMetadata`. Do not store the schema there. Handle the submit with only the responses Chat SDK accepts: `{ action: "errors", errors }` to keep the dialog open with field errors, and `undefined` once your own resolver has completed the pending MCP request.
+
+```typescript
+chat.onModalSubmit("mcp_elicit", async (event) => {
+  const key = event.privateMetadata ?? `${event.callbackId}:${event.user.userId}`;
+  const pending = await store.get(`elicitation:${key}`);
+  if (!pending)
+    return { action: "errors", errors: { f_0: "This request expired" } };
+
+  const outcome = validateElicitationSubmission(pending.request, event.values);
+  if (!outcome.ok) return { action: "errors", errors: outcome.errors };
+
+  await resolvePendingElicitation(pending, outcome.result);
+});
+
+chat.onModalClose("mcp_elicit", async (event) => {
+  const key = event.privateMetadata ?? `${event.callbackId}:${event.user.userId}`;
+  const pending = await store.get(`elicitation:${key}`);
+  if (pending)
+    await resolvePendingElicitation(pending, elicitationCancelledResult());
+});
+```
+
+`resolvePendingElicitation` stands for your resolver that completes the MCP request. `onModalClose` returns nothing after resolving. `notifyOnClose` defaults to `true` so a dismissed modal cancels the request instead of letting it hang.
+
+Slack round-trips `privateMetadata` on submit and close. Teams omits it on dialog submit, so the sample falls back to `${callbackId}:${user.userId}` and your stored state; also expire pending requests with a timeout. A URL-mode card only opens the destination; the elicitation completes when your completion webhook or callback resolves it, not when the user clicks Open link.
+
+Server messages are escaped before rendering, so they cannot inject links or mentions. URL mode shows the normalized origin, rejects credentials, and accepts `https:` by default, `http:` only with `allowHttpUrl: true`, and never `mailto:`, `javascript:` or `data:`.
+
+<table>
+  <thead>
+    <tr>
+      <th>Option</th>
+      <th>Description</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr><td><code>callbackId</code></td><td>Callback id the platform reports on submit</td></tr>
+    <tr><td><code>title</code></td><td>Modal title. Defaults to <code>Input required</code></td></tr>
+    <tr><td><code>submitLabel</code></td><td>Submit button label</td></tr>
+    <tr><td><code>closeLabel</code></td><td>Close button label</td></tr>
+    <tr><td><code>privateMetadata</code></td><td>Opaque caller-managed state handle</td></tr>
+    <tr><td><code>notifyOnClose</code></td><td>Report a dismissed modal through <code>onModalClose</code>. Defaults to <code>true</code></td></tr>
+    <tr><td><code>limits</code></td><td>Platform limits from <code>toModal</code></td></tr>
+    <tr><td><code>allowHttpUrl</code></td><td>Allow <code>http:</code> in URL mode. Defaults to <code>false</code></td></tr>
+    <tr><td><code>declineActionId</code></td><td>Action id for the URL card's Decline button. Defaults to <code>mcp-elicit-decline</code></td></tr>
+  </tbody>
+</table>
+
+`elicitationToModal` throws `ElicitationError` for schemas a chat form cannot collect: nested objects, arrays, unknown types, reserved property names, invalid ranges, and malformed enum options. `ModalSpecError` and `CardSpecError` propagate when a platform limit fails. URL mode accepts `https:` by default, accepts `http:` only with `allowHttpUrl: true`, and always rejects `mailto:`, `javascript:` and `data:` URLs.
+
 ## State and repeat
 
 Specs can read from `spec.state`. `toCard` and `toModal` resolve `$state`, `$item`, `$index`, and `$template` expressions, drop elements whose `visible` condition is false, and render the children of an element with `repeat` once per item. A `Table` with `repeat` uses its rows as a template, with one copy per item. A `Table` whose `rows` resolve to objects matches each header to the key with the same name.
