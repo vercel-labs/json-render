@@ -465,16 +465,19 @@ export function App() {
       let spec: Spec = { root: "", elements: {} };
       let hasSpec = false;
 
-      const parser = createMixedStreamParser({
-        onText: (chunk) => {
-          conversationText += chunk;
+      const parser = createMixedStreamParser(
+        {
+          onText: (chunk) => {
+            conversationText += chunk;
+          },
+          onPatch: (patch) => {
+            hasSpec = true;
+            spec = applySpecPatch(structuredClone(spec), patch);
+            setStreamingSpec(structuredClone(spec));
+          },
         },
-        onPatch: (patch) => {
-          hasSpec = true;
-          spec = applySpecPatch(structuredClone(spec), patch);
-          setStreamingSpec(structuredClone(spec));
-        },
-      });
+        catalog,
+      );
 
       let hadTextInStep = false;
       for await (const part of result.fullStream) {

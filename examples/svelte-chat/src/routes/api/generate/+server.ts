@@ -7,6 +7,7 @@ import {
   type UIMessage,
 } from "ai";
 import { pipeJsonRender } from "@json-render/core";
+import { explorerCatalog } from "$lib/render/catalog";
 import type { RequestHandler } from "./$types";
 
 export const POST: RequestHandler = async ({ request }) => {
@@ -52,7 +53,7 @@ export const POST: RequestHandler = async ({ request }) => {
 
   const stream = createUIMessageStream({
     execute: async ({ writer }) => {
-      writer.merge(pipeJsonRender(result.toUIMessageStream()));
+      writer.merge(pipeJsonRender(result.toUIMessageStream(), explorerCatalog));
     },
   });
 

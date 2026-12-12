@@ -5,7 +5,6 @@ import {
   defineCatalog,
   buildUserPrompt,
   createStateStore,
-  createSpecStreamCompiler,
   type Spec,
   type StateStore,
 } from "@json-render/core";
@@ -71,7 +70,7 @@ async function generateSpec(): Promise<Spec> {
     temperature: 0,
   });
 
-  const compiler = createSpecStreamCompiler<Spec>();
+  const compiler = catalog.createStreamCompiler();
 
   for await (const chunk of result.textStream) {
     compiler.push(chunk);
