@@ -1,4 +1,6 @@
 import { describe, it, expect } from "vitest";
+import { z } from "zod";
+import { defineCatalog, defineSchema } from "./schema";
 import {
   addByPath,
   applySpecPatch,
@@ -7,12 +9,19 @@ import {
   createJsonRenderTransform,
   createMixedStreamParser,
   createSpecStreamCompiler,
+  createSpecStreamTransform,
+  pipeJsonRender,
   removeByPath,
   setByPath,
   splitSpecText,
   SPEC_DATA_PART_TYPE,
 } from "./types";
-import type { SpecStreamLine, StreamChunk } from "./types";
+import type {
+  Spec,
+  SpecStreamLine,
+  StreamCatalogLike,
+  StreamChunk,
+} from "./types";
 import { splitSpecText as splitSpecTextFromIndex } from "./index";
 
 const PATCH: SpecStreamLine = { op: "add", path: "/root", value: "report" };
@@ -403,6 +412,13 @@ describe("splitSpecText", () => {
     ]);
   });
 
+  it("reports a fenced statement that only fails when the fence flushes", () => {
+    const { segments, invalid } = splitSpecText("```spec\nStack(\n```");
+
+    expect(segments).toEqual([]);
+    expect(invalid).toEqual(["Stack("]);
+  });
+
   it("returns no segments for empty text", () => {
     expect(splitSpecText("")).toEqual({ segments: [], invalid: [] });
   });
@@ -541,5 +557,1525 @@ describe("mixed blank-line stream", () => {
 
     expect(accumulate([input])).toBe(await transformProse(input));
     expect(splitProse(input)).toBe(await transformProse(input));
+  });
+});
+
+const streamSchema = defineSchema((s) => ({
+  spec: s.object({
+    root: s.string(),
+    elements: s.record(
+      s.object({
+        type: s.ref("catalog.components"),
+        props: s.propsOf("catalog.components"),
+        children: s.array(s.string()),
+        slots: { ...s.record(s.array(s.string())), ...s.optional() },
+      }),
+    ),
+  }),
+  catalog: s.object({
+    components: s.map({
+      props: s.zod(),
+      slots: s.array(s.string()),
+      description: s.string(),
+    }),
+    actions: s.map({ description: s.string() }),
+  }),
+}));
+
+const streamCatalog = defineCatalog(streamSchema, {
+  components: {
+    Stack: {
+      props: z.object({
+        direction: z.string().optional(),
+        gap: z.string().optional(),
+      }),
+      slots: [],
+      description: "Vertical or horizontal stack",
+    },
+    Card: {
+      props: z.object({ padding: z.string().optional() }),
+      slots: ["header", "heading / title"],
+      description: "Card",
+    },
+    Text: {
+      props: z.object({
+        content: z.string(),
+        variant: z.string().optional(),
+        weight: z.string().optional(),
+      }),
+      slots: [],
+      description: "Text",
+    },
+    List: {
+      props: z.object({ items: z.any() }),
+      slots: [],
+      description: "List",
+    },
+    Chart: {
+      props: z.object({
+        min: z.number().optional(),
+        max: z.number().optional(),
+      }),
+      slots: [],
+      description: "Chart",
+    },
+    Divider: { props: z.object({}), slots: [], description: "Divider" },
+    Row: {
+      props: z.object({ id: z.number().optional() }),
+      slots: [],
+      description: "Row",
+    },
+  },
+  actions: {
+    save: { description: "Save" },
+    go: { description: "Go" },
+    reset: { description: "Reset" },
+  },
+});
+
+interface BuildOptions {
+  chunk?: number;
+  catalog?: StreamCatalogLike;
+}
+
+/** Compile call-tree text, optionally in fixed-size chunks, and return the spec plus parse errors. */
+function buildSpec(text: string, options: BuildOptions = {}) {
+  const compiler = createSpecStreamCompiler<Record<string, unknown>>(
+    {},
+    options.catalog,
+  );
+  const chunk = options.chunk ?? 0;
+  if (chunk > 0) {
+    for (let i = 0; i < text.length; i += chunk) {
+      compiler.push(text.slice(i, i + chunk));
+    }
+  } else {
+    compiler.push(text);
+  }
+  compiler.flush();
+  return { spec: compiler.getResult(), errors: compiler.getErrors() };
+}
+
+async function transformWithCatalog(deltas: string[]): Promise<StreamChunk[]> {
+  const transform = streamCatalog.createStreamTransform();
+  const writer = transform.writable.getWriter();
+  const reader = transform.readable.getReader();
+
+  const chunks: StreamChunk[] = [];
+  const readAll = (async () => {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value as unknown as StreamChunk);
+    }
+  })();
+
+  for (const delta of deltas) {
+    await writer.write(delta);
+  }
+  await writer.close();
+  await readAll;
+
+  return chunks;
+}
+
+describe("braced call tree", () => {
+  it("builds a nested tree from positional and sparse keyword args", () => {
+    const { spec, errors } = buildSpec(
+      [
+        'Stack(direction:"column", gap:"md"){',
+        '  Card(padding:"lg"){',
+        '    Text("Hello", weight:"bold")',
+        "    Divider()",
+        "  }",
+        '  List(items:$state("/items")){',
+        '    Text($item("/title"))',
+        "  }",
+        "}",
+      ].join("\n"),
+      { catalog: streamCatalog },
+    );
+
+    expect(errors).toEqual([]);
+    expect(spec).toEqual({
+      root: "e1",
+      elements: {
+        e1: {
+          type: "Stack",
+          props: { direction: "column", gap: "md" },
+          children: ["e2", "e5"],
+        },
+        e2: { type: "Card", props: { padding: "lg" }, children: ["e3", "e4"] },
+        e3: {
+          type: "Text",
+          props: { content: "Hello", weight: "bold" },
+          children: [],
+        },
+        e4: { type: "Divider", props: {}, children: [] },
+        e5: {
+          type: "List",
+          props: { items: { $state: "/items" } },
+          children: ["e6"],
+        },
+        e6: {
+          type: "Text",
+          props: { content: { $item: "/title" } },
+          children: [],
+        },
+      },
+    });
+  });
+
+  it("accepts prop-less containers and prop-less leaves", () => {
+    const { spec } = buildSpec('Stack{ Text("a") Divider() }', {
+      catalog: streamCatalog,
+    });
+
+    expect(spec).toEqual({
+      root: "e1",
+      elements: {
+        e1: { type: "Stack", props: {}, children: ["e2", "e3"] },
+        e2: { type: "Text", props: { content: "a" }, children: [] },
+        e3: { type: "Divider", props: {}, children: [] },
+      },
+    });
+  });
+
+  it("routes named slots, including quoted slot names", () => {
+    const { spec, errors } = buildSpec(
+      [
+        'Card("body"){',
+        '  @header{ Text("Title", weight:"bold") }',
+        '  @"heading / title"{ Text("Second") }',
+        '  Text("Body")',
+        "}",
+      ].join("\n"),
+      { catalog: streamCatalog },
+    );
+
+    expect(errors).toEqual([]);
+    expect(spec).toEqual({
+      root: "e1",
+      elements: {
+        e1: {
+          type: "Card",
+          props: { padding: "body" },
+          slots: { header: ["e2"], "heading / title": ["e3"] },
+          children: ["e4"],
+        },
+        e2: {
+          type: "Text",
+          props: { content: "Title", weight: "bold" },
+          children: [],
+        },
+        e3: { type: "Text", props: { content: "Second" }, children: [] },
+        e4: { type: "Text", props: { content: "Body" }, children: [] },
+      },
+    });
+  });
+
+  it("accepts a quoted component name that is not an identifier", () => {
+    const { spec, errors } = buildSpec(
+      '"Reading / value"(42){\n  Text("inner")\n}',
+      { catalog: streamCatalog },
+    );
+
+    expect(errors).toEqual([]);
+    expect(spec).toEqual({
+      root: "e1",
+      elements: {
+        e1: { type: "Reading / value", props: { _0: 42 }, children: ["e2"] },
+        e2: { type: "Text", props: { content: "inner" }, children: [] },
+      },
+    });
+  });
+
+  it("records a parse error for an unknown root-level statement", () => {
+    const { spec, errors } = buildSpec("@@@");
+
+    expect(spec).toEqual({});
+    expect(errors.length).toBeGreaterThan(0);
+  });
+});
+
+describe("streaming chunk boundaries", () => {
+  const TREE = [
+    'Stack(gap:"md"){',
+    '  Card($visible:{"$cond":{"when":"/a","then":true}}){',
+    '    Text("Hi", weight:"bold")',
+    "    Chart(min:6.5, max:1e3)",
+    "  }",
+    "}",
+  ].join("\n");
+
+  const EXPECTED = {
+    root: "e1",
+    elements: {
+      e1: { type: "Stack", props: { gap: "md" }, children: ["e2"] },
+      e2: {
+        type: "Card",
+        props: {},
+        visible: { $cond: { when: "/a", then: true } },
+        children: ["e3", "e4"],
+      },
+      e3: {
+        type: "Text",
+        props: { content: "Hi", weight: "bold" },
+        children: [],
+      },
+      e4: { type: "Chart", props: { min: 6.5, max: 1000 }, children: [] },
+    },
+  };
+
+  it.each([1, 7])("produces the same tree for %i-character chunks", (size) => {
+    const chunked = buildSpec(TREE, { chunk: size, catalog: streamCatalog });
+
+    expect(chunked.errors).toEqual([]);
+    expect(chunked.spec).toEqual(EXPECTED);
+    expect(chunked.spec).toEqual(
+      buildSpec(TREE, { catalog: streamCatalog }).spec,
+    );
+  });
+
+  it("does not commit a number that continues in the next chunk", () => {
+    const compiler = createSpecStreamCompiler<Record<string, unknown>>(
+      {},
+      streamCatalog,
+    );
+
+    const partial = compiler.push("Chart(min:6.");
+    expect(partial.newPatches).toEqual([]);
+    expect(partial.result).toEqual({});
+
+    const completed = compiler.push("5)");
+    expect(completed.result).toEqual({
+      root: "e1",
+      elements: { e1: { type: "Chart", props: { min: 6.5 }, children: [] } },
+    });
+
+    compiler.flush();
+    expect(compiler.getErrors()).toEqual([]);
+  });
+
+  it("waits for a brace that arrives after the argument list", () => {
+    const compiler = createSpecStreamCompiler<Record<string, unknown>>(
+      {},
+      streamCatalog,
+    );
+
+    compiler.push('Text("hi")');
+    expect(compiler.getResult()).toEqual({
+      root: "e1",
+      elements: {
+        e1: { type: "Text", props: { content: "hi" }, children: [] },
+      },
+    });
+
+    compiler.push("{");
+    compiler.push(' Text("child") ');
+    compiler.push("}");
+    compiler.flush();
+
+    expect(compiler.getErrors()).toEqual([]);
+    expect(compiler.getResult()).toEqual({
+      root: "e1",
+      elements: {
+        e1: {
+          type: "Text",
+          props: { content: "hi" },
+          children: ["e2"],
+        },
+        e2: { type: "Text", props: { content: "child" }, children: [] },
+      },
+    });
+  });
+
+  it("emits the root element before its children arrive", () => {
+    const compiler = createSpecStreamCompiler<Record<string, unknown>>(
+      {},
+      streamCatalog,
+    );
+
+    const { result, newPatches } = compiler.push("Stack{\n");
+
+    expect(newPatches).toEqual([
+      {
+        op: "add",
+        path: "/elements/e1",
+        value: { type: "Stack", props: {}, children: [] },
+      },
+      { op: "add", path: "/root", value: "e1" },
+    ]);
+    expect(result).toEqual({
+      root: "e1",
+      elements: { e1: { type: "Stack", props: {}, children: [] } },
+    });
+  });
+});
+
+describe("state statements", () => {
+  it("replaces the whole state from a multi-line batch", () => {
+    const { spec, errors } = buildSpec(
+      ["$ = {", "  items: [],", "  count: 0", "}", 'Stack{ Text("x") }'].join(
+        "\n",
+      ),
+      { catalog: streamCatalog },
+    );
+
+    expect(errors).toEqual([]);
+    expect(spec.state).toEqual({ items: [], count: 0 });
+    expect(spec.root).toBe("e1");
+  });
+
+  it("appends state lines progressively after the tree", () => {
+    const { spec, errors } = buildSpec(
+      [
+        'Stack{ Text("x") }',
+        "$ /items = []",
+        '$ /items/- = {id:"1", title:"One"}',
+        '$ /items/- = {id:"2", title:"Two"}',
+        "$ /count = 2",
+      ].join("\n"),
+      { catalog: streamCatalog },
+    );
+
+    expect(errors).toEqual([]);
+    expect(spec.state).toEqual({
+      items: [
+        { id: "1", title: "One" },
+        { id: "2", title: "Two" },
+      ],
+      count: 2,
+    });
+  });
+
+  it("creates missing containers on a deep state path", () => {
+    const { spec, errors } = buildSpec(
+      ["$ /form/fields/name = abc", "$ /form/fields/tags/- = one"].join("\n"),
+    );
+
+    expect(errors).toEqual([]);
+    expect(spec.state).toEqual({
+      form: { fields: { name: "abc", tags: ["one"] } },
+    });
+  });
+
+  it("blocks prototype-pollution keys in batch state and state paths", () => {
+    const batch = buildSpec('$ = { "__proto__": {"polluted": true}, ok: 1 }');
+
+    expect(batch.errors).toEqual([]);
+    expect(batch.spec.state).toEqual({ ok: 1 });
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+
+    const path = buildSpec("$ /__proto__ = 1");
+    expect(path.errors).toEqual(["Invalid state path"]);
+    expect(path.spec).toEqual({});
+
+    const nested = buildSpec("$ /a/constructor/b = 1");
+    expect(nested.errors).toEqual(["Invalid state path"]);
+    expect(nested.spec).toEqual({});
+  });
+
+  it("drops prototype-pollution keys from kwargs and prop objects", () => {
+    const { spec, errors } = buildSpec(
+      'Text("x", "__proto__": {"polluted": true}, $visible:{ok:1, "__proto__": 2})',
+    );
+
+    expect(errors).toEqual([]);
+    const element = (spec.elements as Record<string, Record<string, unknown>>)
+      .e1 as Record<string, unknown>;
+    expect(element.props).toEqual({ _0: "x" });
+    expect(element.visible).toEqual({ ok: 1 });
+    expect(Object.hasOwn(element.props as object, "__proto__")).toBe(false);
+  });
+});
+
+describe("expression sugar", () => {
+  it("rewrites $-prefixed expressions into canonical prop objects", () => {
+    const { spec, errors } = buildSpec(
+      [
+        "Row(",
+        '  data:$state("/rows"),',
+        '  label:$item("/name"),',
+        '  onChange:$bind("/form/name"),',
+        '  row:$bindItem("/draft"),',
+        "  index:$index,",
+        '  title:$t("greeting"),',
+        "  formatted:$format(percent)",
+        ")",
+      ].join("\n"),
+      { catalog: streamCatalog },
+    );
+
+    expect(errors).toEqual([]);
+    expect(spec.elements).toEqual({
+      e1: {
+        type: "Row",
+        props: {
+          data: { $state: "/rows" },
+          label: { $item: "/name" },
+          onChange: { $bindState: "/form/name" },
+          row: { $bindItem: "/draft" },
+          index: { $index: true },
+          title: { $template: "greeting" },
+          formatted: { $format: "percent" },
+        },
+        children: [],
+      },
+    });
+  });
+
+  it("keeps canonical $cond and $computed objects intact", () => {
+    const { spec, errors } = buildSpec(
+      [
+        "Card(",
+        '  $visible:{"$cond":{"when":"/x","then":true}},',
+        '  $on:{press:{"$computed":{"fn":"sum","args":[]}}}',
+        ")",
+      ].join("\n"),
+      { catalog: streamCatalog },
+    );
+
+    expect(errors).toEqual([]);
+    expect(spec.elements).toEqual({
+      e1: {
+        type: "Card",
+        props: {},
+        children: [],
+        visible: { $cond: { when: "/x", then: true } },
+        on: { press: { $computed: { fn: "sum", args: [] } } },
+      },
+    });
+  });
+
+  it("reads $visible, $on, $watch and $repeat shorthands and objects", () => {
+    const { spec, errors } = buildSpec(
+      [
+        "Card(",
+        '  $visible:"/show",',
+        '  $on:{press:"save"},',
+        '  $watch:{"/name":"reset"},',
+        '  $repeat:["/items","id"]',
+        ")",
+      ].join("\n"),
+      { catalog: streamCatalog },
+    );
+
+    expect(errors).toEqual([]);
+    expect(spec.elements).toEqual({
+      e1: {
+        type: "Card",
+        props: {},
+        children: [],
+        visible: "/show",
+        on: { press: { action: "save" } },
+        watch: { "/name": { action: "reset" } },
+        repeat: { statePath: "/items", key: "id" },
+      },
+    });
+  });
+
+  it("reads the string form of $repeat", () => {
+    const { spec } = buildSpec('Card($repeat:"/items")', {
+      catalog: streamCatalog,
+    });
+
+    expect(spec.elements).toEqual({
+      e1: {
+        type: "Card",
+        props: {},
+        children: [],
+        repeat: { statePath: "/items" },
+      },
+    });
+  });
+});
+
+describe("turn-2 edits", () => {
+  function turn2Spec() {
+    return {
+      root: "e1",
+      elements: {
+        e1: { type: "Stack", props: {}, children: ["e2"] },
+        e2: { type: "Text", props: { _0: "a" } },
+        e3: { type: "Card", props: {} },
+      },
+    };
+  }
+
+  it("applies patch lines and anchored appends without id collisions", () => {
+    const compiler =
+      createSpecStreamCompiler<Record<string, unknown>>(turn2Spec());
+
+    compiler.push('@e2 + { Text("b") }\n');
+    compiler.push(
+      '{"op":"replace","path":"/elements/e2/props/_0","value":"A"}\n',
+    );
+    compiler.push("@e1:footer + Divider()\n");
+    compiler.flush();
+
+    expect(compiler.getErrors()).toEqual([]);
+    expect(compiler.getResult()).toEqual({
+      root: "e1",
+      elements: {
+        e1: {
+          type: "Stack",
+          props: {},
+          children: ["e2"],
+          slots: { footer: ["e5"] },
+        },
+        e2: {
+          type: "Text",
+          props: { _0: "A" },
+          children: ["e4"],
+        },
+        e3: { type: "Card", props: {} },
+        e4: { type: "Text", props: { _0: "b" }, children: [] },
+        e5: { type: "Divider", props: {}, children: [] },
+      },
+    });
+  });
+
+  it("accepts a braced subtree after an anchor", () => {
+    const compiler =
+      createSpecStreamCompiler<Record<string, unknown>>(turn2Spec());
+
+    compiler.push('@e1 + Card{ Text("c") }\n');
+    compiler.flush();
+
+    const result = compiler.getResult() as Record<string, unknown>;
+    const elements = result.elements as Record<string, Record<string, unknown>>;
+
+    expect(compiler.getErrors()).toEqual([]);
+    expect(elements.e1.children).toEqual(["e2", "e4"]);
+    expect(elements.e4).toEqual({ type: "Card", props: {}, children: ["e5"] });
+    expect(elements.e5).toEqual({
+      type: "Text",
+      props: { _0: "c" },
+      children: [],
+    });
+  });
+
+  it("reports an anchor that does not exist", () => {
+    const compiler =
+      createSpecStreamCompiler<Record<string, unknown>>(turn2Spec());
+
+    compiler.push('@missing + { Text("b") }\n');
+    compiler.flush();
+
+    expect(compiler.getErrors()).toEqual(["Unknown anchor missing"]);
+    expect(compiler.getResult()).toEqual(turn2Spec());
+  });
+});
+
+describe("catalog stream helpers", () => {
+  it("maps positional args by the catalog prop order", () => {
+    const compiler = streamCatalog.createStreamCompiler();
+    compiler.push('Text("Hello", weight:"bold")\n');
+    compiler.flush();
+
+    expect(compiler.getResult().elements).toEqual({
+      e1: {
+        type: "Text",
+        props: { content: "Hello", weight: "bold" },
+        children: [],
+      },
+    });
+  });
+
+  it("emits patch lines for a call tree", async () => {
+    const lines = await transformWithCatalog(['Text("Hi")\n']);
+
+    expect(lines.map((line) => JSON.parse(line as string))).toEqual([
+      {
+        op: "add",
+        path: "/elements/e1",
+        value: { type: "Text", props: { content: "Hi" }, children: [] },
+      },
+      { op: "add", path: "/root", value: "e1" },
+    ]);
+  });
+
+  it("passes meta, json edits and diff blocks through verbatim", async () => {
+    const input = [
+      "```diff",
+      "--- a/spec.json",
+      "+++ b/spec.json",
+      "@@ -1,1 +1,1 @@",
+      '-  "title": "Old"',
+      '+  "title": "New"',
+      "```",
+      '{"__meta":{"title":"Report"}}',
+      '{"__json_edit":true,"elements":{}}',
+      "",
+    ].join("\n");
+
+    const lines = (await transformWithCatalog([input])) as string[];
+
+    expect(lines.slice(0, 7)).toEqual([
+      "```diff\n",
+      "--- a/spec.json\n",
+      "+++ b/spec.json\n",
+      "@@ -1,1 +1,1 @@\n",
+      '-  "title": "Old"\n',
+      '+  "title": "New"\n',
+      "```\n",
+    ]);
+    expect(lines[7]).toBe('{"__meta":{"title":"Report"}}\n');
+    expect(lines[8]).toBe('{"__json_edit":true,"elements":{}}\n');
+    expect(lines).toHaveLength(9);
+  });
+});
+
+describe("inline chat mixed stream", () => {
+  const STREAM = [
+    "Here is your card.",
+    "",
+    "```spec",
+    'Card(padding:"lg"){',
+    '  Text("Hello")',
+    "}",
+    "```",
+    "",
+    "Let me know.",
+  ].join("\n");
+
+  it("emits patches for a fenced braced call tree", () => {
+    const texts: string[] = [];
+    const patchList: SpecStreamLine[] = [];
+    const parser = createMixedStreamParser(
+      {
+        onText: (text) => texts.push(text),
+        onPatch: (patch) => patchList.push(patch),
+      },
+      streamCatalog,
+    );
+
+    for (const char of STREAM) parser.push(char);
+    parser.flush();
+
+    expect(texts.join("")).toBe("Here is your card.\n\n\nLet me know.");
+    expect(patchList.map((patch) => patch.path)).toEqual([
+      "/elements/e1",
+      "/root",
+      "/elements/e2",
+      "/elements/e1/children/-",
+    ]);
+    expect(patchList[0]).toEqual({
+      op: "add",
+      path: "/elements/e1",
+      value: { type: "Card", props: { padding: "lg" }, children: [] },
+    });
+  });
+
+  it("pipes the same stream through pipeJsonRender", async () => {
+    const input = new ReadableStream<StreamChunk>({
+      start(controller) {
+        controller.enqueue({ type: "text-start", id: "t1" });
+        controller.enqueue({
+          type: "text-delta",
+          id: "t1",
+          delta: STREAM,
+        });
+        controller.enqueue({ type: "text-end", id: "t1" });
+        controller.close();
+      },
+    });
+
+    const output: StreamChunk[] = [];
+    const reader = pipeJsonRender(input, streamCatalog).getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      output.push(value);
+    }
+
+    expect(prose(output)).toBe("Here is your card.\n\n\nLet me know.");
+    expect(patches(output).map((patch) => patch.path)).toEqual([
+      "/elements/e1",
+      "/root",
+      "/elements/e2",
+      "/elements/e1/children/-",
+    ]);
+  });
+});
+
+describe("string escapes in call args", () => {
+  it("decodes newlines, tabs, unicode and unknown escapes", () => {
+    const { spec, errors } = buildSpec(
+      'Text("a\\nb", "c\\u0041d", "e\\qf", "g\\\\h", "i\\tb")',
+    );
+
+    expect(errors).toEqual([]);
+    expect(spec.elements).toEqual({
+      e1: {
+        type: "Text",
+        props: {
+          _0: "a\nb",
+          _1: "cAd",
+          _2: "eqf",
+          _3: "g\\h",
+          _4: "i\tb",
+        },
+        children: [],
+      },
+    });
+  });
+});
+
+describe("compiler security bounds", () => {
+  const securityCatalog = {
+    components: {
+      Stack: { props: z.object({}) },
+      Text: { props: z.object({ text: z.string() }) },
+    },
+  };
+
+  it("allocates safely when initial elements contain IDs at or above MAX_SAFE_INTEGER", () => {
+    const initial: Spec = {
+      root: "e9007199254740992",
+      elements: {
+        e9007199254740991: { type: "Text", props: { text: "max" } },
+        e9007199254740992: { type: "Stack", props: {}, children: [] },
+        e99999999999999999999: { type: "Text", props: { text: "huge" } },
+      },
+    };
+    const compiler = createSpecStreamCompiler<Spec>(initial, securityCatalog);
+    const { result, newPatches } = compiler.push(
+      '@e9007199254740992 + { Text("Safe") }\n',
+    );
+    compiler.flush();
+
+    expect(compiler.getErrors()).toEqual([]);
+    expect(newPatches.length).toBeGreaterThan(0);
+    expect(result.elements.e1).toEqual({
+      type: "Text",
+      props: { text: "Safe" },
+      children: [],
+    });
+    expect(result.elements.e9007199254740992?.children).toEqual(["e1"]);
+  });
+
+  it("collapses absent nested state paths into one subtree patch and rejects excessive depth or byte length", () => {
+    const compiler = createSpecStreamCompiler<Spec>({}, securityCatalog);
+    compiler.push("$ /a/b/c/d = 42\n");
+    compiler.flush();
+
+    expect(compiler.getErrors()).toEqual([]);
+    expect(compiler.getResult().state).toEqual({ a: { b: { c: { d: 42 } } } });
+    const statePatches = compiler
+      .getPatches()
+      .filter((p) => p.path.startsWith("/state"));
+    expect(statePatches).toEqual([
+      { op: "add", path: "/state", value: {} },
+      { op: "add", path: "/state/a", value: { b: { c: { d: 42 } } } },
+    ]);
+
+    const deepPath = "/" + Array.from({ length: 40 }, () => "x").join("/");
+    const deepCompiler = createSpecStreamCompiler<Spec>({}, securityCatalog);
+    deepCompiler.push(`$ ${deepPath} = 1\n`);
+    deepCompiler.flush();
+    expect(deepCompiler.getPatches()).toEqual([]);
+    expect(deepCompiler.getErrors()[0]).toContain("maximum depth");
+
+    const longPath = "/" + "a".repeat(1100);
+    const longCompiler = createSpecStreamCompiler<Spec>({}, securityCatalog);
+    longCompiler.push(`$ ${longPath} = 1\n`);
+    longCompiler.flush();
+    expect(longCompiler.getPatches()).toEqual([]);
+    expect(longCompiler.getErrors()[0]).toContain("maximum byte length");
+  });
+
+  it("bounds container nesting depth", () => {
+    const open = Array.from({ length: 70 }, () => "Stack{").join("");
+    const close = "}".repeat(70);
+    const compiler = createSpecStreamCompiler<Spec>({}, securityCatalog);
+    compiler.push(open + close);
+    compiler.flush();
+
+    expect(
+      compiler.getErrors().some((e) => e.includes("nesting depth exceeded")),
+    ).toBe(true);
+  });
+
+  it("rejects a patch that exceeds the clone budget without mutating the result", () => {
+    const compiler = createSpecStreamCompiler<Record<string, unknown>>({});
+    const value = Array.from({ length: 100_001 }, (_, index) => index);
+    compiler.push(`${JSON.stringify({ op: "add", path: "/state", value })}\n`);
+    compiler.flush();
+
+    expect(compiler.getErrors()).toEqual(["Clone node budget exceeded"]);
+    expect(compiler.getResult()).toEqual({});
+    expect(compiler.getPatches()).toEqual([]);
+  });
+});
+
+describe("stream error recovery", () => {
+  function compileChunks(chunks: string[]) {
+    const compiler = createSpecStreamCompiler<Record<string, unknown>>({});
+    for (const chunk of chunks) compiler.push(chunk);
+    compiler.flush();
+    return {
+      result: compiler.getResult(),
+      errors: compiler.getErrors(),
+      patches: compiler.getPatches(),
+    };
+  }
+
+  it("discards a broken line the same way in every chunk split", () => {
+    const text = 'Text(@bad) Text("stray")\n';
+    const whole = compileChunks([text]);
+    const afterArguments = compileChunks(["Text(@bad)", ' Text("stray")\n']);
+    const perCharacter = compileChunks([...text]);
+
+    expect(whole.result).toEqual({});
+    expect(whole.errors).toHaveLength(1);
+    expect(afterArguments).toEqual(whole);
+    expect(perCharacter).toEqual(whole);
+  });
+});
+
+const conformanceSchema = defineSchema((s) => ({
+  spec: s.object({
+    root: s.string(),
+    elements: s.record(
+      s.object({
+        type: s.ref("catalog.components"),
+        props: s.propsOf("catalog.components"),
+        children: s.array(s.string()),
+        slots: { ...s.record(s.array(s.string())), ...s.optional() },
+        on: { ...s.eventsOf("catalog.components"), ...s.optional() },
+        visible: { ...s.any(), ...s.optional() },
+      }),
+    ),
+  }),
+  catalog: s.object({
+    components: s.map({
+      props: s.zod(),
+      slots: s.array(s.string()),
+      events: s.array(s.string()),
+      description: s.string(),
+    }),
+    actions: s.map({ description: s.string() }),
+  }),
+}));
+
+const conformanceCatalog = defineCatalog(conformanceSchema, {
+  components: {
+    Stack: {
+      props: z.object({ direction: z.string().optional() }),
+      slots: [],
+      events: [],
+      description: "Stack",
+    },
+    Label: {
+      props: z.object({
+        text: z.string(),
+        hint: z.string().nullable(),
+        tone: z.string().optional(),
+        note: z.string().nullish(),
+      }),
+      slots: [],
+      events: [],
+      description: "Label",
+    },
+  },
+  actions: {},
+});
+
+describe("call tree against the flat-tree schema", () => {
+  it("keeps leaves valid and materializes only required nullable props", () => {
+    const compiler = conformanceCatalog.createStreamCompiler();
+    compiler.push('Stack{ Label("hello") }');
+    compiler.flush();
+
+    const spec = compiler.getResult() as Record<string, unknown>;
+    const elements = spec.elements as Record<string, Record<string, unknown>>;
+
+    expect(compiler.getErrors()).toEqual([]);
+    expect(compiler.getPatches().map((patch) => patch.path)).toEqual([
+      "/elements/e1",
+      "/root",
+      "/elements/e2",
+      "/elements/e1/children/-",
+    ]);
+    expect(elements.e1).toEqual({
+      type: "Stack",
+      props: {},
+      children: ["e2"],
+    });
+    expect(elements.e2).toEqual({
+      type: "Label",
+      props: { text: "hello", hint: null },
+      children: [],
+    });
+    expect(conformanceCatalog.validate(spec).success).toBe(true);
+  });
+});
+
+describe("fenced patch followed by an anchored insert", () => {
+  it("routes fenced JSON patches through the call-tree compiler", () => {
+    const stream = [
+      "```spec",
+      '{"op":"add","path":"/elements/e1","value":{"type":"Stack","props":{},"children":[]}}',
+      '{"op":"add","path":"/root","value":"e1"}',
+      '@e1 + Text("Anchored")',
+      'Text("Next")',
+      "```",
+    ].join("\n");
+
+    const spec: Record<string, unknown> = {};
+    const patches: SpecStreamLine[] = [];
+    const parser = createMixedStreamParser(
+      {
+        onText: () => {},
+        onPatch: (patch) => {
+          patches.push(patch);
+          applySpecStreamPatch(spec, patch);
+        },
+      },
+      streamCatalog,
+    );
+
+    for (const char of stream) parser.push(char);
+    parser.flush();
+
+    const elements = spec.elements as Record<string, Record<string, unknown>>;
+
+    expect(elements.e1).toEqual({
+      type: "Stack",
+      props: {},
+      children: ["e2"],
+    });
+    expect(elements.e2).toEqual({
+      type: "Text",
+      props: { content: "Anchored" },
+      children: [],
+    });
+    expect(elements.e3).toEqual({
+      type: "Text",
+      props: { content: "Next" },
+      children: [],
+    });
+    expect(
+      patches
+        .filter((patch) => /^\/elements\/[^/]+$/.test(patch.path))
+        .map((patch) => patch.path),
+    ).toEqual(["/elements/e1", "/elements/e2", "/elements/e3"]);
+  });
+});
+
+describe("unbraced anchored inserts", () => {
+  function stackSpec(): Record<string, unknown> {
+    return {
+      root: "e1",
+      elements: { e1: { type: "Stack", props: {}, children: [] } },
+    };
+  }
+
+  it("attaches 70 sibling inserts without leaking the anchor frame", () => {
+    const compiler = createSpecStreamCompiler<Record<string, unknown>>(
+      stackSpec(),
+      streamCatalog,
+    );
+
+    for (let index = 0; index < 70; index += 1) {
+      compiler.push('@e1 + Text("item")\n');
+    }
+    compiler.flush();
+
+    const elements = compiler.getResult().elements as Record<
+      string,
+      Record<string, unknown>
+    >;
+    const children = elements.e1?.children as string[];
+
+    expect(compiler.getErrors()).toEqual([]);
+    expect(children).toEqual(
+      Array.from({ length: 70 }, (_, index) => `e${index + 2}`),
+    );
+    expect(children.map((id) => elements[id]?.props)).toEqual(
+      Array.from({ length: 70 }, () => ({ content: "item" })),
+    );
+  });
+
+  it("attaches a one-character-chunked insert and returns to the root frame", () => {
+    const compiler = createSpecStreamCompiler<Record<string, unknown>>(
+      stackSpec(),
+      streamCatalog,
+    );
+
+    for (const char of '@e1 + Text("split")') compiler.push(char);
+    compiler.push("\nDivider()\n");
+    compiler.flush();
+
+    const spec = compiler.getResult();
+    const elements = spec.elements as Record<string, Record<string, unknown>>;
+
+    expect(compiler.getErrors()).toEqual([]);
+    expect(elements.e1?.children).toEqual(["e2"]);
+    expect(elements.e2).toEqual({
+      type: "Text",
+      props: { content: "split" },
+      children: [],
+    });
+    expect(elements.e3).toEqual({
+      type: "Divider",
+      props: {},
+      children: [],
+    });
+    expect(spec.root).toBe("e3");
+  });
+});
+
+describe("compiler initial spec isolation", () => {
+  it("does not mutate the previous spec passed as the initial state", () => {
+    const previousSpec = {
+      root: "e1",
+      elements: {
+        e1: { type: "Stack", props: {}, children: ["e2"] },
+        e2: { type: "Text", props: { _0: "a" }, children: [] as string[] },
+      },
+      state: { form: { fields: { name: "old" } } },
+    };
+    const snapshot = structuredClone(previousSpec);
+    const compiler = createSpecStreamCompiler(previousSpec, streamCatalog);
+
+    compiler.push('@e2 + Text("b")\n');
+    compiler.push(
+      '{"op":"replace","path":"/elements/e2/props/_0","value":"A"}\n',
+    );
+    compiler.push('$ /form/fields/name = "new"\n');
+    compiler.flush();
+
+    expect(compiler.getErrors()).toEqual([]);
+    expect(previousSpec).toEqual(snapshot);
+    expect(previousSpec.elements.e1.children).toEqual(["e2"]);
+    expect(previousSpec.elements.e2.children).toEqual([]);
+    expect(previousSpec.state.form.fields.name).toBe("old");
+
+    compiler.reset(previousSpec);
+    compiler.push("@e1 + Divider()\n");
+    compiler.flush();
+
+    expect(previousSpec).toEqual(snapshot);
+  });
+
+  it("clones shared copy-DAG graphs in linear time and rejects circular references", () => {
+    let shared: Record<string, unknown> = { leaf: 1 };
+    for (let i = 0; i < 40; i += 1) {
+      shared = { left: shared, right: shared };
+    }
+    const previous = {
+      root: "e1",
+      elements: { e1: { type: "Card", props: {}, children: [] } },
+      state: { graph: shared },
+    };
+    const compiler = createSpecStreamCompiler(previous);
+    const cloned = compiler.getResult();
+    const graph = cloned.state?.graph as Record<string, unknown>;
+    expect(graph !== shared).toBe(true);
+    expect(graph.left === graph.right).toBe(true);
+
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+    expect(() => createSpecStreamCompiler(cyclic)).toThrow(
+      "Circular reference",
+    );
+  });
+});
+
+describe("bare literal values and expression aliases", () => {
+  it("parses bare tokens starting with t, f, or n alongside booleans and null", () => {
+    const { spec, errors } = buildSpec(
+      "Frame(display:flex, overflow:none, position:top, width:full, visible:true, disabled:false, empty:null)",
+    );
+
+    expect(errors).toEqual([]);
+    expect(spec.elements.e1?.props).toEqual({
+      display: "flex",
+      overflow: "none",
+      position: "top",
+      width: "full",
+      visible: true,
+      disabled: false,
+      empty: null,
+    });
+
+    const chunked = createSpecStreamCompiler<Spec>();
+    for (const ch of "Frame(display:flex,overflow:none,flag:true)") {
+      chunked.push(ch);
+    }
+    chunked.flush();
+    expect(chunked.getErrors()).toEqual([]);
+    expect(chunked.getResult().elements.e1?.props).toEqual({
+      display: "flex",
+      overflow: "none",
+      flag: true,
+    });
+  });
+
+  it("normalizes $bind/$bindState and $t/$template in both call and object forms", () => {
+    const { spec, errors } = buildSpec(
+      'Form(a:$bind("/a"), b:$bindState("/b"), c:{"$bind":"/c"}, d:$t("Hi ${/a}"), e:$template("Bye ${/b}"), f:{"$t":"Hey ${/c}"})',
+    );
+
+    expect(errors).toEqual([]);
+    expect(spec.elements.e1?.props).toEqual({
+      a: { $bindState: "/a" },
+      b: { $bindState: "/b" },
+      c: { $bindState: "/c" },
+      d: { $template: "Hi ${/a}" },
+      e: { $template: "Bye ${/b}" },
+      f: { $template: "Hey ${/c}" },
+    });
+  });
+
+  it("accepts colon shorthand for expression values inside objects, positional args, and comments", () => {
+    const { spec, errors } = buildSpec(
+      '// Add button and input\nStack{\nInput("New task", $bindState:"/newTask",)\nButton("Add",$on:{press:{action:"pushState",params:{statePath:"/tasks",value:{id:"$id",title:$state:"/newTask"}}}})\n}',
+    );
+
+    expect(errors).toEqual([]);
+    expect(spec.elements.e2?.props).toEqual({
+      _0: "New task",
+      _1: { $bindState: "/newTask" },
+    });
+    expect(spec.elements.e3?.on).toEqual({
+      press: {
+        action: "pushState",
+        params: {
+          statePath: "/tasks",
+          value: {
+            id: "$id",
+            title: { $state: "/newTask" },
+          },
+        },
+      },
+    });
+  });
+
+  it("coerces primitive literals to matching Zod prop types while leaving expressions untouched", () => {
+    const flatSchema = defineSchema((s) => ({
+      spec: s.object({
+        root: s.string(),
+        elements: s.record(
+          s.object({
+            type: s.ref("catalog.components"),
+            props: s.propsOf("catalog.components"),
+            children: s.array(s.string()),
+          }),
+        ),
+      }),
+      catalog: s.object({
+        components: s.map({
+          props: s.zod(),
+          slots: s.array(s.string()),
+          description: s.string(),
+        }),
+      }),
+    }));
+    const cat = defineCatalog(flatSchema, {
+      components: {
+        Box: { props: z.object({}), slots: ["default"], description: "Box" },
+        Heading: {
+          props: z.object({
+            text: z.string(),
+            level: z.enum(["1", "2", "3"]).nullable(),
+          }),
+          slots: [],
+          description: "Heading",
+        },
+        Metric: {
+          props: z.object({
+            label: z.string(),
+            value: z.string(),
+            size: z.union([z.literal("1"), z.literal("2")]).nullable(),
+          }),
+          slots: [],
+          description: "Metric",
+        },
+        Meter: {
+          props: z.object({
+            value: z.number(),
+            max: z.number().nullable(),
+            active: z.boolean().nullable(),
+          }),
+          slots: [],
+          description: "Meter",
+        },
+      },
+    });
+
+    const compiler = cat.createStreamCompiler();
+    compiler.push(
+      'Box{ Heading("Title", 1); Metric("Users", 12480, 2); Meter("75", "100", "true"); Meter($state("/v"), max:"200", active:"false") }\n',
+    );
+    const { result: spec } = compiler.flush();
+
+    expect(compiler.getErrors()).toEqual([]);
+    expect(spec.elements.e2?.props).toEqual({ text: "Title", level: "1" });
+    expect(spec.elements.e3?.props).toEqual({
+      label: "Users",
+      value: "12480",
+      size: "2",
+    });
+    expect(spec.elements.e4?.props).toEqual({
+      value: 75,
+      max: 100,
+      active: true,
+    });
+    expect(spec.elements.e5?.props).toEqual({
+      value: { $state: "/v" },
+      max: 200,
+      active: false,
+    });
+    expect(cat.validate(spec).success).toBe(true);
+  });
+
+  it("materializes required nullable keys inside nested object and array props", () => {
+    const flatSchema = defineSchema((s) => ({
+      spec: s.object({
+        root: s.string(),
+        elements: s.record(
+          s.object({
+            type: s.ref("catalog.components"),
+            props: s.propsOf("catalog.components"),
+            children: s.array(s.string()),
+          }),
+        ),
+      }),
+      catalog: s.object({
+        components: s.map({
+          props: s.zod(),
+          slots: s.array(s.string()),
+          description: s.string(),
+        }),
+      }),
+    }));
+    const cat = defineCatalog(flatSchema, {
+      components: {
+        Root: { props: z.object({}), slots: ["default"], description: "Root" },
+        Table: {
+          props: z.object({
+            columns: z.array(
+              z.object({
+                header: z.string(),
+                width: z.string().nullable(),
+                align: z.enum(["left", "center", "right"]).nullable(),
+              }),
+            ),
+          }),
+          slots: [],
+          description: "Table",
+        },
+        Mesh: {
+          props: z.object({
+            material: z
+              .object({
+                color: z.string().nullable(),
+                metalness: z.number().nullable(),
+                wireframe: z.boolean().nullable(),
+              })
+              .nullable(),
+          }),
+          slots: [],
+          description: "Mesh",
+        },
+      },
+    });
+
+    const compiler = cat.createStreamCompiler();
+    compiler.push(
+      'Root{ Table([{header:"Item"},{header:"Qty",align:"right"}]); Mesh({color:"#fff",metalness:"0.5"}); Mesh($state("/mat")) }\n',
+    );
+    const { result: spec } = compiler.flush();
+
+    expect(compiler.getErrors()).toEqual([]);
+    expect(spec.elements.e2?.props).toEqual({
+      columns: [
+        { header: "Item", width: null, align: null },
+        { header: "Qty", width: null, align: "right" },
+      ],
+    });
+    expect(spec.elements.e3?.props).toEqual({
+      material: { color: "#fff", metalness: 0.5, wireframe: null },
+    });
+    expect(spec.elements.e4?.props).toEqual({
+      material: { $state: "/mat" },
+    });
+    expect(cat.validate(spec).success).toBe(true);
+  });
+});
+
+describe("stream stress bounds", () => {
+  const INVALID_JSON_LINE = '{"op":"add"}';
+
+  it("caps retained fence errors and stays linear across thousands of invalid lines", () => {
+    const count = 5_000;
+    const stream = [
+      "```spec\n",
+      ...Array.from({ length: count }, () => `${INVALID_JSON_LINE}\n`),
+      "```\n",
+    ].join("");
+
+    const parsedPatches: SpecStreamLine[] = [];
+    const mixedStarted = performance.now();
+    const parser = createMixedStreamParser({
+      onText: () => {},
+      onPatch: (patch) => parsedPatches.push(patch),
+    });
+    parser.push(stream);
+    parser.flush();
+    const mixedElapsed = performance.now() - mixedStarted;
+
+    const splitStarted = performance.now();
+    const { invalid } = splitSpecText(stream);
+    const splitElapsed = performance.now() - splitStarted;
+
+    const compiler = createSpecStreamCompiler<Record<string, unknown>>({});
+    const compilerStarted = performance.now();
+    for (let i = 0; i < count; i += 1) {
+      compiler.push(`${INVALID_JSON_LINE}\n`);
+    }
+    compiler.flush();
+    const compilerElapsed = performance.now() - compilerStarted;
+
+    expect(parsedPatches).toEqual([]);
+    expect(invalid).toHaveLength(count);
+    expect(compiler.getErrors()).toHaveLength(1_000);
+    expect(compiler.getErrors()[0]).toBe("Unrecognized JSON statement");
+    expect(mixedElapsed).toBeLessThan(200);
+    expect(splitElapsed).toBeLessThan(200);
+    expect(compilerElapsed).toBeLessThan(200);
+  });
+
+  it("stays linear across two thousand one-line chunks of a multiline state batch", () => {
+    const itemCount = 1_996;
+    const padding = "padding ".repeat(9);
+    const text = [
+      "$ = {",
+      '  "title": "say \\"hi\\"",',
+      ...Array.from(
+        { length: itemCount },
+        (_, index) => `  "item${index}": "${padding}${index}",`,
+      ),
+      "}",
+      "",
+    ].join("\n");
+
+    const lines = text
+      .slice(0, -1)
+      .split("\n")
+      .map((line) => `${line}\n`);
+    const escapeLine = lines.findIndex((line) => line.includes('\\"'));
+    const escapeSplit = lines[escapeLine]!.indexOf('\\"') + 1;
+    const chunks = [
+      ...lines.slice(0, escapeLine),
+      lines[escapeLine]!.slice(0, escapeSplit),
+      lines[escapeLine]!.slice(escapeSplit),
+      ...lines.slice(escapeLine + 1),
+    ];
+
+    const expected: Record<string, unknown> = { title: 'say "hi"' };
+    for (let index = 0; index < itemCount; index += 1) {
+      expected[`item${index}`] = `${padding}${index}`;
+    }
+
+    const compiler = createSpecStreamCompiler<Record<string, unknown>>({});
+    const started = performance.now();
+    for (const chunk of chunks) compiler.push(chunk);
+    compiler.flush();
+    const elapsed = performance.now() - started;
+
+    expect(chunks).toHaveLength(2_000);
+    expect(chunks[escapeLine]!.endsWith("\\")).toBe(true);
+    expect(chunks[escapeLine + 1]!.startsWith('"')).toBe(true);
+    expect(compiler.getErrors()).toEqual([]);
+    expect(compiler.getResult().state).toEqual(expected);
+    expect(elapsed).toBeLessThan(200);
+  });
+
+  it("stays linear across thousands of one-line chunks of an unterminated state statement", () => {
+    const compiler = createSpecStreamCompiler<Record<string, unknown>>({});
+    const started = performance.now();
+    for (let i = 0; i < 8_000; i += 1) compiler.push("$ = {\n");
+    compiler.flush();
+    const elapsed = performance.now() - started;
+
+    expect(compiler.getResult()).toEqual({});
+    expect(compiler.getErrors().length).toBeGreaterThan(0);
+    expect(elapsed).toBeLessThan(200);
+  });
+
+  it("stays linear across thousands of one-line chunks of an unterminated JSON patch", () => {
+    const compiler = createSpecStreamCompiler<Record<string, unknown>>({});
+    const started = performance.now();
+    for (let i = 0; i < 8_000; i += 1) compiler.push('{"op":"add",\n');
+    compiler.flush();
+    const elapsed = performance.now() - started;
+
+    expect(compiler.getResult()).toEqual({});
+    expect(compiler.getErrors().length).toBeGreaterThan(0);
+    expect(elapsed).toBeLessThan(200);
+  });
+
+  it("stays linear across block and line chunks of an unterminated argument list", () => {
+    const chunked = (text: string, size: number) => {
+      const compiler = createSpecStreamCompiler<Record<string, unknown>>({});
+      const started = performance.now();
+      for (let i = 0; i < text.length; i += size) {
+        compiler.push(text.slice(i, i + size));
+      }
+      compiler.flush();
+      return {
+        elapsed: performance.now() - started,
+        result: compiler.getResult(),
+        errors: compiler.getErrors(),
+      };
+    };
+
+    const megabyte = "Stack(\n".repeat(Math.ceil((1024 * 1024) / 7));
+    const quarterMegabyte = "Stack(\n".repeat(Math.ceil((256 * 1024) / 7));
+    const whole = chunked(quarterMegabyte, quarterMegabyte.length);
+    const blocks = chunked(megabyte, 1024);
+    const lines = chunked(quarterMegabyte, 7);
+
+    expect(whole.elapsed).toBeLessThan(200);
+    expect(blocks.elapsed).toBeLessThan(200);
+    expect(lines.elapsed).toBeLessThan(200);
+    expect(lines.result).toEqual(whole.result);
+    expect(lines.errors).toEqual(whole.errors);
+  });
+
+  it("rejects oversized flat initial objects and strips unknown root keys in stream transforms", async () => {
+    const oversized: Record<string, number> = {};
+    for (let i = 0; i < 100_005; i += 1) oversized[`k${i}`] = i;
+    expect(() => createSpecStreamCompiler(oversized)).toThrow(
+      "Clone node budget exceeded",
+    );
+
+    const wideWithoutRoot: Record<string, unknown> = {};
+    for (let i = 0; i < 10_000; i += 1) wideWithoutRoot[`junk${i}`] = i;
+    const transform = createSpecStreamTransform(
+      streamCatalog,
+      wideWithoutRoot as Partial<Spec>,
+    );
+    const input = new ReadableStream<string>({
+      start(controller) {
+        controller.enqueue('Card("Hi"){ Text("ok") }\n');
+        controller.close();
+      },
+    });
+    const reader = input.pipeThrough(transform).getReader();
+    const lines: string[] = [];
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (value) lines.push(value);
+    }
+    const spec = compileSpecStream<Spec>(lines.join(""));
+    expect(spec.root).toBe("e1");
+    expect(Object.keys(spec)).toEqual(["elements", "root"]);
   });
 });
