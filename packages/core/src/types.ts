@@ -420,30 +420,6 @@ function isContainer(
 }
 
 /**
- * The value `segments` names in existing data, or undefined.
- *
- * Reads only: a missing container stays missing and an array index past the end
- * stays out of reach, so callers can validate a path before writing to it.
- */
-function valueAtSegments(obj: unknown, segments: string[]): unknown {
-  let current: unknown = obj;
-
-  for (const segment of segments) {
-    if (Array.isArray(current)) {
-      const index = parseArrayIndex(segment);
-      if (index === undefined || index >= current.length) return undefined;
-      current = current[index];
-    } else if (isContainer(current) && Object.hasOwn(current, segment)) {
-      current = (current as Record<string, unknown>)[segment];
-    } else {
-      return undefined;
-    }
-  }
-
-  return current;
-}
-
-/**
  * True when `segments` use the append token `"-"` before the final segment
  * without addressing an existing literal member named `-`.
  *
@@ -451,15 +427,42 @@ function valueAtSegments(obj: unknown, segments: string[]): unknown {
  * that really is named `-`. `"-"` is append syntax only as the final token of
  * an array write, so every other occurrence is a malformed path: the write
  * helpers reject it instead of inventing a `"-"` container.
+ *
+ * The data is walked in one pass, reading only existing members, so validating
+ * a path costs the same as walking it. A spec is untrusted input, and a value
+ * that resolves to nothing ends the walk: a `"-"` left in the segments after it
+ * is one this path cannot address either, so it is rejected just as well
+ * without descending again for every token.
  */
 export function hasNonFinalAppendToken(
   obj: unknown,
   segments: string[],
 ): boolean {
-  for (let i = 0; i < segments.length - 1; i++) {
-    if (segments[i] !== "-") continue;
-    if (!isContainer(valueAtSegments(obj, segments.slice(0, i + 1)))) {
-      return true;
+  const lastIndex = segments.length - 1;
+  let current: unknown = obj;
+
+  for (let i = 0; i < lastIndex; i++) {
+    const segment = segments[i]!;
+
+    if (Array.isArray(current)) {
+      const index = parseArrayIndex(segment);
+      current =
+        index === undefined || index >= current.length
+          ? undefined
+          : current[index];
+    } else if (isContainer(current) && Object.hasOwn(current, segment)) {
+      current = (current as Record<string, unknown>)[segment];
+    } else {
+      current = undefined;
+    }
+
+    if (segment === "-" && !isContainer(current)) return true;
+
+    if (current === undefined) {
+      for (let rest = i + 1; rest < lastIndex; rest++) {
+        if (segments[rest] === "-") return true;
+      }
+      return false;
     }
   }
 

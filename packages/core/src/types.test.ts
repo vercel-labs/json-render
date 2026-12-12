@@ -9,6 +9,7 @@ import {
   addByPath,
   removeByPath,
   parseArrayIndex,
+  hasNonFinalAppendToken,
   applySpecStreamPatch,
   applySpecPatch,
   nestedToFlat,
@@ -569,6 +570,47 @@ describe("RFC 6902 array index grammar", () => {
       const data = { "-": { value: "a" } };
       setByPath(data, "/-/value", "b");
       expect(data).toEqual({ "-": { value: "b" } });
+    });
+
+    it("rejects a non-final append token once the path resolves to nothing", () => {
+      expect(hasNonFinalAppendToken({}, ["a", "b", "-", "c"])).toBe(true);
+      expect(hasNonFinalAppendToken({ a: {} }, ["a", "-", "b"])).toBe(true);
+      expect(hasNonFinalAppendToken({ a: 1 }, ["a", "-", "b", "-"])).toBe(true);
+      expect(hasNonFinalAppendToken({ a: {} }, ["a", "b", "c"])).toBe(false);
+    });
+
+    it("accepts a non-final append token that walks a literal - member", () => {
+      const data = { a: { "-": { "-": {} } } };
+      expect(hasNonFinalAppendToken(data, ["a", "-", "-", "value"])).toBe(
+        false,
+      );
+
+      setByPath(data, "/a/-/-/value", "x");
+      expect(data).toEqual({ a: { "-": { "-": { value: "x" } } } });
+    });
+
+    it("walks a deep - chain in one pass", () => {
+      // Every segment is a literal `-` member, so no token here can be
+      // rejected early: validating the path visits the chain once instead of
+      // re-walking a longer prefix for each token.
+      const depth = 20_000;
+      const root: Record<string, unknown> = {};
+      let cursor = root;
+      const segments: string[] = [];
+      for (let i = 0; i < depth - 1; i++) {
+        const next: Record<string, unknown> = {};
+        cursor["-"] = next;
+        cursor = next;
+        segments.push("-");
+      }
+      segments.push("value");
+
+      const started = performance.now();
+      setByPath(root, `/${segments.join("/")}`, "leaf");
+      const elapsed = performance.now() - started;
+
+      expect(cursor.value).toBe("leaf");
+      expect(elapsed).toBeLessThan(1_000);
     });
 
     it("sets values at canonical indexes", () => {
