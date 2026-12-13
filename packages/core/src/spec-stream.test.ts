@@ -798,6 +798,386 @@ describe("braced call tree", () => {
   });
 });
 
+describe("indented call tree", () => {
+  const TREE = [
+    'Stack(direction:"vertical", gap:"md")',
+    '  Card(padding:"lg")',
+    '    Text(content:"Revenue", variant:"heading")',
+    "    Row(id:1)",
+    '      Text(content:{$cond:{$state:"/a"},$then:"A",$else:"B"})',
+    '      Text(content:"More",$visible:{$state:"/show"})',
+    "    Divider",
+    '  List(items:{$state:"/items"},$repeat:["/items","id"])',
+    '    Text(content:{$item:"title"},$on:{press:"save"})',
+    "$ /a = 1",
+    "$ = {b:{c:2}}",
+  ].join("\n");
+
+  const EXPECTED = {
+    root: "e1",
+    elements: {
+      e1: {
+        type: "Stack",
+        props: { direction: "vertical", gap: "md" },
+        children: ["e2", "e8"],
+      },
+      e2: {
+        type: "Card",
+        props: { padding: "lg" },
+        children: ["e3", "e4", "e7"],
+      },
+      e3: {
+        type: "Text",
+        props: { content: "Revenue", variant: "heading" },
+        children: [],
+      },
+      e4: { type: "Row", props: { id: 1 }, children: ["e5", "e6"] },
+      e5: {
+        type: "Text",
+        props: {
+          content: { $cond: { $state: "/a" }, $then: "A", $else: "B" },
+        },
+        children: [],
+      },
+      e6: {
+        type: "Text",
+        props: { content: "More" },
+        visible: { $state: "/show" },
+        children: [],
+      },
+      e7: { type: "Divider", props: {}, children: [] },
+      e8: {
+        type: "List",
+        props: { items: { $state: "/items" } },
+        repeat: { statePath: "/items", key: "id" },
+        children: ["e9"],
+      },
+      e9: {
+        type: "Text",
+        props: { content: { $item: "title" } },
+        on: { press: { action: "save" } },
+        children: [],
+      },
+    },
+    state: { b: { c: 2 } },
+  };
+
+  it("builds a four-level tree from indentation alone", () => {
+    const { spec, errors } = buildSpec(TREE, { catalog: streamCatalog });
+
+    expect(errors).toEqual([]);
+    expect(spec).toEqual(EXPECTED);
+  });
+
+  it.each([
+    ["single character", 1],
+    ["three characters", 3],
+    ["whole lines", 11],
+  ])("keeps the tree identical for %s chunks", (_, size) => {
+    const { spec, errors } = buildSpec(TREE, {
+      chunk: size,
+      catalog: streamCatalog,
+    });
+
+    expect(errors).toEqual([]);
+    expect(spec).toEqual(EXPECTED);
+  });
+
+  it("keeps slots, multi-line props, and trailing state identical in any chunk", () => {
+    const text = [
+      'Stack(gap:"md")',
+      '  Card(padding:"lg")',
+      "    @header",
+      '      Text(content:"Title")',
+      "    @default",
+      '      Text(content:"Body")',
+      "  List(items:[",
+      '    {label:"A", value:1},',
+      '    {label:"B", value:2}',
+      "  ])",
+      '    Text(content:"row")',
+      "  Chart(min:0, max:10)",
+      '$ /active = "all"',
+    ].join("\n");
+
+    const single = buildSpec(text, { catalog: streamCatalog });
+    expect(single.errors).toEqual([]);
+    expect(single.spec).toEqual({
+      root: "e1",
+      elements: {
+        e1: {
+          type: "Stack",
+          props: { gap: "md" },
+          children: ["e2", "e5", "e7"],
+        },
+        e2: {
+          type: "Card",
+          props: { padding: "lg" },
+          slots: { header: ["e3"], default: ["e4"] },
+          children: [],
+        },
+        e3: { type: "Text", props: { content: "Title" }, children: [] },
+        e4: { type: "Text", props: { content: "Body" }, children: [] },
+        e5: {
+          type: "List",
+          props: {
+            items: [
+              { label: "A", value: 1 },
+              { label: "B", value: 2 },
+            ],
+          },
+          children: ["e6"],
+        },
+        e6: { type: "Text", props: { content: "row" }, children: [] },
+        e7: { type: "Chart", props: { min: 0, max: 10 }, children: [] },
+      },
+      state: { active: "all" },
+    });
+
+    for (const size of [1, 2, 5, 13, 64]) {
+      const chunked = buildSpec(text, {
+        chunk: size,
+        catalog: streamCatalog,
+      });
+      expect(chunked.errors).toEqual([]);
+      expect(chunked.spec).toEqual(single.spec);
+    }
+  });
+
+  it("counts a tab as two columns and accepts CRLF lines", () => {
+    const text = ["Stack", "\tCard", '\t\tText(content:"a")', "\tDivider"].join(
+      "\r\n",
+    );
+
+    const single = buildSpec(text, { catalog: streamCatalog });
+    expect(single.errors).toEqual([]);
+    expect(single.spec).toEqual({
+      root: "e1",
+      elements: {
+        e1: { type: "Stack", props: {}, children: ["e2", "e4"] },
+        e2: { type: "Card", props: {}, children: ["e3"] },
+        e3: { type: "Text", props: { content: "a" }, children: [] },
+        e4: { type: "Divider", props: {}, children: [] },
+      },
+    });
+
+    for (const size of [1, 3, 9]) {
+      expect(buildSpec(text, { chunk: size, catalog: streamCatalog })).toEqual(
+        single,
+      );
+    }
+  });
+
+  it("accepts a prop-less leaf on the last line without a newline", () => {
+    const { spec, errors } = buildSpec("Stack\n  Card\n  Divider", {
+      catalog: streamCatalog,
+    });
+
+    expect(errors).toEqual([]);
+    expect(spec).toEqual({
+      root: "e1",
+      elements: {
+        e1: { type: "Stack", props: {}, children: ["e2", "e3"] },
+        e2: { type: "Card", props: {}, children: [] },
+        e3: { type: "Divider", props: {}, children: [] },
+      },
+    });
+  });
+
+  it("reports an indented slot with no parent", () => {
+    const { errors } = buildSpec("@header\n  Divider", {
+      catalog: streamCatalog,
+    });
+
+    expect(errors).toEqual(["Slot outside a container"]);
+  });
+
+  it("opens named slots from indented lines", () => {
+    const { spec, errors } = buildSpec(
+      [
+        "Card",
+        "  @header",
+        '    Text(content:"Title")',
+        "  @default",
+        '    Text(content:"Body")',
+        '    Text(content:"More")',
+      ].join("\n"),
+      { catalog: streamCatalog },
+    );
+
+    expect(errors).toEqual([]);
+    expect(spec).toEqual({
+      root: "e1",
+      elements: {
+        e1: {
+          type: "Card",
+          props: {},
+          slots: { header: ["e2"], default: ["e3", "e4"] },
+          children: [],
+        },
+        e2: { type: "Text", props: { content: "Title" }, children: [] },
+        e3: { type: "Text", props: { content: "Body" }, children: [] },
+        e4: { type: "Text", props: { content: "More" }, children: [] },
+      },
+    });
+  });
+
+  it("discards a second column-0 root with its indented children", () => {
+    const { spec, errors } = buildSpec(
+      [
+        "Stack",
+        "  Divider",
+        "Row(id:2)",
+        '  Text(content:"dropped")',
+        '    Text(content:"also dropped")',
+        "  @header",
+        '    Text(content:"slot dropped")',
+        "$ /kept = true",
+      ].join("\n"),
+      { catalog: streamCatalog },
+    );
+
+    expect(errors).toEqual([
+      "Multiple top-level roots are not allowed; wrap children in a single root component",
+    ]);
+    expect(spec).toEqual({
+      root: "e1",
+      elements: {
+        e1: { type: "Stack", props: {}, children: ["e2"] },
+        e2: { type: "Divider", props: {}, children: [] },
+      },
+      state: { kept: true },
+    });
+  });
+
+  it("keeps sloppy indentation inside braces from nesting siblings", () => {
+    const { spec, errors } = buildSpec(
+      [
+        "Stack{",
+        '  Card(padding:"lg")',
+        '      Text(content:"a")',
+        '        Text(content:"b")',
+        "}",
+      ].join("\n"),
+      { catalog: streamCatalog },
+    );
+
+    expect(errors).toEqual([]);
+    expect(spec).toEqual({
+      root: "e1",
+      elements: {
+        e1: {
+          type: "Stack",
+          props: {},
+          children: ["e2", "e3", "e4"],
+        },
+        e2: { type: "Card", props: { padding: "lg" }, children: [] },
+        e3: { type: "Text", props: { content: "a" }, children: [] },
+        e4: { type: "Text", props: { content: "b" }, children: [] },
+      },
+    });
+  });
+
+  it("mixes braced children under an indented parent", () => {
+    const { spec, errors } = buildSpec(
+      ["Stack", "  Card{", '    Text(content:"a")', "  }", "  Divider"].join(
+        "\n",
+      ),
+      { catalog: streamCatalog },
+    );
+
+    expect(errors).toEqual([]);
+    expect(spec).toEqual({
+      root: "e1",
+      elements: {
+        e1: { type: "Stack", props: {}, children: ["e2", "e4"] },
+        e2: { type: "Card", props: {}, children: ["e3"] },
+        e3: { type: "Text", props: { content: "a" }, children: [] },
+        e4: { type: "Divider", props: {}, children: [] },
+      },
+    });
+  });
+
+  it("parses an indented tree inside a spec fence", () => {
+    const stream = [
+      "Here is the panel.",
+      "",
+      "```spec",
+      'Stack(direction:"vertical")',
+      '  Text(content:"Total")',
+      "  Divider",
+      "$ /total = 42",
+      "```",
+    ].join("\n");
+
+    const texts: string[] = [];
+    const patchList: SpecStreamLine[] = [];
+    const parser = createMixedStreamParser(
+      {
+        onText: (text) => texts.push(text),
+        onPatch: (patch) => patchList.push(patch),
+      },
+      streamCatalog,
+    );
+
+    for (const char of stream) parser.push(char);
+    parser.flush();
+
+    const spec: Record<string, unknown> = {};
+    for (const patch of patchList) {
+      applySpecStreamPatch(spec, patch);
+    }
+
+    expect(texts.join("")).toBe("Here is the panel.\n\n");
+    expect(spec).toEqual({
+      root: "e1",
+      elements: {
+        e1: {
+          type: "Stack",
+          props: { direction: "vertical" },
+          children: ["e2", "e3"],
+        },
+        e2: { type: "Text", props: { content: "Total" }, children: [] },
+        e3: { type: "Divider", props: {}, children: [] },
+      },
+      state: { total: 42 },
+    });
+
+    const split = splitSpecText(stream);
+    expect(split.invalid).toEqual([]);
+    const splitSpec: Record<string, unknown> = {};
+    for (const segment of split.segments) {
+      if (segment.type === "patch")
+        applySpecStreamPatch(splitSpec, segment.patch);
+    }
+    expect(splitSpec).toEqual(spec);
+  });
+
+  it("streams 2000 indented lines in linear time", () => {
+    const lines = ["Stack"];
+    for (let index = 0; index < 2000; index += 1) {
+      lines.push(`  Text(content:"row ${index}")`);
+    }
+    const text = lines.join("\n");
+
+    const compiler = createSpecStreamCompiler<Record<string, unknown>>(
+      {},
+      streamCatalog,
+    );
+    const started = Date.now();
+    for (let index = 0; index < text.length; index += 64) {
+      compiler.push(text.slice(index, index + 64));
+    }
+    compiler.flush();
+    const elapsed = Date.now() - started;
+
+    const elements = compiler.getResult().elements as Record<string, unknown>;
+    expect(compiler.getErrors()).toEqual([]);
+    expect(Object.keys(elements)).toHaveLength(2001);
+    expect(elapsed).toBeLessThan(200);
+  });
+});
+
 describe("streaming chunk boundaries", () => {
   const TREE = [
     'Stack(gap:"md"){',

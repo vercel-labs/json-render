@@ -1032,20 +1032,23 @@ function generatePrompt<TDef extends SchemaDefinition, TCatalog>(
   const lines: string[] = [
     system,
     "",
-    "OUTPUT FORMAT (braced call tree):",
+    "OUTPUT FORMAT (indented call tree):",
     mode === "inline"
-      ? "Reply conversationally in 1-3 sentences, then wrap component call-tree statements (and optional `$` state lines) in a ```spec fence. Reply with text only if no UI is needed."
-      : "Output ONLY component call-tree statements (and optional `$` state lines). No markdown, prose, code fences, or leading indentation.",
-    'Syntax: `<Type>(name:value, ...){children}`. Omit `()` when passing no props (`<Type>{...}`) and `{}` on leaves (`<Type>(name:"Hi")`); a prop-less leaf is `<Type>()`.',
-    'Write every argument as `name:value`, in any order: skip optional `?` props you do not use and never pass `undefined`. Put element options (`$visible`, `$repeat`, `$on`, `$watch`) INSIDE `(...)` as named options, never after `)`; bind state/item props as named prop values (`value:{$bindState:"/p"}`, `checked:{$bindItem:"f"}`), never as bare `$bindState:"/p"`. A `{...}` child block holds component calls only, never bare expressions. Never use JS ternaries (`a?b:c`); use `{$cond:{$state:"/a"},$then:b,$else:c}`.',
-    'Start with one single root component on line 1 that wraps the whole UI in `{...}` (never emit sibling top-level calls). Pass static read-only data (metrics, tables, charts, fixed lists) directly inline; only use `$` state for interactive inputs (`value:{$bindState:"/p"}`), actions, `$visible`, or `$repeat`.',
+      ? "Reply conversationally in 1-3 sentences, then wrap indented component lines (and optional `$` state lines at column 0) in a ```spec fence. Reply with text only if no UI is needed."
+      : "Output ONLY indented component lines (and optional `$` state lines at column 0). No markdown, prose, code fences, or `{}` child braces.",
+    "Syntax: `Type(name:value, ...)` — one component per line. Do NOT wrap children in `{` or `}`; indent child components by 2 spaces under their parent. Omit `()` when passing no props (`Type`).",
+    'Write every argument as `name:value`, in any order; always double-quote string values (`"..."`, including hex colors like `"#4488ff"` and enums); skip optional `?` props you do not use and never pass `undefined`.',
+    'Put element options (`$visible`, `$repeat`, `$on`, `$watch`) INSIDE `(...)` as named options, never after `)`; bind state/item props as named prop values (`value:{$bindState:"/p"}`, `checked:{$bindItem:"f"}`), never as bare `$bindState:"/p"`. Child lines are component calls only, never bare expressions. Never use JS ternaries (`a?b:c`); use `{$cond:{$state:"/a"},$then:b,$else:c}`.',
+    "Start with one single root component at column 0 on line 1; indent every other component beneath it (never emit sibling column-0 calls). Pass static read-only data (metrics, tables, charts, fixed lists) directly inline; only use `$` state at column 0 after the tree for interactive inputs, actions, `$visible`, or `$repeat`.",
     ...(hasTuples
       ? [
           "A type written `number[3]` is a fixed 3-item tuple; pass an array such as `[0,1,0]`.",
         ]
       : []),
     ...(supportsNamedSlots && hasNamedSlots
-      ? ["Named slots: `@slotName{...}` inside the parent `{...}`."]
+      ? [
+          "Named slots: put `@slotName` indented under the parent, then indent that slot's children 2 more spaces under `@slotName`.",
+        ]
       : []),
     "",
     "Example:",
@@ -1107,10 +1110,10 @@ function generatePrompt<TDef extends SchemaDefinition, TCatalog>(
 
   lines.push(
     "VISIBILITY ($visible):",
-    'Put `$visible` inside `(...)`: `<Type>($visible:{$state:"/tab",eq:"a"}){...}`. Supports `{$state:"/p",eq:"v"}` (`eq|neq|gt|gte|lt|lte`, `not:true`), `{$value: expr, ...}` (comparison operands accept expressions), `{$item:"f",...}` (filters repeats), `[a,b]` (AND), `{$and:[...]}`, `{$or:[...]}`, `true|false`. A visible condition object must use exactly one of $state, $item, $index, or $value.',
+    'Put `$visible` inside `(...)`: `Type($visible:{$state:"/tab",eq:"a"})`, then indent its children under it. Supports `{$state:"/p",eq:"v"}` (`eq|neq|gt|gte|lt|lte`, `not:true`), `{$value: expr, ...}` (comparison operands accept expressions), `{$item:"f",...}` (filters repeats), `[a,b]` (AND), `{$and:[...]}`, `{$or:[...]}`, `true|false`. A visible condition object must use exactly one of $state, $item, $index, or $value.',
     "",
     "DYNAMIC LISTS ($repeat) & STATE:",
-    'Put `$repeat` on the parent call and bind props as named prop values (`value:{$bindState:"/p"}`, `checked:{$bindItem:"f"}`): `<Parent>($repeat:["/items","id"]){ <Child>(label:{$item:"title"}, checked:{$bindItem:"done"}) }`. Nested repeat: `{statePath:{$item:"sub"},key:"id"}`. Emit `$` state AFTER the tree only when needed: `$ = {a:{b:v}}` replaces all state, while `$ /a/b = v` sets one nested path (`state.a.b`) — never write a literal slash key such as `$ = {"/a/b": v}`. Lists: `$ /items = []` then `$ /items/0 = {...}` per item. Paths are JSON Pointers (`/a/0/b`).',
+    'Put `$repeat` on the parent call and bind props as named prop values (`value:{$bindState:"/p"}`, `checked:{$bindItem:"f"}`), then indent the repeated child under it: `Parent($repeat:["/items","id"])` with an indented `Child(label:{$item:"title"}, checked:{$bindItem:"done"})`. Nested repeat: `{statePath:{$item:"sub"},key:"id"}`. Emit `$` state AFTER the tree at column 0 only when needed: `$ = {a:{b:v}}` replaces all state, while `$ /a/b = v` sets one nested path (`state.a.b`) — never write a literal slash key such as `$ = {"/a/b": v}`. Lists: `$ /items = []` then `$ /items/0 = {...}` per item. Paths are JSON Pointers (`/a/0/b`).',
   );
 
   const listHints = [
@@ -1131,7 +1134,7 @@ function generatePrompt<TDef extends SchemaDefinition, TCatalog>(
   if (supportsEvents && (hasEvents || hasActions)) {
     lines.push(
       "EVENTS ($on):",
-      'Always wire interactive buttons/controls with `$on` inside `(...)`: `<Type>(label:"Submit",$on:{press:"submit"})` or `<Type>(label:"General",$on:{press:{action:"setState",params:{statePath:"/tab",value:"general"}}})`.',
+      'Always wire interactive buttons/controls with `$on` inside `(...)`: `Type(label:"Submit",$on:{press:"submit"})` or `Type(label:"General",$on:{press:{action:"setState",params:{statePath:"/tab",value:"general"}}})`.',
       "",
     );
   }
@@ -1161,9 +1164,9 @@ function generatePrompt<TDef extends SchemaDefinition, TCatalog>(
 
   const baseRules = [
     mode === "inline"
-      ? "Wrap the call tree in a ```spec fence after a short conversational reply; no leading indentation"
-      : "Output ONLY component call-tree statements (and optional `$` state lines), with no markdown, prose, fences, or leading indentation",
-    "Start with the root container on line 1; pass static data inline and emit `$` state after the tree only when interactive or repeated",
+      ? "Wrap the indented call tree in a ```spec fence after a short conversational reply; the root starts at column 0"
+      : "Output ONLY indented component lines (and optional `$` state lines at column 0), with no markdown, prose, fences, or `{}` child braces",
+    "Start with the single root component at column 0 on line 1 and indent every child 2 spaces under its parent; pass static data inline and emit `$` state at column 0 after the tree only when interactive or repeated",
     "ONLY use listed components; write every argument as `name:value` and omit the optional props you do not use",
     ...(catalog.schema.defaultRules ?? []),
     ...customRules,
@@ -1370,23 +1373,22 @@ function formatExampleTree(
   components: Record<string, CatalogComponentDef> | undefined,
 ): string[] {
   const entries = Object.entries(components ?? {});
-  if (entries.length === 0) return ["<Type>()"];
+  if (entries.length === 0) return ["Type"];
   const hasSlotMeta = entries.some(([, def]) => Array.isArray(def.slots));
   const acceptsChildren = (def: CatalogComponentDef) =>
     hasSlotMeta ? (def.slots ?? []).includes("default") : true;
   const root = entries.find(([, def]) => acceptsChildren(def));
   if (!root) {
     const [name, def] = entries[0]!;
-    return [formatExampleCall(name, def, "leaf")];
+    return [formatExampleCall(name, def)];
   }
   const children = entries.filter(([name]) => name !== root[0]).slice(0, 2);
   if (children.length === 0) {
-    return [formatExampleCall(root[0], root[1], "leaf")];
+    return [formatExampleCall(root[0], root[1])];
   }
   return [
-    `${formatExampleCall(root[0], root[1], "container")}{`,
-    ...children.map(([name, def]) => formatExampleCall(name, def, "leaf")),
-    "}",
+    formatExampleCall(root[0], root[1]),
+    ...children.map(([name, def]) => `  ${formatExampleCall(name, def)}`),
   ];
 }
 
@@ -1396,11 +1398,9 @@ function formatExampleTree(
 function formatExampleCall(
   name: string,
   def: CatalogComponentDef | undefined,
-  kind: "container" | "leaf",
 ): string {
   const propArgs = formatExampleArgs(def);
-  if (propArgs) return `${name}(${propArgs})`;
-  return kind === "leaf" ? `${name}()` : name;
+  return propArgs ? `${name}(${propArgs})` : name;
 }
 
 /**

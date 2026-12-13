@@ -557,9 +557,18 @@ interface ElementMeta {
   repeat?: unknown;
 }
 
+interface IndentedOwner {
+  owner: string;
+  indent: number;
+}
+
+/**
+ * An open container. A frame without `indent` is braced and closes on `}`; a
+ * frame with `indent` closes when a later line is indented no deeper.
+ */
 type Frame =
-  | { kind: "body"; owner: string }
-  | { kind: "slot"; owner: string; slot: string };
+  | { kind: "body"; owner: string; indent?: number }
+  | { kind: "slot"; owner: string; slot: string; indent?: number };
 
 interface ScanState {
   start: number;
@@ -682,6 +691,17 @@ class CallReader {
 
   skipWhitespace(): void {
     this.pos = skipWhitespaceAt(this.text, this.pos);
+  }
+
+  skipHorizontal(): void {
+    const text = this.text;
+    let index = this.pos;
+    while (index < text.length) {
+      const code = text.charCodeAt(index);
+      if (code !== CH_SPACE && code !== CH_TAB) break;
+      index += 1;
+    }
+    this.pos = index;
   }
 
   needMore(message = "Unexpected end of input"): never {
@@ -1459,6 +1479,19 @@ function createCompiledStream<T>(
   let holdKind: HoldKind | null = null;
   let skippingToLineEnd = false;
   let callRootEmitted = false;
+  let lineStart = true;
+  let lineIndent = 0;
+  let stmtOnNewLine = false;
+  let stmtIndent = 0;
+  let lastIndented: IndentedOwner | null = null;
+
+  function resetLineState(): void {
+    lineStart = true;
+    lineIndent = 0;
+    stmtOnNewLine = false;
+    stmtIndent = 0;
+    lastIndented = null;
+  }
 
   function exhaust(message: string): never {
     exhausted = true;
@@ -1468,6 +1501,7 @@ function createCompiledStream<T>(
     topScanState = null;
     holdKind = null;
     skippingToLineEnd = false;
+    resetLineState();
     throw new Error(message);
   }
 
@@ -1694,24 +1728,84 @@ function createCompiledStream<T>(
     return id;
   }
 
-  function skipSeparators(start: number): number {
-    let index = start;
-    while (index < buffer.length) {
-      const code = buffer.charCodeAt(index);
-      if (
-        code === CH_SPACE ||
-        code === CH_TAB ||
-        code === CH_LF ||
-        code === CH_CR ||
-        code === CH_SEMI ||
-        code === CH_COMMA
-      ) {
-        index += 1;
-      } else {
+  /**
+   * Advance `position` past separators, recording whether the next statement
+   * starts a new line and which column it starts at.
+   */
+  function consumeSeparators(): void {
+    stmtOnNewLine = lineStart;
+    stmtIndent = lineIndent;
+    while (position < buffer.length) {
+      const code = buffer.charCodeAt(position);
+      if (code === CH_SPACE || code === CH_TAB) {
+        if (lineStart) lineIndent += code === CH_TAB ? 2 : 1;
+      } else if (code === CH_LF || code === CH_CR) {
+        lineStart = true;
+        lineIndent = 0;
+        stmtOnNewLine = true;
+        stmtIndent = 0;
+      } else if (code !== CH_SEMI && code !== CH_COMMA) {
         break;
       }
+      position += 1;
     }
-    return index;
+    if (position < buffer.length) {
+      lineStart = false;
+      stmtIndent = lineIndent;
+    }
+  }
+
+  function indentedScope(): boolean {
+    const frame = frames[frames.length - 1];
+    return frame === undefined || frame.indent !== undefined;
+  }
+
+  function popIndentedFrames(): void {
+    while (
+      frames.length > 0 &&
+      frames[frames.length - 1]!.indent !== undefined
+    ) {
+      frames.pop();
+    }
+  }
+
+  /**
+   * Open the indented body under the previous statement, or close the bodies
+   * that this line is no longer nested in.
+   */
+  function openIndentedParent(indent: number): void {
+    if (lastIndented !== null && indent > lastIndented.indent) {
+      pushFrame({
+        kind: "body",
+        owner: lastIndented.owner,
+        indent: lastIndented.indent,
+      });
+    } else {
+      while (
+        frames.length > 0 &&
+        frames[frames.length - 1]!.indent !== undefined &&
+        indent <= frames[frames.length - 1]!.indent!
+      ) {
+        frames.pop();
+      }
+    }
+    lastIndented = null;
+  }
+
+  /**
+   * Frame a statement that starts its own line. `$`, `{`, and `}` end the tree;
+   * component lines nest by column, while comments and `@` statements frame
+   * themselves.
+   */
+  function frameStatement(code: number, states: boolean): void {
+    if (!stmtOnNewLine || !indentedScope()) return;
+    if (code === CH_AT || code === CH_BACKTICK || code === 47) return;
+    if (code === CH_RBRACE || code === CH_LBRACE || states) {
+      popIndentedFrames();
+      lastIndented = null;
+      return;
+    }
+    openIndentedParent(stmtIndent);
   }
 
   function recover(start: number): number {
@@ -1719,6 +1813,10 @@ function createCompiledStream<T>(
       const code = buffer.charCodeAt(i);
       if (code === CH_LF || code === CH_SEMI) {
         chargeScan(i + 1 - start);
+        if (code === CH_LF) {
+          lineStart = true;
+          lineIndent = 0;
+        }
         return i + 1;
       }
     }
@@ -1735,7 +1833,7 @@ function createCompiledStream<T>(
     }
   }
 
-  function parseNode(final: boolean, start = position): number {
+  function parseNode(final: boolean, start = position, indent = -1): number {
     const reader = new CallReader(buffer, start, final, chargeScan);
     const name = readName(reader, NAME_STICKY, "Expected a component name");
     let index = reader.pos;
@@ -1782,13 +1880,18 @@ function createCompiledStream<T>(
       throw NEED_MORE;
     }
     pending = emitNode(name, args);
+    if (indent >= 0) lastIndented = { owner: pending, indent };
     return end;
   }
 
+  /**
+   * Read a `@slot` body opener or an `@anchor +` edit. Slots opened without a
+   * brace take the lines indented under them when not inside a braced frame.
+   */
   function parseAt(final: boolean): number {
     const reader = new CallReader(buffer, position + 1, final, chargeScan);
     const name = readName(reader, ANCHOR_STICKY, "Expected a name");
-    reader.skipWhitespace();
+    reader.skipHorizontal();
     let slot: string | null = null;
     if (
       reader.pos < buffer.length &&
@@ -1796,17 +1899,18 @@ function createCompiledStream<T>(
     ) {
       reader.pos += 1;
       slot = readName(reader, ANCHOR_STICKY, "Expected a name");
-      reader.skipWhitespace();
+      reader.skipHorizontal();
     }
-    if (reader.pos >= buffer.length)
-      reader.needMore("Incomplete anchored edit");
-    if (buffer.charCodeAt(reader.pos) === CH_PLUS) {
+    const atEnd = reader.pos >= buffer.length;
+    const code = atEnd ? -1 : buffer.charCodeAt(reader.pos);
+    if (code === CH_PLUS) {
       reader.pos += 1;
       reader.skipWhitespace();
       if (reader.pos >= buffer.length) {
         reader.needMore("Anchored edit needs a body");
       }
       if (!hasElement(name)) throw new Error(`Unknown anchor ${name}`);
+      if (stmtOnNewLine) lastIndented = null;
       pushFrame(
         slot
           ? { kind: "slot", owner: name, slot }
@@ -1819,13 +1923,28 @@ function createCompiledStream<T>(
         frames.pop();
       }
     }
+    if (atEnd && !final) reader.needMore("Incomplete anchored edit");
+    if (stmtOnNewLine && indentedScope()) openIndentedParent(stmtIndent);
     const frame = frames[frames.length - 1];
     if (!frame) throw new Error("Slot outside a container");
-    if (buffer.charCodeAt(reader.pos) !== CH_LBRACE) {
-      reader.needMore("Slot needs a body");
+    if (code === CH_LBRACE) {
+      pushFrame({ kind: "slot", owner: frame.owner, slot: name });
+      return reader.pos + 1;
     }
-    pushFrame({ kind: "slot", owner: frame.owner, slot: name });
-    return reader.pos + 1;
+    if (
+      (atEnd || code === CH_LF || code === CH_CR) &&
+      frame.indent !== undefined
+    ) {
+      pushFrame({
+        kind: "slot",
+        owner: frame.owner,
+        slot: name,
+        indent: stmtIndent,
+      });
+      return reader.pos;
+    }
+    if (!final) throw NEED_MORE;
+    throw new Error("Slot needs a body");
   }
 
   function parseDollar(final: boolean): number {
@@ -1849,6 +1968,10 @@ function createCompiledStream<T>(
     );
     if ("batch" in statement) replaceState(statement.batch);
     else setStatePath(statement.path, statement.value);
+    if (end >= 0 && buffer.charCodeAt(end) === CH_LF) {
+      lineStart = true;
+      lineIndent = 0;
+    }
     return end < 0 ? buffer.length : end + 1;
   }
 
@@ -1889,11 +2012,16 @@ function createCompiledStream<T>(
         }
         position = next;
         skippingToLineEnd = false;
+        lastIndented = null;
         continue;
       }
       const start = position;
       let recovery = position;
       let awaitingLine = false;
+      const savedFrames = frames.slice();
+      const savedLastIndented = lastIndented;
+      const savedLineStart = lineStart;
+      const savedLineIndent = lineIndent;
       try {
         let index = position;
         while (index < buffer.length) {
@@ -1906,12 +2034,13 @@ function createCompiledStream<T>(
           if (buffer.charCodeAt(index) === CH_LBRACE) {
             pushFrame({ kind: "body", owner: pending });
             pending = null;
+            lastIndented = null;
             position = index + 1;
             continue;
           }
           pending = null;
         }
-        position = skipSeparators(position);
+        consumeSeparators();
         recovery = position;
         if (position >= buffer.length) break;
         statementCount += 1;
@@ -1919,16 +2048,19 @@ function createCompiledStream<T>(
           exhaust("Stream statement limit exceeded");
         }
         const code = buffer.charCodeAt(position);
+        const stateLine =
+          code === CH_DOLLAR &&
+          (position + 1 >= buffer.length ||
+            /[\s=]/.test(buffer[position + 1]!));
+        frameStatement(code, stateLine);
         if (code === CH_RBRACE) {
           position += 1;
           if (!frames.length) throw new Error("Unbalanced '}'");
           frames.pop();
+          lastIndented = null;
           continue;
         }
-        if (
-          code === CH_DOLLAR &&
-          (position + 1 >= buffer.length || /[\s=]/.test(buffer[position + 1]!))
-        ) {
+        if (stateLine) {
           position = parseDollar(final);
           continue;
         }
@@ -1948,6 +2080,8 @@ function createCompiledStream<T>(
             position = buffer.length;
           } else {
             position = end + 1;
+            lineStart = true;
+            lineIndent = 0;
           }
           continue;
         }
@@ -1961,12 +2095,22 @@ function createCompiledStream<T>(
               position = buffer.length;
             } else {
               position = end + 1;
+              lineStart = true;
+              lineIndent = 0;
             }
             continue;
           }
         }
-        position = parseNode(final);
+        position = parseNode(
+          final,
+          position,
+          stmtOnNewLine && indentedScope() ? stmtIndent : -1,
+        );
       } catch (error) {
+        frames = savedFrames;
+        lastIndented = savedLastIndented;
+        lineStart = savedLineStart;
+        lineIndent = savedLineIndent;
         if (error === NEED_MORE) {
           nextHold =
             scanState !== null
@@ -1990,6 +2134,7 @@ function createCompiledStream<T>(
           break;
         }
         position = next;
+        lastIndented = null;
       }
     }
 
@@ -2069,6 +2214,7 @@ function createCompiledStream<T>(
         topScanState = null;
         holdKind = null;
         skippingToLineEnd = false;
+        resetLineState();
         return collect(before);
       }
       buffer += chunk;
@@ -2094,6 +2240,7 @@ function createCompiledStream<T>(
         if (frames.length > 0) {
           frames = [];
           pending = null;
+          lastIndented = null;
         }
       }
       return collect(before);
@@ -2124,6 +2271,7 @@ function createCompiledStream<T>(
       topScanState = null;
       holdKind = null;
       skippingToLineEnd = false;
+      resetLineState();
       errorCount = 0;
       scannedChars = 0;
       const ids = initIdCounters(result);

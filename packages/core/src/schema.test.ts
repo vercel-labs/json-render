@@ -194,6 +194,10 @@ describe("catalog.prompt", () => {
     expect(prompt).toContain("users: Array<{ name: string, age: number }>");
     expect(prompt).toContain("[accepts children; slots: header]");
     expect(prompt).not.toContain("slots: default");
+    expect(prompt).toContain(
+      "Named slots: put `@slotName` indented under the parent",
+    );
+    expect(prompt).not.toContain("@slotName{");
   });
 
   it("formats z.literal() as quoted value", () => {
@@ -342,7 +346,7 @@ describe("catalog.prompt", () => {
     const prompt = catalog.prompt({ mode: "inline" });
     expect(prompt).toContain("```spec");
     expect(prompt).toContain("conversationally");
-    expect(prompt).toContain("braced call tree");
+    expect(prompt).toContain("indented call tree");
   });
 
   it("generates standalone mode prompt by default", () => {
@@ -357,7 +361,7 @@ describe("catalog.prompt", () => {
       actions: {},
     });
     const prompt = catalog.prompt();
-    expect(prompt).toContain("Output ONLY component call-tree statements");
+    expect(prompt).toContain("Output ONLY indented component lines");
     expect(prompt).not.toContain("conversationally");
   });
 
@@ -575,7 +579,7 @@ describe("catalog.prompt", () => {
     expect(prompt).toContain("{$scale: ...}");
   });
 
-  it("teaches named arguments and object expressions only", () => {
+  it("teaches named arguments, indentation, and object expressions only", () => {
     const catalog = defineCatalog(testSchema, {
       components: {
         Text: {
@@ -588,15 +592,19 @@ describe("catalog.prompt", () => {
     });
     const prompt = catalog.prompt();
 
-    expect(prompt).toContain("`<Type>(name:value, ...){children}`");
+    expect(prompt).toContain("OUTPUT FORMAT (indented call tree):");
+    expect(prompt).toContain("`Type(name:value, ...)`");
+    expect(prompt).not.toContain("<Type>");
     expect(prompt).not.toContain("Container{");
-    expect(prompt).toContain("write every argument as `name:value`");
+    expect(prompt).toContain("Write every argument as `name:value`");
     expect(prompt).toContain("never pass `undefined`");
-    expect(prompt).toContain("Start with one single root component");
-    expect(prompt).toContain("never emit sibling top-level calls");
     expect(prompt).toContain(
-      "A `{...}` child block holds component calls only",
+      "Start with one single root component at column 0",
     );
+    expect(prompt).toContain("never emit sibling column-0 calls");
+    expect(prompt).toContain("Do NOT wrap children in `{` or `}`");
+    expect(prompt).toContain("indent child components by 2 spaces");
+    expect(prompt).toContain("Child lines are component calls only");
     expect(prompt).not.toContain("positionally");
     expect(prompt).not.toContain('$state("/p")');
     expect(prompt).not.toContain('$bindState("/p")');
@@ -685,7 +693,7 @@ describe("catalog.prompt", () => {
     expect(example.split("\n")).toHaveLength(1);
   });
 
-  it("lists two example children on their own lines under a container root", () => {
+  it("lists two example children indented under a container root", () => {
     const catalog = defineCatalog(testSchema, {
       components: {
         Box: {
@@ -709,7 +717,7 @@ describe("catalog.prompt", () => {
     const prompt = catalog.prompt();
     const example = prompt.split("Example:\n")[1]!.split("\n\n")[0]!;
 
-    expect(example).toBe("Group{\nBox(width:0)\nSphere(radius:0)\n}");
+    expect(example).toBe("Group\n  Box(width:0)\n  Sphere(radius:0)");
   });
 });
 
