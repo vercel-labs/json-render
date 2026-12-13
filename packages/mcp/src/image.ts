@@ -1,3 +1,4 @@
+import { createElement } from "react";
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import {
@@ -83,6 +84,43 @@ function validateRegistry(
   }
 }
 
+/** Validate after the renderer resolves expressions, in every repeat scope. */
+function buildValidatedRegistry(
+  catalog: Catalog,
+  registry: McpImageOptions["registry"],
+): NonNullable<RenderOptions["registry"]> {
+  const components =
+    (catalog.data as { components?: Record<string, { props?: z.ZodType }> })
+      .components ?? {};
+  const available = {
+    ...standardComponents,
+    ...(registry as RenderOptions["registry"]),
+  };
+
+  return Object.fromEntries(
+    Object.entries(components).map(([name, definition]) => {
+      const Component = available[name]!;
+      const schema = definition.props ?? z.strictObject({});
+      const ValidatedComponent: NonNullable<
+        RenderOptions["registry"]
+      >[string] = ({ element, ...rest }) => {
+        const result = schema.safeParse(element.props);
+        if (!result.success) {
+          const issues = result.error.issues
+            .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
+            .join("; ");
+          throw new Error(`Invalid resolved props for ${name}: ${issues}`);
+        }
+        return createElement(Component, {
+          ...rest,
+          element: { ...element, props: result.data },
+        });
+      };
+      return [name, ValidatedComponent];
+    }),
+  );
+}
+
 function resolveDimensions(
   spec: Spec,
   options: McpImageOptions,
@@ -141,6 +179,7 @@ export async function registerJsonRenderImageTool(
     tool,
   } = options;
   validateRegistry(catalog, registry);
+  const validatedRegistry = buildValidatedRegistry(catalog, registry);
   const compiled = getCompiledCatalog(catalog);
   const name = tool?.name ?? "render-image";
   const title = tool?.title ?? "Render Image";
@@ -173,7 +212,8 @@ export async function registerJsonRenderImageTool(
 
       const renderOptions: RenderOptions = {
         fonts,
-        registry: registry as RenderOptions["registry"],
+        registry: validatedRegistry,
+        includeStandard: false,
         width: dimensions.width,
         height: dimensions.height,
         maxNodes: 2000,

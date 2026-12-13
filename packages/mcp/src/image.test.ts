@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import React from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
@@ -15,6 +15,19 @@ import type { McpImageOptions } from "./types";
 const FONT_PATH = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
   "../../../apps/web/public/Geist-Regular.ttf",
+);
+
+// A plain Satori node must never be accepted as a string prop.
+const injectedImage = {
+  type: "img",
+  props: { src: "http://127.0.0.1:12345/private.png", width: 10, height: 10 },
+};
+
+const emptyBoxProps = Object.fromEntries(
+  Object.keys(standardComponentDefinitions.Box.props.shape).map((key) => [
+    key,
+    null,
+  ]),
 );
 
 const PNG_SIGNATURE = "89504e470d0a1a0a";
@@ -239,6 +252,213 @@ describe("@json-render/mcp image tool", () => {
       });
       expect(res.isError).toBe(true);
       expect(res.text).toContain("elements.image.type");
+    } finally {
+      await close();
+    }
+  });
+
+  it.each(["svg", "png"] as const)(
+    "rejects state-backed render nodes before fetching in %s output",
+    async (format) => {
+      const fetch = vi
+        .spyOn(globalThis, "fetch")
+        .mockRejectedValue(new Error("Unexpected image fetch"));
+      const { call, close } = await connectImage({ format });
+      try {
+        for (const type of ["Text", "Heading"]) {
+          const spec = imageSpec();
+          const res = await call({
+            ...spec,
+            state: { payload: injectedImage },
+            elements: {
+              ...spec.elements,
+              title: {
+                type,
+                props:
+                  type === "Text"
+                    ? {
+                        ...spec.elements.title.props,
+                        text: { $state: "/payload" },
+                      }
+                    : {
+                        text: { $state: "/payload" },
+                        level: null,
+                        color: null,
+                        align: null,
+                        letterSpacing: null,
+                        lineHeight: null,
+                      },
+                children: [],
+              },
+            },
+          });
+          expect(fetch).not.toHaveBeenCalled();
+          expect(res.isError).toBe(true);
+          expect(res.text).toContain(`Invalid resolved props for ${type}`);
+          expect(res.text).toContain("text");
+        }
+      } finally {
+        await close();
+        fetch.mockRestore();
+      }
+    },
+  );
+
+  it("validates conditional results and every repeated custom component", async () => {
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockRejectedValue(new Error("Unexpected image fetch"));
+    const { call, close } = await connectImage({
+      format: "svg",
+      catalog: customCatalog,
+      registry: { Badge },
+    });
+    try {
+      const spec = customSpec();
+      const repeated = {
+        ...spec,
+        state: { items: [{ label: "Safe" }, { label: injectedImage }] },
+        elements: {
+          ...spec.elements,
+          frame: { ...spec.elements.frame, children: ["row"] },
+          row: {
+            type: "Box",
+            props: emptyBoxProps,
+            children: ["badge"],
+            repeat: { statePath: "/items" },
+          },
+          badge: {
+            ...spec.elements.badge,
+            props: { label: { $item: "label" } },
+          },
+        },
+      };
+      // A valid first instance must not hide an invalid later instance.
+      const result = await call(repeated);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain("Invalid resolved props for Badge");
+      expect(result.text).toContain("label");
+
+      const conditional = await call({
+        ...spec,
+        state: { payload: [injectedImage] },
+        elements: {
+          ...spec.elements,
+          badge: {
+            ...spec.elements.badge,
+            props: {
+              label: {
+                $cond: true,
+                $then: { $state: "/payload" },
+                $else: "Safe",
+              },
+            },
+          },
+        },
+      });
+      expect(fetch).not.toHaveBeenCalled();
+      expect(conditional.isError).toBe(true);
+      expect(conditional.text).toContain("Invalid resolved props for Badge");
+
+      const valid = await call({
+        ...repeated,
+        state: { items: [{ label: "Safe" }] },
+      });
+      expect(valid.isError).toBe(false);
+      expect(valid.text).toContain("<svg");
+    } finally {
+      await close();
+      fetch.mockRestore();
+    }
+  });
+
+  it("renders valid dynamic strings in text, headings, and nested repeats", async () => {
+    const { call, close } = await connectImage({ format: "svg" });
+    try {
+      const spec = imageSpec();
+      const res = await call({
+        ...spec,
+        state: {
+          title: "Safe",
+          groups: [{ items: [{ label: "First" }, { label: "Second" }] }],
+        },
+        elements: {
+          ...spec.elements,
+          frame: { ...spec.elements.frame, children: ["heading", "group"] },
+          heading: {
+            type: "Heading",
+            props: {
+              text: { $state: "/title" },
+              level: null,
+              color: null,
+              align: null,
+              letterSpacing: null,
+              lineHeight: null,
+            },
+            children: [],
+          },
+          group: {
+            type: "Box",
+            props: emptyBoxProps,
+            children: ["item"],
+            repeat: { statePath: "/groups" },
+          },
+          item: {
+            type: "Box",
+            props: emptyBoxProps,
+            children: ["title"],
+            repeat: { statePath: { $item: "items" } },
+          },
+          title: {
+            ...spec.elements.title,
+            props: {
+              ...spec.elements.title.props,
+              text: { $template: "${label}" },
+            },
+          },
+        },
+      });
+      expect(res.isError).toBe(false);
+      expect(res.text).toContain("<svg");
+    } finally {
+      await close();
+    }
+  });
+
+  it("enforces custom schema constraints after resolving expressions", async () => {
+    const catalog = defineCatalog(imageSchema, {
+      components: {
+        ...standardComponentDefinitions,
+        Badge: {
+          props: z.object({ label: z.string().max(4) }),
+          slots: [],
+          description: "Short badge",
+        },
+      },
+    });
+    const render = vi.fn(Badge);
+    const { call, close } = await connectImage({
+      format: "svg",
+      catalog,
+      registry: { Badge: render },
+    });
+    try {
+      const spec = customSpec();
+      const res = await call({
+        ...spec,
+        state: { label: "Too long" },
+        elements: {
+          ...spec.elements,
+          badge: {
+            ...spec.elements.badge,
+            props: { label: { $state: "/label" } },
+          },
+        },
+      });
+      expect(res.isError).toBe(true);
+      expect(res.text).toContain("Invalid resolved props for Badge");
+      expect(render).not.toHaveBeenCalled();
     } finally {
       await close();
     }

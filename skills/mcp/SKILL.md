@@ -90,7 +90,7 @@ function McpAppView({ registry }) {
 
 1. `createMcpApp()` creates an `McpServer` and registers the tools for its `mode`: a `render-ui` tool with a `ui://` HTML resource, a `render-image` tool, or both
 2. The tools are registered with a catalog-derived `inputSchema` (components, props, events, actions, visibility) and a concise description of the spec format; invalid specs return `isError: true` with validation messages
-3. The image tool renders specs with `@json-render/image`. PNG returns an MCP image content block, and SVG returns a text block that contains the SVG string. Fonts are required for text, each image dimension is capped at 2048 pixels, and the rendered tree is capped at 2000 elements
+3. The image tool validates resolved props against the original component schemas for every instance, including repeats and custom components, before invoking its renderer. `Text.text` and `Heading.text` must resolve to strings. It renders specs with `@json-render/image`. PNG returns an MCP image content block, and SVG returns a text block that contains the SVG string. Fonts are required for text, each image dimension is capped at 2048 pixels, and the rendered tree is capped at 2000 elements
 4. The HTML resource is a Vite-bundled single-file React app with json-render renderers
 5. Inside the iframe, `useJsonRenderApp()` connects to the host via `postMessage` and renders specs
 

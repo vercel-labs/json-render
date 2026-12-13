@@ -151,6 +151,8 @@ The tool defaults to the name `render-image`, the title `Render Image`, the form
 
 PNG output returns an MCP image content block with base64 `data` and `mimeType: "image/png"`. SVG output returns a text content block that contains the SVG string. Invalid specs return `isError: true` with the validation messages.
 
+Dynamic props are checked against the original component prop schemas after expression resolution, including each repeat instance and custom component. For example, `Text.text` and `Heading.text` must resolve to strings, not render nodes. Invalid resolved props return `isError: true` before the affected component renders.
+
 Fonts are required for any spec that renders text. Shapes render without a font, but the `fonts` option is still required. The tool caps each image dimension at 2048 pixels and the rendered tree at 2000 elements, including repeat instances.
 
 ### Custom catalogs
