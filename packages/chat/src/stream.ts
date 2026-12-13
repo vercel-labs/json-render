@@ -1,4 +1,8 @@
-import { createSpecStreamCompiler, type Spec } from "@json-render/core";
+import {
+  createSpecStreamCompiler,
+  type Spec,
+  type StreamCatalogLike,
+} from "@json-render/core";
 import type { CardElement } from "chat";
 import {
   CardSpecError,
@@ -22,6 +26,8 @@ export interface StreamCardOptions extends ToCardOptions {
    * 500 ms, the same interval Chat SDK uses for post and edit streaming.
    */
   updateIntervalMs?: number;
+  /** Catalog whose component props order the props of streamed call-tree statements. */
+  catalog?: StreamCatalogLike;
 }
 
 export interface StreamCardResult {
@@ -43,7 +49,7 @@ export async function streamCard(
   options: StreamCardOptions = {},
 ): Promise<StreamCardResult> {
   const interval = options.updateIntervalMs ?? 500;
-  const compiler = createSpecStreamCompiler<Spec>();
+  const compiler = createSpecStreamCompiler<Spec>({}, options.catalog);
   let message: CardMessage | undefined;
   let lastUpdate = 0;
   let lastSent = "";
