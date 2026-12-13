@@ -370,6 +370,164 @@ function pointerOverlaps(a: string, b: string): boolean {
   return na === nb || na.startsWith(`${nb}/`) || nb.startsWith(`${na}/`);
 }
 
+function fieldDescription(node: unknown): string | undefined {
+  if (!isObject(node)) return undefined;
+  if (typeof node.description === "string" && node.description.length > 0) {
+    return node.description;
+  }
+  const union = Array.isArray(node.anyOf)
+    ? node.anyOf
+    : Array.isArray(node.oneOf)
+      ? node.oneOf
+      : undefined;
+  if (!union) return undefined;
+  for (const branch of union) {
+    if (isObject(branch) && !("$ref" in branch)) {
+      const nested = fieldDescription(branch);
+      if (nested) return nested;
+    }
+  }
+  return undefined;
+}
+
+function formatParamType(
+  node: unknown,
+  root: JsonObject,
+  defsKey: string | undefined,
+  built: FlatTreeSpecSchema,
+  depth: number,
+  seenRefs: ReadonlySet<string>,
+): string | undefined {
+  if (!isObject(node)) return "any";
+  if (typeof node.$ref === "string") {
+    const defName = decodeRefDef(node.$ref, defsKey);
+    if (defName === built.defIds.expression) return undefined;
+    if (defName === built.defIds.jsonValue) return "any";
+    const normalized = normalizePointer(node.$ref);
+    if (seenRefs.has(normalized) || depth > 4) return "object";
+    const target = resolvePointer(root, normalized);
+    if (target === undefined) return "any";
+    const nextSeen = new Set(seenRefs);
+    nextSeen.add(normalized);
+    return formatParamType(target, root, defsKey, built, depth + 1, nextSeen);
+  }
+  const union = Array.isArray(node.anyOf)
+    ? node.anyOf
+    : Array.isArray(node.oneOf)
+      ? node.oneOf
+      : undefined;
+  if (union) {
+    const parts: string[] = [];
+    for (const branch of union) {
+      const formatted = formatParamType(
+        branch,
+        root,
+        defsKey,
+        built,
+        depth,
+        seenRefs,
+      );
+      if (formatted && !parts.includes(formatted)) parts.push(formatted);
+    }
+    return parts.length > 0 ? parts.join(" | ") : "any";
+  }
+  if (node.const !== undefined) return JSON.stringify(node.const);
+  if (Array.isArray(node.enum)) {
+    const formatted = node.enum
+      .map((value) => JSON.stringify(value))
+      .join(" | ");
+    return node.nullable === true ? `${formatted} | null` : formatted;
+  }
+  if (Array.isArray(node.type)) return node.type.join(" | ");
+  if (node.type === "array") {
+    const item =
+      depth > 4
+        ? "any"
+        : (formatParamType(
+            node.items,
+            root,
+            defsKey,
+            built,
+            depth + 1,
+            seenRefs,
+          ) ?? "any");
+    const wrapped = item.includes(" | ") ? `(${item})[]` : `${item}[]`;
+    return node.nullable === true ? `${wrapped} | null` : wrapped;
+  }
+  if (node.type === "object") {
+    if (depth > 4 || !isObject(node.properties)) {
+      return node.nullable === true ? "object | null" : "object";
+    }
+    const entries = Object.entries(node.properties);
+    if (entries.length === 0) {
+      return node.nullable === true ? "{} | null" : "{}";
+    }
+    const required = new Set(Array.isArray(node.required) ? node.required : []);
+    const fields = entries.map(([name, field]) => {
+      const type =
+        formatParamType(field, root, defsKey, built, depth + 1, seenRefs) ??
+        "any";
+      const desc = fieldDescription(field);
+      return `${name}${required.has(name) ? "" : "?"}: ${type}${desc ? ` (${desc})` : ""}`;
+    });
+    const formatted = `{ ${fields.join(", ")} }`;
+    return node.nullable === true ? `${formatted} | null` : formatted;
+  }
+  if (typeof node.type === "string") {
+    return node.nullable === true ? `${node.type} | null` : node.type;
+  }
+  return "any";
+}
+
+function describeActions(
+  rawBinding: unknown,
+  rawSchema: JsonObject,
+  defsKey: string | undefined,
+  built: FlatTreeSpecSchema,
+): string | undefined {
+  if (!isObject(rawBinding)) return undefined;
+  const variants = Array.isArray(rawBinding.oneOf)
+    ? rawBinding.oneOf
+    : [rawBinding];
+  const lines: string[] = [];
+  for (const variant of variants) {
+    if (!isObject(variant) || !isObject(variant.properties)) continue;
+    const actionProp = variant.properties.action;
+    if (!isObject(actionProp)) continue;
+    const name =
+      typeof actionProp.const === "string"
+        ? actionProp.const
+        : Array.isArray(actionProp.enum) &&
+            actionProp.enum.length === 1 &&
+            typeof actionProp.enum[0] === "string"
+          ? actionProp.enum[0]
+          : undefined;
+    if (!name) continue;
+    const paramsSchema = variant.properties.params;
+    const paramsRequired =
+      Array.isArray(variant.required) && variant.required.includes("params");
+    const params =
+      paramsSchema === undefined
+        ? ""
+        : `params${paramsRequired ? "" : "?"}: ${
+            formatParamType(
+              paramsSchema,
+              rawSchema,
+              defsKey,
+              built,
+              0,
+              new Set(),
+            ) ?? "any"
+          }`;
+    const desc =
+      typeof variant.description === "string" && variant.description.length > 0
+        ? `: ${variant.description}`
+        : "";
+    lines.push(`- ${name}(${params})${desc}`);
+  }
+  return lines.length > 0 ? `Actions:\n${lines.join("\n")}` : undefined;
+}
+
 function compactDefs(
   defs: JsonObject,
   built: FlatTreeSpecSchema,
@@ -428,9 +586,17 @@ function compactFlatTreeJsonSchema(
     : isObject(schema.definitions)
       ? "definitions"
       : undefined;
-  const defs = defsKey
-    ? compactDefs(schema[defsKey] as JsonObject, built, target)
-    : undefined;
+  const rawDefs = defsKey ? (schema[defsKey] as JsonObject) : undefined;
+  const actionSummary =
+    rawDefs && built.defIds.actionBinding
+      ? describeActions(
+          rawDefs[built.defIds.actionBinding],
+          schema,
+          defsKey,
+          built,
+        )
+      : undefined;
+  const defs = rawDefs ? compactDefs(rawDefs, built, target) : undefined;
   const source: JsonObject =
     defsKey && defs ? { ...schema, [defsKey]: defs } : schema;
   const brokenPointers = new Set<string>();
@@ -567,6 +733,23 @@ function compactFlatTreeJsonSchema(
       }
     }
     output[defsKey] = walkedDefs;
+  }
+  if (
+    actionSummary &&
+    isObject(output.properties) &&
+    isObject(output.properties.spec)
+  ) {
+    const existing = output.properties.spec.description;
+    output.properties = {
+      ...output.properties,
+      spec: {
+        ...output.properties.spec,
+        description:
+          typeof existing === "string" && existing.length > 0
+            ? `${existing}\n\n${actionSummary}`
+            : actionSummary,
+      },
+    };
   }
   return output;
 }

@@ -586,9 +586,17 @@ describe("@json-render/mcp server", () => {
         actions: {
           pin: {
             params: z
-              .object({ id: z.string().nullable() })
+              .object({
+                id: z.string().nullable().describe("Item identifier"),
+              })
               .refine((p) => p.id !== "x", { message: "id cannot be x" }),
-            description: "Pin",
+            description: "Pin an item",
+          },
+          tag: {
+            params: z.object({
+              label: z.string().describe("Tag name"),
+            }),
+            description: "Tag an item",
           },
         },
       }),
@@ -602,6 +610,12 @@ describe("@json-render/mcp server", () => {
         schema.properties.spec.properties.elements.additionalProperties
           .properties.props.required,
       ).toEqual(["rows"]);
+      expect(schema.properties.spec.description).toContain(
+        "- pin(params: { id?: string | null (Item identifier) }): Pin an item",
+      );
+      expect(schema.properties.spec.description).toContain(
+        "- tag(params: { label: string (Tag name) }): Tag an item",
+      );
 
       const ok = await call(
         one(
