@@ -464,6 +464,57 @@ describe("@json-render/mcp image tool", () => {
     }
   });
 
+  it("renders custom props with input transforms", async () => {
+    const catalog = defineCatalog(imageSchema, {
+      components: {
+        ...standardComponentDefinitions,
+        Badge: {
+          props: z.object({ label: z.string().transform(Number) }),
+          slots: [],
+          description: "Numeric badge",
+        },
+      },
+    });
+    const render = vi.fn(({ element }) =>
+      Badge({
+        element: { props: { label: String(element.props.label) } },
+      }),
+    );
+    const { call, close } = await connectImage({
+      format: "svg",
+      catalog,
+      registry: { Badge: render },
+    });
+    try {
+      const spec = customSpec();
+      const result = await call({
+        ...spec,
+        elements: {
+          ...spec.elements,
+          badge: { ...spec.elements.badge, props: { label: "123" } },
+        },
+      });
+      expect(result.isError, result.text).toBe(false);
+      expect(result.text).toContain("<svg");
+      expect(render.mock.calls[0]![0].element.props.label).toBe(123);
+      const dynamic = await call({
+        ...spec,
+        state: { label: "456" },
+        elements: {
+          ...spec.elements,
+          badge: {
+            ...spec.elements.badge,
+            props: { label: { $state: "/label" } },
+          },
+        },
+      });
+      expect(dynamic.isError, dynamic.text).toBe(false);
+      expect(render.mock.calls[1]![0].element.props.label).toBe(456);
+    } finally {
+      await close();
+    }
+  });
+
   it("rejects unknown props and bad prop types with a message", async () => {
     const { call, close } = await connectImage({ format: "svg" });
     try {

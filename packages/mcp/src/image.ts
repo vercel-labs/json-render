@@ -1,5 +1,8 @@
 import { createElement } from "react";
-import { McpServer } from "@modelcontextprotocol/server";
+import {
+  McpServer,
+  type StandardSchemaWithJSON,
+} from "@modelcontextprotocol/server";
 import { z } from "zod";
 import {
   defineCatalog,
@@ -181,6 +184,27 @@ export async function registerJsonRenderImageTool(
   validateRegistry(catalog, registry);
   const validatedRegistry = buildValidatedRegistry(catalog, registry);
   const compiled = getCompiledCatalog(catalog);
+  const inputSchema = z.object({ spec: compiled.schema });
+  const preservedInputSchema: StandardSchemaWithJSON<
+    unknown,
+    { spec: unknown }
+  > = {
+    "~standard": {
+      version: 1 as const,
+      vendor: "json-render",
+      // Keep original prop inputs for parsing after expression resolution.
+      async validate(value: unknown) {
+        const result = await inputSchema.safeParseAsync(value);
+        return result.success
+          ? { value: value as { spec: unknown } }
+          : { issues: result.error.issues };
+      },
+      jsonSchema: {
+        input: () => z.toJSONSchema(inputSchema, { io: "input" }),
+        output: () => z.toJSONSchema(inputSchema, { io: "input" }),
+      },
+    },
+  };
   const name = tool?.name ?? "render-image";
   const title = tool?.title ?? "Render Image";
 
@@ -189,7 +213,7 @@ export async function registerJsonRenderImageTool(
     {
       title,
       description: tool?.description ?? buildDescription(catalog, format),
-      inputSchema: z.object({ spec: compiled.schema }),
+      inputSchema: preservedInputSchema,
     },
     async (args: { spec?: unknown }) => {
       const outcome = evaluateSpec(compiled, args.spec);
