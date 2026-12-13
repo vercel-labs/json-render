@@ -56,5 +56,17 @@ export async function POST(req: Request) {
     temperature: 0.7,
   });
 
-  return result.toTextStreamResponse();
+  const stream = result.textStream
+    .pipeThrough(
+      emailCatalog.createStreamTransform(
+        (startingSpec ?? undefined) as
+          | Partial<typeof emailCatalog._specType>
+          | undefined,
+      ),
+    )
+    .pipeThrough(new TextEncoderStream());
+
+  return new Response(stream, {
+    headers: { "Content-Type": "text/plain; charset=utf-8" },
+  });
 }

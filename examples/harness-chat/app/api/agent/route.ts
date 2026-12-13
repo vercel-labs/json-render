@@ -4,6 +4,7 @@ import {
   type UIMessage,
 } from "ai";
 import { pipeJsonRender } from "@json-render/core";
+import { agentReportCatalog } from "@/lib/render/catalog";
 import { getSession, dropSession } from "@/lib/agent";
 import { DEFAULT_AGENT_ID, isAgentId } from "@/lib/agents";
 
@@ -49,7 +50,9 @@ export async function POST(req: Request) {
 
   const stream = createUIMessageStream({
     execute: async ({ writer }) => {
-      writer.merge(pipeJsonRender(result.toUIMessageStream()));
+      writer.merge(
+        pipeJsonRender(result.toUIMessageStream(), agentReportCatalog),
+      );
     },
   });
 
