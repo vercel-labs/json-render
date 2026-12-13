@@ -155,6 +155,8 @@ const png = await renderToPng(spec, { fonts });
 | `state` | `Record<string, unknown>` | `{}` | Initial state values |
 | `maxNodes` | `number` | unlimited | Maximum rendered elements, including repeat instances |
 
+Repeat instances consume the same shared text and resolved-entry budgets as other elements. Specs that exceed either budget are rejected before Satori runs; `maxNodes` is an additional limit.
+
 ## Server-Safe Import
 
 Nested lists can set `repeat.statePath` to `{ "$item": "field" }` to iterate an array on the enclosing repeat item.

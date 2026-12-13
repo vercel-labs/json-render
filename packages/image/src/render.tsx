@@ -104,6 +104,8 @@ function renderElement(
           : String(index);
 
       takeNode(budget);
+      // Props are reused, but each rendered instance must consume the budget.
+      chargeResolvedValue(resolvedProps, textBudget);
       const childPath = resolveRepeatItemStatePath(statePath, index);
       const children = resolvedElement.children?.map((childKey) =>
         renderElement(

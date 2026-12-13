@@ -72,6 +72,33 @@ describe("renderToSvg", () => {
     );
   });
 
+  it.each([0, 3])(
+    "renders %i repeat instances within budget",
+    async (count) => {
+      const spec: Spec = {
+        root: "frame",
+        state: { items: Array(count).fill(null) },
+        elements: {
+          frame: {
+            type: "Frame",
+            props: { width: 400, height: 200 },
+            children: ["box"],
+          },
+          box: {
+            type: "Box",
+            props: { width: 10, height: 10, backgroundColor: "#ff0000" },
+            repeat: { statePath: "/items" },
+            children: [],
+          },
+        },
+      };
+
+      const svg = await renderToSvg(spec, { maxNodes: 2000 });
+      expect(svg).toContain("<svg");
+      expect(svg.match(/fill="#ff0000"/g) ?? []).toHaveLength(count);
+    },
+  );
+
   it("shares one text budget across repeated references", async () => {
     const template = Array.from({ length: 1000 }, () => "${/big}").join(" ");
     const spec: Spec = {
