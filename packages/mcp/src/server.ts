@@ -1,11 +1,10 @@
 import { McpServer } from "@modelcontextprotocol/server";
-import { z } from "zod";
 import type { Catalog } from "@json-render/core";
 import {
   buildMcpSpecSchema,
   type BuiltCatalogSpecSchema,
 } from "./spec-schema.js";
-import { evaluateSpec } from "./spec-tool.js";
+import { createSpecInputSchema, evaluateSpec } from "./spec-tool.js";
 import type {
   CreateMcpAppModeOptions,
   CreateMcpAppOptions,
@@ -92,7 +91,7 @@ export async function registerJsonRenderTool(
     {
       title,
       description: description ?? compiled.description,
-      inputSchema: z.object({ spec: compiled.built.schema }),
+      inputSchema: createSpecInputSchema(compiled.built),
       _meta: { ui: { resourceUri } },
     },
     async (args: { spec?: unknown }) => {

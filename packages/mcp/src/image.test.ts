@@ -159,6 +159,17 @@ describe("@json-render/mcp image tool", () => {
     }
   });
 
+  it("accepts a JSON-stringified spec", async () => {
+    const { call, close } = await connectImage({ format: "svg" });
+    try {
+      const res = await call(JSON.stringify(imageSpec()));
+      expect(res.isError).toBe(false);
+      expect(res.text.trimStart().startsWith("<svg")).toBe(true);
+    } finally {
+      await close();
+    }
+  });
+
   it("renders custom catalog components from the registry", async () => {
     const { call, close } = await connectImage({
       format: "svg",
