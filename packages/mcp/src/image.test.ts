@@ -515,6 +515,44 @@ describe("@json-render/mcp image tool", () => {
     }
   });
 
+  it("uses custom Frame coercions and transforms for image dimensions", async () => {
+    const catalog = defineCatalog(imageSchema, {
+      components: {
+        ...standardComponentDefinitions,
+        Frame: {
+          ...standardComponentDefinitions.Frame,
+          props: standardComponentDefinitions.Frame.props.extend({
+            width: z.coerce.number(),
+            height: z.string().transform(Number),
+          }),
+        },
+      },
+    });
+    const { call, close } = await connectImage({ format: "svg", catalog });
+    try {
+      const spec = imageSpec();
+      const withDimensions = (width: unknown, height: unknown) => ({
+        ...spec,
+        elements: {
+          ...spec.elements,
+          frame: {
+            ...spec.elements.frame,
+            props: { ...spec.elements.frame.props, width, height },
+          },
+        },
+      });
+      const valid = await call(withDimensions("400", "200"));
+      expect(valid.isError, valid.text).toBe(false);
+      expect(valid.text).toContain('width="400"');
+      expect(valid.text).toContain('height="200"');
+      const oversized = await call(withDimensions("5000", "200"));
+      expect(oversized.isError).toBe(true);
+      expect(oversized.text).toContain("2048");
+    } finally {
+      await close();
+    }
+  });
+
   it("rejects unknown props and bad prop types with a message", async () => {
     const { call, close } = await connectImage({ format: "svg" });
     try {

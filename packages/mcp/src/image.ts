@@ -127,12 +127,20 @@ function buildValidatedRegistry(
 function resolveDimensions(
   spec: Spec,
   options: McpImageOptions,
+  catalog: Catalog,
 ): { width: number; height: number } {
   const root = spec.elements[spec.root];
-  const props = resolveElementProps(
+  const resolvedProps = resolveElementProps(
     (root?.props as Record<string, unknown> | undefined) ?? {},
     { stateModel: { ...spec.state } },
   );
+  const components = (
+    catalog.data as { components?: Record<string, { props?: z.ZodType }> }
+  ).components;
+  const rootSchema = root && components?.[root.type]?.props;
+  const props = rootSchema
+    ? (rootSchema.parse(resolvedProps) as Record<string, unknown>)
+    : resolvedProps;
   return {
     width: options.width ?? (props.width as number) ?? 1200,
     height: options.height ?? (props.height as number) ?? 630,
@@ -224,26 +232,26 @@ export async function registerJsonRenderImageTool(
         };
       }
 
-      const spec = outcome.spec as Spec;
-      const dimensions = resolveDimensions(spec, options);
-      const dimensionError = validateDimensions(dimensions);
-      if (dimensionError) {
-        return {
-          isError: true,
-          content: [{ type: "text" as const, text: dimensionError }],
-        };
-      }
-
-      const renderOptions: RenderOptions = {
-        fonts,
-        registry: validatedRegistry,
-        includeStandard: false,
-        width: dimensions.width,
-        height: dimensions.height,
-        maxNodes: 2000,
-      };
-
       try {
+        const spec = outcome.spec as Spec;
+        const dimensions = resolveDimensions(spec, options, catalog);
+        const dimensionError = validateDimensions(dimensions);
+        if (dimensionError) {
+          return {
+            isError: true,
+            content: [{ type: "text" as const, text: dimensionError }],
+          };
+        }
+
+        const renderOptions: RenderOptions = {
+          fonts,
+          registry: validatedRegistry,
+          includeStandard: false,
+          width: dimensions.width,
+          height: dimensions.height,
+          maxNodes: 2000,
+        };
+
         if (format === "svg") {
           const svg = await renderToSvg(spec, renderOptions);
           return {
