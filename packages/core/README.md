@@ -145,7 +145,15 @@ const systemPrompt = catalog.prompt({
 const chatPrompt = catalog.prompt({ mode: "inline" });
 ```
 
-The prompt lists each component as a call signature, required props first, such as `Card(title: string, padding?: string)`. It then asks the model to stream a braced call tree (`Card("Title"){ Text("Hello") }`) and `$ /path = value` state lines. Inline mode wraps the same statements in a `spec` code fence.
+The prompt lists each component as a call signature, required props first, such as `Card(title: string, padding?: string)`. It then asks the model to stream an indented call tree with named arguments and `$ /path = value` state lines:
+
+```
+Card(title:"Dashboard")
+  Metric(label:"Revenue", value:"$12,480")
+$ /periods = []
+```
+
+Children are indented two spaces under their parent, props are written as `name:value`, and state lines follow the tree. Inline mode wraps the same statements in a `spec` code fence.
 
 ### Stream AI Responses (SpecStream)
 
@@ -171,7 +179,7 @@ To compile the text yourself, use the low-level compiler with the catalog:
 ```typescript
 import { createSpecStreamCompiler } from "@json-render/core";
 
-// Pass the catalog so positional arguments map onto component props
+// Pass the catalog so arguments map onto each component's props
 const compiler = createSpecStreamCompiler<MySpec>({}, catalog);
 
 // Process streaming chunks from AI
@@ -190,7 +198,7 @@ compiler.flush();
 const finalSpec = compiler.getResult();
 ```
 
-The compiler accepts braced call-tree statements, `$` state lines, and RFC 6902 patch lines in one stream. Without a catalog it still parses the call tree, but keeps positional arguments as `_0`, `_1`, and so on because it has no prop order to map them onto. `compiler.getErrors()` reports statements that did not parse.
+The compiler reads the indented call tree, `$` state lines, and RFC 6902 patch lines from one stream. For backwards compatibility it also accepts the earlier braced form (`Type(args){ children }`) and positional arguments. Without a catalog it still parses the call tree: named arguments keep their names, while positional arguments stay as `_0`, `_1`, and so on because it has no prop order to map them onto. `compiler.getErrors()` reports statements that did not parse.
 
 ### Low-Level Utilities
 

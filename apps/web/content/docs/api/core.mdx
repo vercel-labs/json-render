@@ -367,7 +367,7 @@ import {
 
 ## SpecStream
 
-`catalog.prompt()` asks the model for a compact braced call tree and `$` state lines. The SpecStream helpers compile that text into [RFC 6902](https://datatracker.ietf.org/doc/html/rfc6902) patch lines, which is the format renderers and hooks consume. Every helper below that takes an optional `catalog` reads both the call tree and patch lines, so a stream can mix them.
+`catalog.prompt()` asks the model for a compact indented call tree with named arguments, plus `$` state lines. The SpecStream helpers compile that text into [RFC 6902](https://datatracker.ietf.org/doc/html/rfc6902) patch lines, which is the format renderers and hooks consume. Every helper below that takes an optional `catalog` reads both the call tree and patch lines, so a stream can mix them. The earlier braced form (`Type(args){ children }`) and positional arguments still parse for backwards compatibility.
 
 ### createSpecStreamCompiler
 
@@ -376,7 +376,7 @@ Create a streaming compiler that incrementally builds a spec:
 ```typescript
 import { createSpecStreamCompiler } from '@json-render/core';
 
-// Pass the catalog so positional arguments map onto component props
+// Pass the catalog so arguments map onto each component's props
 const compiler = createSpecStreamCompiler<MySpec>({}, catalog);
 
 // Chunks may hold call-tree statements, `$` state lines, or RFC 6902 patch lines
@@ -394,7 +394,7 @@ const errors = compiler.getErrors();
 compiler.reset(nextInitialSpec);
 ```
 
-The signature is `createSpecStreamCompiler<T>(initial = {}, catalog?)`. With a catalog, positional arguments follow the component's prop order and named slots (`@slotName{ ... }`) resolve. Without one, the compiler still parses the call tree but keeps positional arguments as `_0`, `_1`, and so on. Statements it cannot parse are recorded in `getErrors()` instead of stopping the stream.
+The signature is `createSpecStreamCompiler<T>(initial = {}, catalog?)`. The compiler reads the indented call tree, `$` state lines, and RFC 6902 patch lines, and it still accepts braced blocks and positional arguments for backwards compatibility. With a catalog, positional arguments follow the component's prop order, named arguments are checked against the component's props, and `@slotName` slots resolve. Without one, named arguments keep their names but positional arguments stay as `_0`, `_1`, and so on. Statements it cannot parse are recorded in `getErrors()` instead of stopping the stream.
 
 ### catalog.createStreamCompiler
 

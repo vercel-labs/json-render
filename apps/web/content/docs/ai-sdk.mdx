@@ -2,7 +2,7 @@
 title: "AI SDK Integration"
 ---
 
-Use json-render with the [Vercel AI SDK](https://sdk.vercel.ai) to stream generated UI. The model writes a compact braced call tree, and the catalog compiles it into RFC 6902 patch lines that the client applies. json-render supports two modes: **Standalone** (standalone UI) and **Inline** (UI embedded in conversation). See [Generation Modes](/docs/generation-modes) for a detailed comparison.
+Use json-render with the [Vercel AI SDK](https://sdk.vercel.ai) to stream generated UI. The model writes a compact indented call tree with named arguments, and the catalog compiles it into RFC 6902 patch lines that the client applies. json-render supports two modes: **Standalone** (standalone UI) and **Inline** (UI embedded in conversation). See [Generation Modes](/docs/generation-modes) for a detailed comparison.
 
 ## Installation
 
@@ -12,7 +12,7 @@ npm install ai @ai-sdk/react
 
 ## Standalone Mode
 
-In standalone mode, the AI outputs only component call-tree statements and `$` state lines. The entire response is a UI spec with no prose, and the catalog compiles it into patch lines before the client reads it. This is the default mode and is ideal for playgrounds, builders, and dashboard generators.
+In standalone mode, the AI outputs only indented component call-tree statements and `$` state lines. The entire response is a UI spec with no prose, and the catalog compiles it into patch lines before the client reads it. This is the default mode and is ideal for playgrounds, builders, and dashboard generators.
 
 ### API Route
 

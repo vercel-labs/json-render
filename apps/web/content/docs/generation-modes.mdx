@@ -10,7 +10,7 @@ The mode controls how the model formats its output and whether it may reply with
 
 ## Standalone Mode
 
-In standalone mode, the AI outputs **only component call-tree statements and `$` state lines**. The entire response is a UI spec, with no prose and no code fences.
+In standalone mode, the AI outputs **only indented component call-tree statements and `$` state lines**. The entire response is a UI spec, with no prose and no code fences.
 
 This is the default mode and is ideal for:
 
@@ -75,16 +75,14 @@ function Playground() {
 
 ### Example output
 
-The AI streams a call tree and state lines, with no surrounding text:
+The AI streams an indented call tree and state lines, with no surrounding text:
 
 ```
-Card("Sign In"){
-  Stack(direction:"column", gap:"sm"){
+Card(title:"Sign In")
+  Stack(direction:"column", gap:"sm")
     Input(label:"Email", name:"email", type:"email")
     Input(label:"Password", name:"password", type:"password")
-    Button("Sign In")
-  }
-}
+    Button(label:"Sign In")
 $ /form/email = ""
 $ /form/password = ""
 ```
@@ -184,10 +182,9 @@ The AI writes a brief explanation, then a `spec` fence holding the call tree and
 Here's a dashboard showing the latest crypto prices:
 
 ```spec
-Grid(columns:"2"){
-  Metric(label:"Bitcoin", value:$state("/prices/0/price"))
-  Metric(label:"Ethereum", value:$state("/prices/1/price"))
-}
+Grid(columns:"2")
+  Metric(label:"Bitcoin", value:{$state:"/prices/0/price"})
+  Metric(label:"Ethereum", value:{$state:"/prices/1/price"})
 $ /prices = []
 $ /prices/0 = {name:"Bitcoin", price:98450}
 $ /prices/1 = {name:"Ethereum", price:3120}

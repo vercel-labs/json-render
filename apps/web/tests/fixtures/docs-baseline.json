@@ -131,9 +131,9 @@
       "title": "AI SDK Integration",
       "metadataTitle": "AI SDK Integration | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/ai-sdk\")\n\n# AI SDK Integration\n",
-      "sourceSha256": "f22f7986ca477e0f76e6125724981eb268853038e14b645740f326a157285dbd",
-      "bodySha256": "ea22c4d417dce2ca9c86945bc7976db0cd5fca014f2ba243148aabbdfab897e8",
-      "markdownSha256": "ee8c5eaa3dcfe012482c8acf922005096c445a2758c84bb70082d97df2c09016",
+      "sourceSha256": "1f16586cdb1bf34be5fc02080624bbe3f07ee3b9c3af1267f4556932f798699d",
+      "bodySha256": "0d011038df80c8521be1893c4a55b1fbf57fc2e21e04914f5071c2f3510da1fe",
+      "markdownSha256": "b3355397de0edb26e211426d0972c7fff4f0496167da8c5a3deb73cc48d52d4f",
       "headings": [
         {
           "title": "Installation",
@@ -311,9 +311,9 @@
       "title": "@json-render/core",
       "metadataTitle": "@json-render/core API | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/api/core\")\n\n# @json-render/core\n",
-      "sourceSha256": "1da66184bebffa5b8adc03b5d2ac160aac1ad6127831c57dd234dfbad9c8dd80",
-      "bodySha256": "fe35d0b6a8ebe9be67e3324da9aa7f80234113c0b4049da245fe4644319cf8d3",
-      "markdownSha256": "af36d7236bd0d392e7d51c5260ae634d5591e99509bb936bd1fc63832279528f",
+      "sourceSha256": "590f6a4f3ea968bd449246cd64bc22e3fa70fac0c74802626dcac4b5916b9198",
+      "bodySha256": "671c3e090dd8188fe151bc9c37e7f331ca39cc177299c75aef5310eff183d3c9",
+      "markdownSha256": "f1431c0699234e69aca740d099d145cfaf828d550db9310a69526e6dbf3b4e71",
       "headings": [
         {
           "title": "experimental_composeSpec",
@@ -3171,9 +3171,9 @@
       "title": "Generation Modes",
       "metadataTitle": "Generation Modes | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/generation-modes\")\n\n# Generation Modes\n",
-      "sourceSha256": "838ec5bcad44e82e6821bcab425276f3c4f58531b934d4c0abb52e6b9e17b065",
-      "bodySha256": "6f40af316712777e253609d59c694d18d2d5517a177afb652901a2d2aedc4436",
-      "markdownSha256": "5f6a040467af7fded14f1922def6f4a109a572bfddf0b7280a86c68dd5ae52b1",
+      "sourceSha256": "c5186c3a1a5417b269373dd6967fe8e98a457a9dcb65b63e68551a34ec914769",
+      "bodySha256": "30033dbc83be088e8f46fabeb1bfa01f387bcc2d465b2621e9365853406be946",
+      "markdownSha256": "6bf8c10c710dfd953db6cb8f01119dbc24e93492079f64f24abb171ccad45b6a",
       "headings": [
         {
           "title": "Standalone Mode",
@@ -3383,9 +3383,9 @@
       "title": "Introduction",
       "metadataTitle": "Introduction | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs\")\n\n# Introduction\n",
-      "sourceSha256": "01f3859520196b4e92d9273af5591a24d8807f6e17978cdc265f32aef6d38367",
-      "bodySha256": "c015910b10722033de4d7405351e5527b5a35dcf4c53e2f60b241d6a326ca374",
-      "markdownSha256": "0317088909706e044e54e141e42839aebaaa6dce5b86914ab9ae2feff497988c",
+      "sourceSha256": "a1e329fa7442fc746816927d0a5b6866b3cb24b681d2272f6b402d6731851ac5",
+      "bodySha256": "ff22b3522461e22445f5328bd6e479295cc1973ecb7432f752a35993f4701997",
+      "markdownSha256": "ad26ee8e84bf62a56e88db2446aa3675ae75f3598ae708fcb411c0b88508b658",
       "headings": [
         {
           "title": "What is Generative UI?",
@@ -3827,9 +3827,9 @@
       "title": "Streaming",
       "metadataTitle": "Streaming | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/streaming\")\n\n# Streaming\n",
-      "sourceSha256": "1f5d81274e69199d41e08f565c1794b62b78aa89ab5426f035e011f27e0a6fdb",
-      "bodySha256": "01a1a61b5c2dfcc722d5fe5fc8143728648907bf8a187eed9e851900e3ffdff9",
-      "markdownSha256": "c9ee07f4be86c21c37588f86bcdcf8325fb363c48be6a73fdba7320ab50ad127",
+      "sourceSha256": "fcd3eb54efa697954148a4aa461a2f10a5a4c05d0033f12e2574f83663308e4f",
+      "bodySha256": "b4ea2fe36459083085e641831810f5298443f6b807424df6948be1b66464a4f2",
+      "markdownSha256": "46f1876c1cc2869d8adc2f1c24acf3c07bbfd7df8181a48d3ecac6128dc18848",
       "headings": [
         {
           "title": "Model Output Format",
