@@ -303,45 +303,94 @@ describe("@json-render/mcp server", () => {
           )
         ).isError,
       ).toBe(false);
-      expect((await call(one("Card", { title: "Overview" }))).isError).toBe(
-        true,
-      );
+      const omitted = await call(one("Card", { title: "Overview" }));
+      expect(omitted.isError).toBe(false);
+      expect(JSON.parse(omitted.text).elements.a.props).toEqual({
+        title: "Overview",
+        description: null,
+        maxWidth: null,
+        centered: null,
+        className: null,
+      });
+      expect((await call(one("Button", {}))).isError).toBe(true);
       expect(
         (
           await call({
             root: "a",
             elements: {
-              a: {
-                type: "Card",
-                props: {
-                  title: "Overview",
-                  description: null,
-                  maxWidth: null,
-                  centered: null,
-                  className: null,
-                },
-              },
+              a: { type: "Card", props: { title: "Overview" } },
             },
           })
         ).isError,
       ).toBe(true);
       expect(
-        (
-          await call(
-            one("Card", {
-              title: "Overview",
-              description: null,
-              maxWidth: null,
-              centered: null,
-              className: null,
-              bogus: true,
-            }),
-          )
-        ).isError,
+        (await call(one("Card", { title: "Overview", bogus: true }))).isError,
       ).toBe(true);
     } finally {
       await close();
       await second.close();
+    }
+  });
+
+  it("omits nullable props while keeping defaults and refinements", async () => {
+    const { client, call, close } = await connect(
+      defineCatalog(reactSchema, {
+        components: {
+          Panel: {
+            props: z.object({
+              title: z.string().nullable(),
+              mode: z.string().default("configured").nullable(),
+              rows: z.array(
+                z.object({ align: z.enum(["left", "right"]).nullable() }),
+              ),
+            }),
+            description: "Panel",
+          },
+        },
+        actions: {
+          pin: {
+            params: z
+              .object({ id: z.string().nullable() })
+              .refine((p) => p.id !== "x", { message: "id cannot be x" }),
+            description: "Pin",
+          },
+        },
+      }),
+    );
+    try {
+      const schema = (await client.listTools()).tools[0]!.inputSchema as Record<
+        string,
+        any
+      >;
+      expect(
+        schema.properties.spec.properties.elements.additionalProperties
+          .properties.props.required,
+      ).toEqual(["rows"]);
+
+      const ok = await call(
+        one(
+          "Panel",
+          { rows: [{}] },
+          { on: { press: { action: "pin", params: {} } } },
+        ),
+      );
+      expect(ok.isError).toBe(false);
+      expect(JSON.parse(ok.text).elements.a).toMatchObject({
+        props: { title: null, mode: "configured", rows: [{ align: null }] },
+        on: { press: { action: "pin", params: { id: null } } },
+      });
+
+      const bad = await call(
+        one(
+          "Panel",
+          { title: { $state: "/t" }, rows: [{}] },
+          { on: { press: { action: "pin", params: { id: "x" } } } },
+        ),
+      );
+      expect(bad.isError).toBe(true);
+      expect(bad.text).toContain("id cannot be x");
+    } finally {
+      await close();
     }
   });
 
