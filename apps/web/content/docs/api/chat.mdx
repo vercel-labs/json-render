@@ -357,6 +357,8 @@ A `Fields`, `Actions`, or `Section` left without children, for example after a `
 
 Expansion stops at `maxElements`, which defaults to 1000 elements and table rows, so nested repeats over state cannot grow without bound. Table rows count whether they are literal or resolved from state. `maxElements` must be a positive safe integer, `toCard` throws `CardSpecError` when a spec goes past the budget, and `toPartialCard` keeps what was expanded so far.
 
+A separate work budget bounds child-reference validation and traversal, including duplicate, missing, and hidden references. Exhausting it makes `toCard` throw `CardSpecError` and `toModal` throw `ModalSpecError`, even if the spec has few unique elements.
+
 ## Validation and limits
 
 `toCard` validates the props of every element against its component schema and checks the structure of the spec, for example that a component without slots has no children and that the root `Card` has a title, an image, or a child. It throws `CardSpecError`, whose `issues` array has one readable entry per problem. Send the issues back to the model to get a corrected spec.

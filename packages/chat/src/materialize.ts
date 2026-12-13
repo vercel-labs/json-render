@@ -69,9 +69,6 @@ type ElementShape = {
   visible?: unknown;
 };
 
-const isElementShape = (value: unknown): value is ElementShape =>
-  elementProblem(value) === undefined;
-
 /**
  * Look up a component definition without walking the prototype chain, so a
  * type such as "constructor" or "toString" stays unknown instead of resolving
@@ -164,11 +161,14 @@ export function materialize(
   const missing = new Set<string>();
   const issues: string[] = [];
   const seen = new Set<string>();
+  const validated = new Map<
+    string,
+    (Partial<UIElement> & ElementShape) | undefined
+  >();
   let budget = maxElements;
   let overflow = false;
-  // Repeats over a huge array would otherwise spend all their time on items
-  // that visible drops or that name a missing child, so cap the traversal
-  // work as well as the output size.
+  // Cap validation scans and traversal as well as output size. Duplicate,
+  // missing, or hidden references can do work without producing elements.
   let work = Math.max(maxElements * 4, 4000);
   const spend = () => {
     if (budget <= 0) {
@@ -178,12 +178,12 @@ export function materialize(
     budget -= 1;
     return true;
   };
-  const useWork = () => {
-    if (work <= 0) {
+  const useWork = (amount = 1) => {
+    if (work < amount) {
       overflow = true;
       return false;
     }
-    work -= 1;
+    work -= amount;
     return true;
   };
 
@@ -212,16 +212,28 @@ export function materialize(
     outKey: string,
     ctx: PropResolutionContext,
   ): boolean => {
+    if (overflow || seen.has(outKey)) return false;
     if (!Object.hasOwn(source, key)) {
       missing.add(key);
       return false;
     }
-    const el = source[key];
-    if (!isElementShape(el)) {
-      issues.push(`${key}: ${elementProblem(el) ?? "must be an object"}`);
-      return false;
+    let el = validated.get(key);
+    if (!validated.has(key)) {
+      const candidate = source[key];
+      // Reserve the scan before elementProblem walks the array. Validate each
+      // source key only once, even when repeats give it multiple output keys.
+      if (
+        isRecord(candidate) &&
+        Array.isArray(candidate.children) &&
+        !useWork(candidate.children.length)
+      )
+        return false;
+      const problem = elementProblem(candidate);
+      if (problem) issues.push(`${key}: ${problem}`);
+      else el = candidate as Partial<UIElement> & ElementShape;
+      validated.set(key, el);
     }
-    if (seen.has(outKey)) return false;
+    if (!el) return false;
     // Outside a repeat scope, the $item and $index parts of a repeat
     // container's visible condition filter its items, as in the React renderer.
     const { container, itemFilter } =
@@ -271,15 +283,17 @@ export function materialize(
         if (!keep(path, items[index], index)) continue;
         const itemCtx = itemContext(path, items[index], index);
         for (const child of childKeys) {
-          if (!useWork()) break;
+          if (overflow || !useWork()) break;
           const childOut = `${child}#${scope}${index}`;
           if (visit(child, childOut, itemCtx)) children.push(childOut);
         }
       }
     } else {
       const suffix = outKey.slice(key.length);
-      for (const child of childKeys)
+      for (const child of childKeys) {
+        if (overflow || !useWork()) break;
         if (visit(child, child + suffix, ctx)) children.push(child + suffix);
+      }
     }
     const resolved = resolveElementProps(props, ctx);
     if (el.type === "Table" && Array.isArray(resolved.rows)) {

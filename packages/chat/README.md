@@ -208,6 +208,8 @@ Server messages are escaped before rendering, so they cannot inject links or men
 
 `toCard` and `toModal` resolve `$state`, `$item`, `$index`, and `$template` expressions against `spec.state`, honor `visible` conditions, and expand `repeat`. A posted message has no inputs, so `$bindState` and `$bindItem` have no effect. Expansion stops at `maxElements` (1000 elements and table rows by default).
 
+A separate work budget bounds child-reference validation and traversal, including duplicate, missing, and hidden references. Exhausting it makes `toCard` throw `CardSpecError` and `toModal` throw `ModalSpecError`, even if the spec has few unique elements.
+
 ## Validation and limits
 
 `toCard` validates the props of every element and the structure of the spec, and throws `CardSpecError` with one issue per problem, so you can send the issues back to the model. `Button` ids must be unique within one `Actions` group, because Slack rejects an `actions` block that repeats an `action_id`. `Select` and `RadioSelect` ids must be unique across the whole card, because Teams merges every card input into one payload, and they cannot use the ids Teams reserves (`actionId`, `msteams`, `value`). `toPartialCard` keeps the first control of each id and drops misplaced elements, so a card that is still streaming posts a valid message. When `streamCard` throws `CardSpecError` after it posted the card, the error's `postedMessage` is the message showing the partial card, so you can edit it. Other errors propagate unchanged.

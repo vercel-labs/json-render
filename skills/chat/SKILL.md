@@ -224,6 +224,8 @@ Server messages are escaped before rendering, so they cannot inject links or men
 
 `$state`, `$item`, `$index`, and `$template` resolve against `spec.state`. `visible` conditions drop elements. `repeat` renders an element's children once per item. A repeated `Table` expands its rows as a template, and object rows map to headers by key name. `$bindState` and `$bindItem` have no effect because posted messages have no inputs. Expansion stops at `maxElements` (default 1000 elements and table rows); `toCard` throws past it.
 
+A separate work budget bounds child-reference validation and traversal, including duplicate, missing, and hidden references. Exhausting it makes `toCard` throw `CardSpecError` and `toModal` throw `ModalSpecError`, even if the spec has few unique elements.
+
 ## Validation and limits
 
 `toCard` throws `CardSpecError` with an `issues` array (one entry per problem). Send the issues back to the model to repair the spec. When `streamCard` throws `CardSpecError` after it posted the card, `postedMessage` is the message showing the partial card; edit it rather than posting a second one. Other errors propagate unchanged. Pass `limits` to reject specs that a platform would degrade, for example `{ tables: 1, charts: 2 }` for Slack. Available limits: `tables`, `charts`, `fields`, `tableRows`, `tableColumns`, `chartTitle`, `chartLabel`, `chartSeries`, `chartPoints`, `selectOptions`, `radioOptions`.
