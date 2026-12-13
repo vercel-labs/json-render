@@ -131,9 +131,9 @@
       "title": "AI SDK Integration",
       "metadataTitle": "AI SDK Integration | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/ai-sdk\")\n\n# AI SDK Integration\n",
-      "sourceSha256": "cba59b7589464649bf7fd851996eed45d2452b44abf0a0f8152633fa9667f9f2",
-      "bodySha256": "09763e85eb633ce011711bb1ea3f8d5fabc71ca0e1431475dc012c5063f0fdc8",
-      "markdownSha256": "1df7617685b50a88c606193591a26c60e5e5c0be76a13092111b8055bd36a12c",
+      "sourceSha256": "1f16586cdb1bf34be5fc02080624bbe3f07ee3b9c3af1267f4556932f798699d",
+      "bodySha256": "0d011038df80c8521be1893c4a55b1fbf57fc2e21e04914f5071c2f3510da1fe",
+      "markdownSha256": "b3355397de0edb26e211426d0972c7fff4f0496167da8c5a3deb73cc48d52d4f",
       "headings": [
         {
           "title": "Installation",
@@ -311,9 +311,9 @@
       "title": "@json-render/core",
       "metadataTitle": "@json-render/core API | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/api/core\")\n\n# @json-render/core\n",
-      "sourceSha256": "ced0ce7cec65a7b58a66f6d518071a1a038cbbeddf7d5a1e5295768cd485c82a",
-      "bodySha256": "a3c08cb3bad9a941fb2dd196e410f25c0ade3fce27004d5efdfd0f7f86477b09",
-      "markdownSha256": "05857d57d53cd902515245184931c575598fffb46e113c1d971988926b6a7248",
+      "sourceSha256": "590f6a4f3ea968bd449246cd64bc22e3fa70fac0c74802626dcac4b5916b9198",
+      "bodySha256": "671c3e090dd8188fe151bc9c37e7f331ca39cc177299c75aef5310eff183d3c9",
+      "markdownSha256": "f1431c0699234e69aca740d099d145cfaf828d550db9310a69526e6dbf3b4e71",
       "headings": [
         {
           "title": "experimental_composeSpec",
@@ -398,6 +398,26 @@
         {
           "title": "createSpecStreamCompiler",
           "id": "createspecstreamcompiler"
+        },
+        {
+          "title": "catalog.createStreamCompiler",
+          "id": "catalogcreatestreamcompiler"
+        },
+        {
+          "title": "catalog.createStreamTransform",
+          "id": "catalogcreatestreamtransform"
+        },
+        {
+          "title": "createSpecStreamTransform",
+          "id": "createspecstreamtransform"
+        },
+        {
+          "title": "splitSpecText",
+          "id": "splitspectext"
+        },
+        {
+          "title": "getComponentPropOrder",
+          "id": "getcomponentproporder"
         },
         {
           "title": "compileSpecStream",
@@ -494,6 +514,10 @@
         {
           "title": "evaluateVisibility",
           "id": "evaluatevisibility"
+        },
+        {
+          "title": "evaluateStaticSpec",
+          "id": "evaluatestaticspec"
         },
         {
           "title": "Types",
@@ -3147,9 +3171,9 @@
       "title": "Generation Modes",
       "metadataTitle": "Generation Modes | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/generation-modes\")\n\n# Generation Modes\n",
-      "sourceSha256": "8ee1dcf6d1070041aa0b7f2509cdf67dcab2f3d7fd104b9ee610415f39e295f7",
-      "bodySha256": "f08f71873ad51037bdc5c59489a0cbd5937aefa6f6d694a48ee0d87f20931f10",
-      "markdownSha256": "af26dc68303869ef83c664e9f4639d0d0357ad344583a3eac7cdd84dfa929a8a",
+      "sourceSha256": "c5186c3a1a5417b269373dd6967fe8e98a457a9dcb65b63e68551a34ec914769",
+      "bodySha256": "30033dbc83be088e8f46fabeb1bfa01f387bcc2d465b2621e9365853406be946",
+      "markdownSha256": "6bf8c10c710dfd953db6cb8f01119dbc24e93492079f64f24abb171ccad45b6a",
       "headings": [
         {
           "title": "Standalone Mode",
@@ -3359,9 +3383,9 @@
       "title": "Introduction",
       "metadataTitle": "Introduction | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs\")\n\n# Introduction\n",
-      "sourceSha256": "3dc14fafd02b8a28766791efe52da560d7b7af2b10d5044e5bbe3d70e715fb99",
-      "bodySha256": "208c84bd7c75844ec6a5d7c4eb8b074d45311b3716e9f6ce03fa55eb4e8c2f9c",
-      "markdownSha256": "f55cd120b1c5f3b02382e9725c15e7cf6530bb768748f2c317711ee35f5b93b2",
+      "sourceSha256": "a1e329fa7442fc746816927d0a5b6866b3cb24b681d2272f6b402d6731851ac5",
+      "bodySha256": "ff22b3522461e22445f5328bd6e479295cc1973ecb7432f752a35993f4701997",
+      "markdownSha256": "ad26ee8e84bf62a56e88db2446aa3675ae75f3598ae708fcb411c0b88508b658",
       "headings": [
         {
           "title": "What is Generative UI?",
@@ -3399,9 +3423,9 @@
       "title": "Quick Start",
       "metadataTitle": "Quick Start | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/quick-start\")\n\n# Quick Start\n",
-      "sourceSha256": "3da45226be41bbd4734f4172641d31a60bc4be7466968bccb4178a876d4498f1",
-      "bodySha256": "9ed11fe69a6d215e912c3a8210574504e0483029b117f3cebd27a1ea06e3216a",
-      "markdownSha256": "ead503750cdd188d74d2a4abdf7d7a43efe2e6ec1ca7b52a4cd059348b97f1af",
+      "sourceSha256": "058b24a0eb909cb502ee3c4e50ef461359e702aa9082084f46e8e84250c15fd3",
+      "bodySha256": "e2dd7a4d29eb667e857775008ca92dfb1bb2c20b768ad801457bf3bb5512fc03",
+      "markdownSha256": "f8c7fb1ecc5d173ea4819665e544d65773fca9a885b82d18b666239fdcffe05c",
       "headings": [
         {
           "title": "1. Define your catalog",
@@ -3803,10 +3827,14 @@
       "title": "Streaming",
       "metadataTitle": "Streaming | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/streaming\")\n\n# Streaming\n",
-      "sourceSha256": "16a120c7ba25b4407b8df35999667b1bf29a4604a8e696f51d13bcaef84dfe0e",
-      "bodySha256": "98d032cbeed5dae0502abd7669f77ae1dac182dab3a4166da3cf8a7c6bff6172",
-      "markdownSha256": "b1efbaed073881db64e3e370f23fdcce2130b77394ad3ad507ecc659a76461d5",
+      "sourceSha256": "fcd3eb54efa697954148a4aa461a2f10a5a4c05d0033f12e2574f83663308e4f",
+      "bodySha256": "b4ea2fe36459083085e641831810f5298443f6b807424df6948be1b66464a4f2",
+      "markdownSha256": "46f1876c1cc2869d8adc2f1c24acf3c07bbfd7df8181a48d3ecac6128dc18848",
       "headings": [
+        {
+          "title": "Model Output Format",
+          "id": "model-output-format"
+        },
         {
           "title": "SpecStream Format",
           "id": "specstream-format"
