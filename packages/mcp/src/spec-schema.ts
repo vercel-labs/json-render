@@ -14,6 +14,7 @@ export type BuiltCatalogSpecSchema =
       supportsActions: boolean;
       hasFunctions: boolean;
       actionNames: string[];
+      componentNames: string[];
     }
   | { kind: "custom"; schema: z.ZodType };
 
@@ -517,6 +518,7 @@ export function buildMcpSpecSchema(catalog: Catalog): BuiltCatalogSpecSchema {
     supportsActions,
     hasFunctions,
     actionNames,
+    componentNames: components.map(([type]) => type),
     schema: z.strictObject({
       root: z.string(),
       elements: z.record(z.string(), unionOf(elements, "type")),
