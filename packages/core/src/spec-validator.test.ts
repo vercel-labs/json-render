@@ -576,6 +576,71 @@ describe("repeat validation", () => {
   });
 });
 
+describe("malformed repeat validation", () => {
+  const topLevel = (repeat: unknown): Spec => ({
+    root: "list",
+    state: { items: [{ label: "a" }] },
+    elements: {
+      list: {
+        type: "Stack",
+        props: {},
+        repeat: repeat as Spec["elements"][string]["repeat"],
+        children: ["label"],
+      },
+      label: { type: "Text", props: {}, children: [] },
+    },
+  });
+
+  const nested = (repeat: unknown): Spec => ({
+    root: "groups",
+    state: { groups: [{ items: [{ label: "a" }] }] },
+    elements: {
+      groups: {
+        type: "Stack",
+        props: {},
+        repeat: { statePath: "/groups" },
+        children: ["items"],
+      },
+      items: {
+        type: "Stack",
+        props: {},
+        repeat: repeat as Spec["elements"][string]["repeat"],
+        children: ["label"],
+      },
+      label: { type: "Text", props: {}, children: [] },
+    },
+  });
+
+  it("reports invalid_repeat for a malformed repeat instead of throwing", () => {
+    for (const repeat of [
+      null,
+      "/items",
+      7,
+      [],
+      {},
+      { statePath: null },
+      { statePath: 7 },
+      { statePath: { item: "items" } },
+    ]) {
+      for (const spec of [topLevel(repeat), nested(repeat)]) {
+        const result = validateSpec(spec);
+        expect(result.valid).toBe(false);
+        expect(result.issues.map((issue) => issue.code)).toEqual([
+          "invalid_repeat",
+        ]);
+      }
+    }
+  });
+
+  it("names the element and the valid forms in the message", () => {
+    const issue = validateSpec(topLevel(null)).issues[0]!;
+    expect(issue.elementKey).toBe("list");
+    expect(issue.message).toContain('"list"');
+    expect(issue.message).toContain('{"statePath":"/path/to/array"}');
+    expect(issue.message).toContain('{"statePath":{"$item":"field"}}');
+  });
+});
+
 describe("visible condition validation", () => {
   const base = (visible: unknown): Spec => ({
     root: "root",

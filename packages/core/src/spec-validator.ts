@@ -1,4 +1,4 @@
-import type { Spec, UIElement } from "./types";
+import type { RepeatStatePath, Spec, UIElement } from "./types";
 import {
   getByPath,
   resolveRepeatItemStatePath,
@@ -31,6 +31,7 @@ export interface SpecIssue {
     | "root_not_found"
     | "missing_child"
     | "invalid_visible"
+    | "invalid_repeat"
     | "repeat_without_children"
     | "repeat_item_outside_scope"
     | "repeat_state_mismatch"
@@ -62,6 +63,20 @@ export interface ValidateSpecOptions {
    * Defaults to false since orphans are harmless (just unused).
    */
   checkOrphans?: boolean;
+}
+
+function readRepeatStatePath(repeat: unknown): RepeatStatePath | undefined {
+  if (typeof repeat !== "object" || repeat === null) return undefined;
+  const { statePath } = repeat as { statePath?: unknown };
+  if (typeof statePath === "string") return statePath;
+  if (
+    typeof statePath === "object" &&
+    statePath !== null &&
+    typeof (statePath as { $item?: unknown }).$item === "string"
+  ) {
+    return statePath as { $item: string };
+  }
+  return undefined;
 }
 
 /**
@@ -156,6 +171,14 @@ export function validateSpec(
           message: `Element "${key}" has "repeat" but no children. The repeated template must be a child element: add a child that renders one item (it may read fields with {"$item": "field"}).`,
           elementKey: key,
           code: "repeat_without_children",
+        });
+      }
+      if (readRepeatStatePath(element.repeat) === undefined) {
+        issues.push({
+          severity: "error",
+          message: `Element "${key}" has an invalid "repeat": ${JSON.stringify(element.repeat)}. Valid forms: {"statePath":"/path/to/array"}, or {"statePath":{"$item":"field"}} inside another repeat.`,
+          elementKey: key,
+          code: "invalid_repeat",
         });
       }
     }
@@ -267,28 +290,31 @@ export function validateSpec(
         return;
       }
 
-      const statePath = resolveRepeatStatePath(
-        element.repeat.statePath,
-        repeatBasePath,
-      );
-      const displayPath =
-        typeof element.repeat.statePath === "string"
-          ? element.repeat.statePath
-          : JSON.stringify(element.repeat.statePath);
+      const repeatStatePath = readRepeatStatePath(element.repeat);
+      const statePath =
+        repeatStatePath === undefined
+          ? undefined
+          : resolveRepeatStatePath(repeatStatePath, repeatBasePath);
 
       if (statePath === undefined) {
-        issues.push({
-          severity: "error",
-          message: `Element "${key}" uses relative repeat statePath ${displayPath} outside a repeat scope.`,
-          elementKey: key,
-          code: "repeat_item_outside_scope",
-        });
+        if (repeatStatePath !== undefined) {
+          const displayPath =
+            typeof repeatStatePath === "string"
+              ? repeatStatePath
+              : JSON.stringify(repeatStatePath);
+          issues.push({
+            severity: "error",
+            message: `Element "${key}" uses relative repeat statePath ${displayPath} outside a repeat scope.`,
+            elementKey: key,
+            code: "repeat_item_outside_scope",
+          });
+        }
         childRepeatBasePath = undefined;
         childSampleAvailable = false;
       } else {
         const canCheckSample =
           spec.state !== undefined &&
-          (typeof element.repeat.statePath === "string" || sampleAvailable);
+          (typeof repeatStatePath === "string" || sampleAvailable);
         const value = canCheckSample
           ? getByPath(spec.state, statePath)
           : undefined;
