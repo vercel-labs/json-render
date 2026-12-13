@@ -90,7 +90,7 @@ export function buildUserPrompt(options: UserPromptOptions): string {
     );
   } else {
     parts.push(
-      `\nRemember: Output /root first, then interleave /elements and /state patches so the UI fills in progressively as it streams. Output each state patch right after the elements that use it, one per array item.`,
+      `\nRemember: Output the root component tree first so the UI paints immediately, then stream $ /path = ... state lines after the tree, one line per array item.`,
     );
   }
 

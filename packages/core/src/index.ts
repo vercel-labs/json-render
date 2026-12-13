@@ -70,6 +70,13 @@ export {
   SPEC_DATA_PART_TYPE,
 } from "./types";
 
+export {
+  createSpecStreamTransform,
+  getComponentPropOrder,
+} from "./spec-stream";
+
+export type { ComponentPropOrder, StreamCatalogLike } from "./spec-stream";
+
 // State Store
 export type { StoreAdapterConfig } from "./state-store";
 export { createStateStore } from "./state-store";
