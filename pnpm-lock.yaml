@@ -1836,8 +1836,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/tui
       tui:
-        specifier: ^0.2.1
-        version: 0.2.1
+        specifier: ^0.5.0
+        version: 0.5.0
       zod:
         specifier: ^4.3.6
         version: 4.3.6
@@ -2830,8 +2830,8 @@ importers:
         specifier: ^8.0.2
         version: 8.5.1(jiti@2.7.0)(postcss@8.5.23)(tsx@4.21.0)(typescript@5.9.3)(yaml@2.9.0)
       tui:
-        specifier: ^0.2.1
-        version: 0.2.1
+        specifier: ^0.5.0
+        version: 0.5.0
       typescript:
         specifier: ^5.4.5
         version: 5.9.3
@@ -16269,9 +16269,15 @@ packages:
     engines: {node: '>=18.0.0'}
     hasBin: true
 
-  tui@0.2.1:
-    resolution: {integrity: sha512-8D+S+1k9/FzEWhSBShviLZ+Pevs4mIc0F2q6rkTDxqoroYikhqdRBYr/BhmcN+QrquLBcKyqbMOsknTEQ9dWZA==}
+  tui@0.5.0:
+    resolution: {integrity: sha512-3A/jxUEk+r4qx7UKhgHSYWXLvDACJ0f2jcYzNLKBwgjiF7wPoWPK/hc3x77nGobVxrG9iOIfjNHg9wdzQsJMsQ==}
     engines: {node: '>=24'}
+    hasBin: true
+    peerDependencies:
+      scriptc: '>=0.5.1 <0.6.0'
+    peerDependenciesMeta:
+      scriptc:
+        optional: true
 
   tunnel-rat@0.1.2:
     resolution: {integrity: sha512-lR5VHmkPhzdhrM092lI2nACsLO4QubF0/yoOhzX7c+wIpbN1GjHNzCc91QlpxBi+cnx8vVJ+Ur6vL5cEoQPFpQ==}
@@ -35538,7 +35544,7 @@ snapshots:
     optionalDependencies:
       fsevents: 2.3.3
 
-  tui@0.2.1: {}
+  tui@0.5.0: {}
 
   tunnel-rat@0.1.2(@types/react@19.2.3)(immer@11.1.4)(react@19.2.4):
     dependencies:

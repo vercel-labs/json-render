@@ -12,7 +12,7 @@
   "dependencies": {
     "@json-render/core": "workspace:*",
     "@json-render/tui": "workspace:*",
-    "tui": "^0.2.1",
+    "tui": "^0.5.0",
     "zod": "^4.3.6"
   },
   "devDependencies": {

@@ -1224,6 +1224,22 @@ describe("component sweep", () => {
     ]);
     expect(JSON.stringify(multiResult)).not.toContain("MY_SECRET");
 
+    const onScreen = createTestTui({
+      spec: {
+        root: "root",
+        elements: {
+          root: el("Stack", {}, ["apiKey"]),
+          apiKey: el("Input", { agent: "secret", value: "ON_SCREEN_SECRET" }),
+        },
+      },
+      columns: 40,
+      rows: 6,
+    });
+    expect(onScreen.screen().join("\n")).toContain("ON_SCREEN_SECRET");
+    expect(
+      createAgent(onScreen.tui).snapshot().screen.join("\n"),
+    ).not.toContain("ON_SCREEN_SECRET");
+
     const longLine = `${"a".repeat(100_000)}b`;
     const nearMatchQuery = `${"a".repeat(200)}c`;
     const started = performance.now();
