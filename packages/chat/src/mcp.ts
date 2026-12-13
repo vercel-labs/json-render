@@ -170,6 +170,53 @@ export class ElicitationError extends Error {
   }
 }
 
+// Bound validation before modal limits run, including on submission.
+const MAX_SCHEMA_PROPERTIES = 100;
+const MAX_PROPERTY_NAME_LENGTH = 256;
+const MAX_SCHEMA_OPTIONS = 100;
+const MAX_DIAGNOSTIC_VALUE_LENGTH = 80;
+const MAX_DIAGNOSTIC_LENGTH = 1024;
+const MAX_DIAGNOSTICS = 32;
+const MAX_DIAGNOSTIC_BYTES = 8192;
+const DIAGNOSTIC_LIMIT =
+  "Schema validation stopped: diagnostic budget exhausted";
+
+function diagnosticValue(value: unknown): string {
+  if (typeof value === "string") {
+    const preview =
+      value.length > MAX_DIAGNOSTIC_VALUE_LENGTH
+        ? `${value.slice(0, MAX_DIAGNOSTIC_VALUE_LENGTH)}...`
+        : value;
+    return JSON.stringify(preview);
+  }
+  // Never stringify server-controlled objects or arrays recursively.
+  if (typeof value === "object" && value !== null)
+    return Array.isArray(value) ? "[array]" : "[object]";
+  return String(value);
+}
+
+class SchemaDiagnostics {
+  readonly values: string[] = [];
+  private bytes = 0;
+
+  push(issue: string): void {
+    const bounded =
+      issue.length > MAX_DIAGNOSTIC_LENGTH
+        ? `${issue.slice(0, MAX_DIAGNOSTIC_LENGTH - 3)}...`
+        : issue;
+    const bytes = new TextEncoder().encode(bounded).length + 1;
+    // Reserve room for the final diagnostic and stop work, not just reporting.
+    if (
+      this.values.length >= MAX_DIAGNOSTICS - 1 ||
+      this.bytes + bytes + DIAGNOSTIC_LIMIT.length > MAX_DIAGNOSTIC_BYTES
+    ) {
+      throw new ElicitationError([...this.values, DIAGNOSTIC_LIMIT]);
+    }
+    this.values.push(bounded);
+    this.bytes += bytes;
+  }
+}
+
 const OPTION_VALUE_MAX = 150;
 const MAX_MESSAGE_LENGTH = 3000;
 const MAX_URL_LENGTH = 3000;
@@ -405,7 +452,7 @@ function enumOptions(
 function validateOptions(
   options: string[],
   at: string,
-  issues: string[],
+  issues: SchemaDiagnostics,
 ): boolean {
   if (options.length === 0) {
     issues.push(`${at}: needs at least one option`);
@@ -434,7 +481,7 @@ function validateOptions(
 export function validateFlatElicitationSchema(
   request: McpElicitationFormRequest,
 ): void {
-  const issues: string[] = [];
+  const issues = new SchemaDiagnostics();
   const schema: unknown = request?.requestedSchema;
   if (!isRecord(schema)) {
     throw new ElicitationError(["requestedSchema must be an object"]);
@@ -448,10 +495,18 @@ export function validateFlatElicitationSchema(
     ]);
   }
   const entries = Object.entries(properties);
+  if (entries.length > MAX_SCHEMA_PROPERTIES)
+    throw new ElicitationError([
+      `requestedSchema.properties allows at most ${MAX_SCHEMA_PROPERTIES} properties`,
+    ]);
   if (entries.length === 0)
     issues.push("requestedSchema.properties is empty; a form needs an input");
 
   const required: unknown = schema.required;
+  if (Array.isArray(required) && required.length > MAX_SCHEMA_PROPERTIES)
+    throw new ElicitationError([
+      `requestedSchema.required allows at most ${MAX_SCHEMA_PROPERTIES} names`,
+    ]);
   if (required !== undefined) {
     if (
       !Array.isArray(required) ||
@@ -462,22 +517,32 @@ export function validateFlatElicitationSchema(
       for (const name of required)
         if (!Object.hasOwn(properties, name))
           issues.push(
-            `requestedSchema.required references unknown property ${JSON.stringify(name)}`,
+            `requestedSchema.required references unknown property ${diagnosticValue(name)}`,
           );
   }
 
   for (const [property, raw] of entries) {
-    const at = `requestedSchema.properties[${JSON.stringify(property)}]`;
+    if (property.length > MAX_PROPERTY_NAME_LENGTH)
+      throw new ElicitationError([
+        `property names allow at most ${MAX_PROPERTY_NAME_LENGTH} characters`,
+      ]);
+    const at = `requestedSchema.properties[${diagnosticValue(property)}]`;
     if (RESERVED_NAMES.has(property))
       issues.push(`${at}: property name is reserved`);
     if (!isRecord(raw)) {
       issues.push(`${at}: must be a schema object`);
       continue;
     }
+    for (const key of ["enum", "oneOf", "enumNames"] as const) {
+      if (Array.isArray(raw[key]) && raw[key].length > MAX_SCHEMA_OPTIONS)
+        throw new ElicitationError([
+          `${at}.${key} allows at most ${MAX_SCHEMA_OPTIONS} options`,
+        ]);
+    }
     const type = raw.type;
     if (typeof type !== "string" || !PROPERTY_TYPES.has(type)) {
       issues.push(
-        `${at}: unsupported type ${JSON.stringify(type)}; use string, number, integer or boolean`,
+        `${at}: unsupported type ${diagnosticValue(type)}; use string, number, integer or boolean`,
       );
       continue;
     }
@@ -619,7 +684,7 @@ export function validateFlatElicitationSchema(
     }
   }
 
-  if (issues.length) throw new ElicitationError(issues);
+  if (issues.values.length) throw new ElicitationError(issues.values);
 }
 
 function compileUrlElicitation(

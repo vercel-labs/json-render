@@ -220,6 +220,8 @@ Server messages are escaped before rendering, so they cannot inject links or men
 
 `elicitationToModal` throws `ElicitationError` for nested objects, arrays, unknown types, reserved property names, invalid ranges, invalid defaults, and malformed enum options, and lets `ModalSpecError` and `CardSpecError` propagate when a platform limit fails.
 
+Form schema validation, including submission validation, allows at most 100 properties, 100 required names, 256 UTF-16 code units per property name, and 100 entries in each `enum`, `oneOf`, or `enumNames` array. Oversized schemas throw `ElicitationError` before option validation. Diagnostic paths and values are truncated, and validation stops when its diagnostic budget is exhausted. Schema errors contain at most 32 diagnostics and an 8-KiB UTF-8 message. Platform modal limits still apply.
+
 ## State, repeat, and visibility
 
 `$state`, `$item`, `$index`, and `$template` resolve against `spec.state`. `visible` conditions drop elements. `repeat` renders an element's children once per item. A repeated `Table` expands its rows as a template, and object rows map to headers by key name. `$bindState` and `$bindItem` have no effect because posted messages have no inputs. Expansion stops at `maxElements` (default 1000 elements and table rows); `toCard` throws past it.

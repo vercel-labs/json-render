@@ -1113,6 +1113,130 @@ describe("validateFlatElicitationSchema", () => {
       message: "",
     }) as McpElicitationFormRequest;
 
+  it("bounds diagnostics at every schema entry point", () => {
+    const request = requestWith({
+      ["x".repeat(512)]: { type: "string", enum: Array(256).fill("") },
+    });
+    for (const run of [
+      () => validateFlatElicitationSchema(request),
+      () => elicitationToModal(request, { callbackId: "mcp_elicit" }),
+      () => validateElicitationSubmission(request, {}),
+    ]) {
+      const error = expectElicitationError(run);
+      expect(error.issues.length).toBeLessThanOrEqual(32);
+      expect(
+        new TextEncoder().encode(error.message).length,
+      ).toBeLessThanOrEqual(8192);
+    }
+  });
+
+  it("rejects oversized property names with bounded diagnostics", () => {
+    const request = requestWith({
+      ["x".repeat(32 * 1024)]: { type: "string", enum: Array(8192).fill("") },
+    });
+    const error = expectElicitationError(() =>
+      validateFlatElicitationSchema(request),
+    );
+    expect(error.issues).toHaveLength(1);
+    expect(error.message.length).toBeLessThan(200);
+  });
+
+  it.each(["enum", "oneOf", "enumNames"])(
+    "rejects oversized %s arrays before inspecting their entries",
+    (key) => {
+      const options = Array(101).fill("");
+      Object.defineProperty(options, "0", {
+        get() {
+          throw new Error("oversized options must not be inspected");
+        },
+      });
+      const request = requestWith({
+        choice: { type: "string", [key]: options },
+      });
+      for (const run of [
+        () => validateFlatElicitationSchema(request),
+        () => elicitationToModal(request, { callbackId: "mcp_elicit" }),
+        () => validateElicitationSubmission(request, {}),
+      ]) {
+        expect(expectElicitationError(run).message).toContain("at most 100");
+      }
+    },
+  );
+
+  it("bounds property and required-name counts", () => {
+    const properties = Object.fromEntries(
+      Array.from({ length: 101 }, (_, i) => [`p${i}`, { type: "boolean" }]),
+    );
+    expectElicitationError(() =>
+      validateFlatElicitationSchema(requestWith(properties)),
+    );
+    expectElicitationError(() =>
+      validateFlatElicitationSchema(
+        requestWith({ note: { type: "string" } }, Array(101).fill("note")),
+      ),
+    );
+  });
+
+  it("accepts schemas at the validation limits", () => {
+    const options = Array.from({ length: 100 }, (_, i) => `v${i}`);
+    const properties = Object.fromEntries(
+      Array.from({ length: 100 }, (_, i) => [
+        `${i}`.padEnd(256, "x"),
+        i === 0
+          ? { type: "string", enum: options, enumNames: options }
+          : {
+              type: "string",
+              oneOf: options.map((value) => ({ const: value, title: value })),
+            },
+      ]),
+    );
+    expect(() =>
+      validateFlatElicitationSchema(
+        requestWith(properties, Object.keys(properties)),
+      ),
+    ).not.toThrow();
+  });
+
+  it.each(["x", "界"])(
+    "caps diagnostic count and UTF-8 bytes and stops validation (%s)",
+    (character) => {
+      const properties: Record<string, unknown> = Object.fromEntries(
+        Array.from({ length: 100 }, (_, i) => [
+          `${i}${character.repeat(75)}`,
+          { type: "string", enum: ["", ""] },
+        ]),
+      );
+      // Exhausting the budget must stop before reaching later properties.
+      Object.defineProperty(properties[Object.keys(properties)[99]!]!, "type", {
+        get() {
+          throw new Error("validation continued after exhausting its budget");
+        },
+      });
+      const error = expectElicitationError(() =>
+        validateFlatElicitationSchema(requestWith(properties)),
+      );
+      expect(error.issues.length).toBeLessThanOrEqual(32);
+      expect(
+        new TextEncoder().encode(error.message).length,
+      ).toBeLessThanOrEqual(8192);
+      expect(error.message).toContain("diagnostic budget exhausted");
+      expect(error.message).toBe(error.issues.join("\n"));
+    },
+  );
+
+  it("truncates required names and unsupported types in diagnostics", () => {
+    const request = requestWith(
+      { ["p".repeat(256)]: { type: "t".repeat(100_000) } },
+      ["r".repeat(100_000)],
+    );
+    const error = expectElicitationError(() =>
+      validateFlatElicitationSchema(request),
+    );
+    expect(error.issues).toHaveLength(2);
+    expect(error.message.length).toBeLessThan(1024);
+    expect(error.message).toContain("...");
+  });
+
   it("rejects a missing or non-object requestedSchema", () => {
     expectElicitationError(() =>
       validateFlatElicitationSchema({
