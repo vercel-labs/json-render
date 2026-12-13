@@ -742,7 +742,11 @@ export function parseSpecStreamLine(line: string): SpecStreamLine | null {
 
   try {
     const patch = JSON.parse(trimmed) as SpecStreamLine;
-    if (patch.op && patch.path !== undefined) {
+    if (
+      patch.op &&
+      typeof patch.path === "string" &&
+      (patch.from === undefined || typeof patch.from === "string")
+    ) {
       return patch;
     }
     return null;

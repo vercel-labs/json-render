@@ -7,6 +7,7 @@ import {
   createJsonRenderTransform,
   createMixedStreamParser,
   createSpecStreamCompiler,
+  parseSpecStreamLine,
   removeByPath,
   setByPath,
   splitSpecText,
@@ -541,5 +542,54 @@ describe("mixed blank-line stream", () => {
 
     expect(accumulate([input])).toBe(await transformProse(input));
     expect(splitProse(input)).toBe(await transformProse(input));
+  });
+});
+
+// =============================================================================
+// A patch line whose path or from is not a string is not a patch
+// =============================================================================
+
+describe("parseSpecStreamLine with a non-string path or from", () => {
+  it.each([
+    '{"op":"add","path":7,"value":"x"}',
+    '{"op":"add","path":null,"value":"x"}',
+    '{"op":"replace","path":["root"],"value":"x"}',
+    '{"op":"copy","path":"/b","from":7}',
+    '{"op":"move","path":"/b","from":true}',
+  ])("returns null for %s", (line) => {
+    expect(parseSpecStreamLine(line)).toBeNull();
+  });
+
+  it("keeps an empty path and a string from", () => {
+    expect(parseSpecStreamLine('{"op":"add","path":"","value":{}}')).toEqual({
+      op: "add",
+      path: "",
+      value: {},
+    });
+    expect(
+      parseSpecStreamLine('{"op":"copy","path":"/b","from":"/a"}'),
+    ).toEqual({ op: "copy", path: "/b", from: "/a" });
+  });
+
+  it("compileSpecStream skips the line instead of throwing", () => {
+    const stream = [
+      '{"op":"add","path":"/root","value":"main"}',
+      '{"op":"add","path":7,"value":"x"}',
+      '{"op":"copy","path":"/copy","from":7}',
+      '{"op":"add","path":"/title","value":"ok"}',
+    ].join("\n");
+
+    expect(compileSpecStream(stream)).toEqual({ root: "main", title: "ok" });
+  });
+
+  it("createJsonRenderTransform does not emit it as a patch", async () => {
+    const chunks = await transformDeltas([
+      "```spec\n",
+      '{"op":"add","path":7,"value":"x"}\n',
+      `${PATCH_LINE}\n`,
+      "```\n",
+    ]);
+
+    expect(patches(chunks)).toEqual([PATCH]);
   });
 });
