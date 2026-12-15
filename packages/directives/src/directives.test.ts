@@ -117,6 +117,74 @@ describe("$format", () => {
     );
     expect(result).toBe("just now");
   });
+
+  it("formats a date-only ISO string as that calendar day", () => {
+    const ctx = makeCtx();
+    const result = resolvePropValue(
+      {
+        $format: "date",
+        value: "2024-01-15",
+        locale: "en-US",
+        options: { year: "numeric", month: "2-digit", day: "2-digit" },
+      },
+      ctx,
+    );
+    expect(result).toBe("01/15/2024");
+  });
+
+  it("keeps an explicit timeZone for a date-only ISO string", () => {
+    const ctx = makeCtx();
+    const result = resolvePropValue(
+      {
+        $format: "date",
+        value: "2024-01-15",
+        locale: "en-US",
+        options: {
+          timeZone: "America/Los_Angeles",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+        },
+      },
+      ctx,
+    );
+    expect(result).toBe("01/14/2024");
+  });
+
+  it("formats a full timestamp in the given timeZone", () => {
+    const ctx = makeCtx();
+    const formatIn = (timeZone: string) =>
+      resolvePropValue(
+        {
+          $format: "date",
+          value: "2024-01-15T01:00:00Z",
+          locale: "en-US",
+          options: { timeZone, year: "numeric", month: "2-digit", day: "2-digit" },
+        },
+        ctx,
+      );
+    expect(formatIn("America/Los_Angeles")).toBe("01/14/2024");
+    expect(formatIn("Asia/Tokyo")).toBe("01/15/2024");
+  });
+
+  it.each(["not-a-date", "", "2024-13-45", "2024-02-30"])(
+    "returns the raw value for the invalid date %j",
+    (value) => {
+      const ctx = makeCtx();
+      expect(resolvePropValue({ $format: "date", value }, ctx)).toBe(value);
+    },
+  );
+
+  it.each(["not-a-date", "", "2024-13-45", "2024-02-30"])(
+    "returns the raw value for the invalid relative date %j",
+    (value) => {
+      const ctx = makeCtx();
+      const now = new Date("2024-06-15T12:00:00Z").getTime();
+      expect(
+        resolvePropValue({ $format: "date", value, style: "relative", now }, ctx),
+      ).toBe(value);
+    },
+  );
 });
 
 // ============================================================================
