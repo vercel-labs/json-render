@@ -41,7 +41,6 @@ import {
   resolveActiveTabChild,
   resolveOpenDialogRect,
   safeResolveProp,
-  secretChangesFor,
   standardComponents,
   syncReadOnlyDialogs,
   type ComponentRegistry,
@@ -112,7 +111,6 @@ interface RenderTracker {
 const ZERO_RECT: Rect = { x: 0, y: 0, columns: 0, rows: 0 };
 const REDACTED = "[redacted]";
 const trackers = new WeakMap<TuiSession, RenderTracker>();
-const patchedAgentLists = new WeakSet<object>();
 function trackerFor(session: TuiSession): RenderTracker {
   const existing = trackers.get(session);
   if (existing) return existing;
@@ -124,50 +122,6 @@ function trackerFor(session: TuiSession): RenderTracker {
   };
   trackers.set(session, created);
   return created;
-}
-function installSecretAgentRedaction(frame: Frame, session: TuiSession): void {
-  const agents = frame.agents;
-  if (patchedAgentLists.has(agents)) return;
-  patchedAgentLists.add(agents);
-  type Entry = Frame["agents"][number];
-  const pending = secretChangesFor(session);
-  const nativeFind = Array.prototype.find;
-  Object.defineProperty(agents, "find", {
-    configurable: true,
-    value(
-      this: Entry[],
-      predicate: (value: Entry, index: number, obj: Entry[]) => unknown,
-      thisArg?: unknown,
-    ): Entry | undefined {
-      const found = nativeFind.call(this, predicate, thisArg) as
-        | Entry
-        | undefined;
-      if (found) {
-        if (found.secret) {
-          const remaining = pending.get(found.ref) ?? 0;
-          if (remaining > 1) pending.set(found.ref, remaining - 1);
-          else pending.delete(found.ref);
-        }
-        return found;
-      }
-      for (const [ref, count] of pending) {
-        if (count <= 0) continue;
-        const stub: Entry = {
-          ref,
-          component: "",
-          label: "",
-          secret: true,
-          describe: () => ({ state: {}, items: [], actions: {} }),
-        };
-        if (predicate.call(thisArg, stub, -1, this)) {
-          if (count > 1) pending.set(ref, count - 1);
-          else pending.delete(ref);
-          return stub;
-        }
-      }
-      return undefined;
-    },
-  });
 }
 function collectDynamicProps(
   rawProps: Record<string, unknown> | undefined,
@@ -757,7 +711,6 @@ export function renderSession(
 ): void {
   const registry = mergeComponents(components);
   const tracker = trackerFor(session);
-  installSecretAgentRedaction(frame, session);
   const budget: ExpansionBudget = {
     remaining: MAX_RENDER_NODES,
     work: MAX_PROP_WORK,

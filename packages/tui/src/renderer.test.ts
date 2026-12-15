@@ -1,7 +1,9 @@
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
+import { defaultTheme } from "tui";
 import { createAgent } from "tui/agent";
 import { createStateStore, type Spec, type UIElement } from "@json-render/core";
+import { resolveStyle } from "./layout";
 import { createTestTui, runTui } from "./renderer";
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 const el = (
@@ -1424,6 +1426,37 @@ describe("agent screens", () => {
     expect(snapshotScreen).toContain("API token");
     expect(snapshotScreen).not.toContain("sk-live-1234");
     expect(snapshotScreen).toMatch(/#{5,}/);
+  });
+});
+describe("resolveStyle tones", () => {
+  const at = (theme: Record<string, unknown>) =>
+    ({ theme: { ...defaultTheme, ...theme } }) as never;
+  it("resolves a tone the theme names", () => {
+    expect(resolveStyle(at({}), { tone: "primary" })).toEqual(
+      defaultTheme.primary,
+    );
+    expect(resolveStyle(at({}), { tone: "warning" })).toEqual(
+      defaultTheme.warning,
+    );
+    expect(resolveStyle(at({}), { tone: "focusBorder" })).toEqual(
+      defaultTheme.focusBorder,
+    );
+  });
+  it("keeps the base style for a tone the theme does not name", () => {
+    expect(resolveStyle(at({}), { tone: "nope", fg: 3 })).toEqual({ fg: 3 });
+    expect(resolveStyle(at({}), { tone: "constructor", fg: 3 })).toEqual({
+      fg: 3,
+    });
+    expect(resolveStyle(at({}), { tone: "toString", fg: 3 })).toEqual({
+      fg: 3,
+    });
+  });
+  it("ignores an auto surface and keeps a surface style", () => {
+    expect(resolveStyle(at({ surface: "auto" }), { tone: "surface" })).toEqual(
+      {},
+    );
+    const surface = { bg: 4 };
+    expect(resolveStyle(at({ surface }), { tone: "surface" })).toEqual(surface);
   });
 });
 describe("streaming and running", () => {

@@ -1090,11 +1090,9 @@ export function createSession(options: SessionOptions = {}): TuiSession {
     }
     const iterator = (stream as AsyncIterable<string>)[Symbol.asyncIterator]();
     let resolveCancel!: () => void;
-    const canceled = new Promise<IteratorResult<string, undefined>>(
-      (resolve) => {
-        resolveCancel = () => resolve({ done: true, value: undefined });
-      },
-    );
+    const canceled = new Promise<IteratorResult<string, any>>((resolve) => {
+      resolveCancel = () => resolve({ done: true, value: undefined });
+    });
     const cancel = (): void => {
       resolveCancel();
       void iterator.return?.().catch(() => {});
