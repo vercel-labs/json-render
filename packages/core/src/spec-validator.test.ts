@@ -151,6 +151,80 @@ describe("validateSpec", () => {
     expect(watchIssue!.elementKey).toBe("root");
   });
 
+  it("reports every field that belongs on the element but sits in props", () => {
+    const spec: Spec = {
+      root: "root",
+      elements: {
+        root: {
+          type: "Button",
+          props: {
+            visible: true,
+            on: { press: { action: "submit" } },
+            repeat: { statePath: "/items" },
+            watch: { "/form/country": { action: "loadCities" } },
+            children: ["child"],
+            action: "submit",
+            actionParams: { id: "1" },
+            state: { count: 0 },
+          },
+          children: ["child"],
+        },
+        child: { type: "Text", props: {}, children: [] },
+      },
+    };
+    const result = validateSpec(spec);
+    expect(result.valid).toBe(false);
+    expect(result.issues.map((issue) => [issue.code, issue.severity])).toEqual([
+      ["visible_in_props", "error"],
+      ["on_in_props", "error"],
+      ["repeat_in_props", "error"],
+      ["watch_in_props", "error"],
+      ["children_in_props", "warning"],
+      ["action_in_props", "warning"],
+      ["actionParams_in_props", "warning"],
+      ["state_in_props", "warning"],
+    ]);
+  });
+
+  it("keeps specs valid when props only contain warning-level action/actionParams/state", () => {
+    const spec: Spec = {
+      root: "root",
+      elements: {
+        root: {
+          type: "Button",
+          props: {
+            label: "Refresh",
+            action: "refresh_data",
+            actionParams: { scope: "dashboard" },
+          },
+          children: [],
+        },
+      },
+    };
+    const result = validateSpec(spec);
+    expect(result.valid).toBe(true);
+    expect(result.issues.map((issue) => [issue.code, issue.severity])).toEqual([
+      ["action_in_props", "warning"],
+      ["actionParams_in_props", "warning"],
+    ]);
+  });
+
+  it("ignores props.children when values are not existing element keys", () => {
+    const spec: Spec = {
+      root: "root",
+      elements: {
+        root: {
+          type: "Stack",
+          props: { children: ["Alice", "Bob"] },
+          children: [],
+        },
+      },
+    };
+    const result = validateSpec(spec);
+    expect(result.valid).toBe(true);
+    expect(result.issues).toEqual([]);
+  });
+
   it("detects orphaned elements when checkOrphans is true", () => {
     const spec: Spec = {
       root: "root",
@@ -966,5 +1040,65 @@ describe("autoFixSpec", () => {
     };
     const { fixes } = autoFixSpec(spec);
     expect(fixes).toHaveLength(0);
+  });
+
+  it("leaves warning-only props (children, action, actionParams, state) in place", () => {
+    const spec: Spec = {
+      root: "root",
+      elements: {
+        root: {
+          type: "Button",
+          props: {
+            children: ["child1"],
+            action: "refresh_data",
+            actionParams: { scope: "dashboard" },
+            state: { count: 0 },
+          },
+          children: [],
+        },
+        child1: { type: "Text", props: {}, children: [] },
+      },
+    };
+    const { spec: fixed, fixes } = autoFixSpec(spec);
+    const props = fixed.elements.root.props as Record<string, unknown>;
+    expect(props.children).toEqual(["child1"]);
+    expect(props.action).toBe("refresh_data");
+    expect(props.actionParams).toEqual({ scope: "dashboard" });
+    expect(props.state).toEqual({ count: 0 });
+    expect(fixed.elements.root.children).toEqual([]);
+    expect(fixes).toEqual([]);
+  });
+
+  it("does not overwrite element fields that are already set", () => {
+    const spec: Spec = {
+      root: "root",
+      elements: {
+        root: {
+          type: "Stack",
+          props: {
+            visible: false,
+            on: { press: { action: "fromProps" } },
+            repeat: { statePath: "/other" },
+            watch: { "/b": { action: "b" } },
+          },
+          children: ["child"],
+          visible: true,
+          on: { press: { action: "fromElement" } },
+          repeat: { statePath: "/items" },
+          watch: { "/a": { action: "a" } },
+        },
+        child: { type: "Text", props: {}, children: [] },
+      },
+    };
+    const { spec: fixed, fixes } = autoFixSpec(spec);
+    expect(fixed.elements.root.visible).toBe(true);
+    expect(fixed.elements.root.on).toEqual({
+      press: { action: "fromElement" },
+    });
+    expect(fixed.elements.root.repeat).toEqual({ statePath: "/items" });
+    expect(fixed.elements.root.watch).toEqual({ "/a": { action: "a" } });
+    expect(fixed.elements.root.children).toEqual(["child"]);
+    expect(fixes).toEqual([]);
+    expect(validateSpec(fixed).issues).toHaveLength(4);
   });
 });
