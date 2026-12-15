@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   resolveDynamicValue,
+  DynamicValueSchema,
   getByPath,
   findFormValue,
   resolveRepeatStatePath,
@@ -20,6 +21,98 @@ import {
   SPEC_DATA_PART_TYPE,
 } from "./types";
 import type { Spec, SpecStreamLine, StreamChunk } from "./types";
+import { ActionBindingSchema } from "./actions";
+import { resolveActionParam, type PropResolutionContext } from "./props";
+
+describe("DynamicValueSchema", () => {
+  const ctx: PropResolutionContext = {
+    stateModel: {
+      form: { text: "hi" },
+      todos: [{ field: "a" }, {}, { field: "b" }],
+    },
+    repeatItem: { field: "b" },
+    repeatIndex: 2,
+    repeatBasePath: "/todos/2",
+    functions: { upper: (args) => String(args.value).toUpperCase() },
+  };
+
+  const valid: [string, unknown, unknown][] = [
+    ["string literal", "hello", "hello"],
+    ["number literal", 42, 42],
+    ["boolean literal", true, true],
+    ["null literal", null, null],
+    ["$state", { $state: "/form/text" }, "hi"],
+    ["$item", { $item: "field" }, "/todos/2/field"],
+    ["$index", { $index: true }, 2],
+    ["$bindState", { $bindState: "/form/text" }, "hi"],
+    ["$bindItem", { $bindItem: "field" }, "b"],
+    ["$template", { $template: "hi ${/form/text}" }, "hi hi"],
+    [
+      "$computed",
+      { $computed: "upper", args: { value: { $state: "/form/text" } } },
+      "HI",
+    ],
+    [
+      "$cond",
+      { $cond: { $state: "/form/text", eq: "hi" }, $then: "yes", $else: "no" },
+      "yes",
+    ],
+    [
+      "$cond with expression branches",
+      { $cond: false, $then: 1, $else: { $template: "x" } },
+      "x",
+    ],
+    ["array of literals", ["a", "b"], ["a", "b"]],
+    [
+      "array of expressions",
+      [{ $state: "/form/text" }, { $index: true }],
+      ["hi", 2],
+    ],
+    [
+      "nested array",
+      [["a"], [{ $template: "x${/form/text}" }]],
+      [["a"], ["xhi"]],
+    ],
+  ];
+
+  it.each(valid)("accepts and resolves %s", (_name, value, expected) => {
+    expect(DynamicValueSchema.safeParse(value).success).toBe(true);
+    expect(resolveActionParam(value, ctx)).toEqual(expected);
+  });
+
+  it.each(valid)("accepts %s as an action param", (_name, value) => {
+    expect(
+      ActionBindingSchema.safeParse({ action: "setState", params: { value } })
+        .success,
+    ).toBe(true);
+  });
+
+  const invalid: [string, unknown][] = [
+    ["undefined", undefined],
+    ["a function", () => {}],
+    ["a malformed $state", { $state: 123 }],
+    ["a malformed $item", { $item: 42 }],
+    ["a malformed $index", { $index: false }],
+    ["$state with an extra key", { $state: "/form/text", extra: 1 }],
+    ["$state next to $item", { $state: "/form/text", $item: "field" }],
+    ["a plain object", { foo: "bar" }],
+    ["a plain object around an expression", { id: { $state: "/form/text" } }],
+    ["$cond without $else", { $cond: true, $then: 1 }],
+    [
+      "$computed with a non-dynamic arg",
+      { $computed: "upper", args: { value: () => {} } },
+    ],
+    ["an array with a plain object member", ["a", { foo: "bar" }]],
+  ];
+
+  it.each(invalid)("rejects %s", (_name, value) => {
+    expect(DynamicValueSchema.safeParse(value).success).toBe(false);
+    expect(
+      ActionBindingSchema.safeParse({ action: "setState", params: { value } })
+        .success,
+    ).toBe(false);
+  });
+});
 
 describe("findFormValue", () => {
   const dottedValues = [

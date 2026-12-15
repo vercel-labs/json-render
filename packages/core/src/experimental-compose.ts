@@ -19,9 +19,9 @@ import {
   type Attachment,
 } from "./experimental-composition-tree";
 
-// ActionBindingSchema's legacy DynamicValue schema only accepts scalar params.
-// Composition also supports JSON objects/arrays (e.g. setState) and checks
-// action callbacks recursively against the same catalog.
+// ActionBindingSchema's DynamicValue params hold literals, expressions, or
+// arrays. Composition also supports arbitrary JSON objects (e.g. setState
+// payloads) and checks action callbacks recursively against the same catalog.
 const compositionActionSchema = ActionBindingSchema.extend({
   params: z.record(z.string(), z.unknown()).optional(),
   onSuccess: z.unknown().optional(),

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ActionBinding } from "./actions";
+import { VisibilityConditionStrictSchema } from "./visibility";
 
 /**
  * Dynamic value - can be a literal or a `{ $state }` reference to the state model.
@@ -25,14 +26,38 @@ export type DynamicNumber = DynamicValue<number>;
 export type DynamicBoolean = DynamicValue<boolean>;
 
 /**
- * Zod schema for dynamic values
+ * Zod schema for dynamic values.
+ *
+ * Matches the runtime grammar `resolveActionParam` resolves: literals, the
+ * built-in expression nodes, and arrays of dynamic values. Arbitrary plain
+ * objects are rejected, so `{ foo: "bar" }` and malformed expressions such as
+ * `{ $state: 123 }` are not dynamic values.
  */
-export const DynamicValueSchema = z.union([
+export const DynamicValueSchema: z.ZodType<unknown> = z.union([
   z.string(),
   z.number(),
   z.boolean(),
   z.null(),
-  z.object({ $state: z.string() }),
+  z.strictObject({ $state: z.string() }),
+  z.strictObject({ $item: z.string() }),
+  z.strictObject({ $index: z.literal(true) }),
+  z.strictObject({ $bindState: z.string() }),
+  z.strictObject({ $bindItem: z.string() }),
+  z.strictObject({ $template: z.string() }),
+  z.lazy(() =>
+    z.strictObject({
+      $computed: z.string(),
+      args: z.record(z.string(), DynamicValueSchema).optional(),
+    }),
+  ),
+  z.lazy(() =>
+    z.strictObject({
+      $cond: VisibilityConditionStrictSchema,
+      $then: DynamicValueSchema,
+      $else: DynamicValueSchema,
+    }),
+  ),
+  z.lazy(() => z.array(DynamicValueSchema)),
 ]);
 
 export const DynamicStringSchema = z.union([
