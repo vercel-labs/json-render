@@ -2,22 +2,8 @@ import { z } from "zod";
 import type { DynamicValue, StateModel, VisibilityCondition } from "./types";
 import { DynamicValueSchema, resolveDynamicValue } from "./types";
 import { VisibilityConditionSchema, evaluateVisibility } from "./visibility";
+import { toDecimalNumber, toFiniteNumber } from "./numeric";
 import { resolvePropValue } from "./props";
-
-const toNumber = (value: unknown): number => {
-  if (typeof value === "number") return value;
-  if (typeof value === "string" && value.trim() !== "") return Number(value);
-  return NaN;
-};
-
-const toDecimalNumber = (value: unknown): number => {
-  if (typeof value === "number") return value;
-  if (typeof value !== "string") return NaN;
-  const text = value.trim();
-  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(text)) return NaN;
-  const number = Number(text);
-  return Number.isFinite(number) ? number : NaN;
-};
 
 /**
  * Validation check definition
@@ -165,7 +151,7 @@ export const builtInValidationFunctions: Record<string, ValidationFunction> = {
    * Check if value is a number
    */
   numeric: (value: unknown) => {
-    return !Number.isNaN(toNumber(value));
+    return toFiniteNumber(value) !== undefined;
   },
 
   /**

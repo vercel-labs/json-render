@@ -322,6 +322,84 @@ describe("evaluateVisibility", () => {
         ),
       ).toBe(false);
     });
+
+    it("coerces numeric strings for every ordering operator", () => {
+      expect(
+        evaluateVisibility(
+          { $state: "/count", gt: 3 },
+          { stateModel: { count: "5" } },
+        ),
+      ).toBe(true);
+      expect(
+        evaluateVisibility(
+          { $state: "/count", gte: 42.5 },
+          { stateModel: { count: " 42.5 " } },
+        ),
+      ).toBe(true);
+      expect(
+        evaluateVisibility(
+          { $state: "/count", lt: 0 },
+          { stateModel: { count: "-1.5" } },
+        ),
+      ).toBe(true);
+      expect(
+        evaluateVisibility(
+          { $state: "/count", lte: 5 },
+          { stateModel: { count: "5" } },
+        ),
+      ).toBe(true);
+    });
+
+    it("compares two numeric strings by value, not lexicographically", () => {
+      expect(
+        evaluateVisibility(
+          { $state: "/count", gt: { $state: "/limit" } },
+          { stateModel: { count: "10", limit: "2" } },
+        ),
+      ).toBe(true);
+    });
+
+    it("compares a number against a numeric string operand", () => {
+      expect(
+        evaluateVisibility(
+          { $state: "/count", gt: { $state: "/limit" } },
+          { stateModel: { count: 5, limit: "3" } },
+        ),
+      ).toBe(true);
+    });
+
+    it("returns false when the operand is not numeric", () => {
+      expect(
+        evaluateVisibility(
+          { $state: "/count", gt: { $state: "/limit" } },
+          { stateModel: { count: 5, limit: "Alice" } },
+        ),
+      ).toBe(false);
+    });
+
+    it.each([
+      { label: "an empty string", value: "" },
+      { label: "a whitespace-only string", value: "   " },
+      { label: "a non-numeric string", value: "Alice" },
+      { label: "NaN", value: NaN },
+      { label: "Infinity", value: Infinity },
+      { label: "-Infinity", value: -Infinity },
+      { label: 'the string "Infinity"', value: "Infinity" },
+      { label: 'the string "-Infinity"', value: "-Infinity" },
+      { label: "true", value: true },
+      { label: "false", value: false },
+      { label: "null", value: null },
+      { label: "undefined", value: undefined },
+      { label: "an object", value: {} },
+      { label: "an array", value: [] },
+    ])("returns false when the value is $label", ({ value }) => {
+      expect(
+        evaluateVisibility(
+          { $state: "/value", gt: -100 },
+          { stateModel: { value } },
+        ),
+      ).toBe(false);
+    });
   });
 
   describe("dynamic path references in comparison", () => {
