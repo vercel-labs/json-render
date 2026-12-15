@@ -698,6 +698,8 @@ Watchers only fire on value changes, not on initial render. Multiple action bind
 | `maxLength` | Maximum string length | `{ max: number }` |
 | `min` | Minimum value for numbers and finite decimal strings | `{ min: number }` |
 | `max` | Maximum value for numbers and finite decimal strings | `{ max: number }` |
+| `between` | Inclusive range for numbers and finite decimal strings | `{ min: number, max: number }` |
+| `lengthBetween` | Inclusive range for string length | `{ min: number, max: number }` |
 | `pattern` | Must match regex | `{ pattern: string }` |
 | `matches` | Must equal another field | `{ other: { $state: "/path" } }` |
 | `equalTo` | Alias for matches | `{ other: { $state: "/path" } }` |
