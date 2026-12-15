@@ -207,3 +207,29 @@ describe("useFieldValidation — lifecycle", () => {
     expect(validationCtx.validateAll()).toBe(false);
   });
 });
+
+describe("path resolution via getByPath", () => {
+  const required = { checks: [{ type: "required", message: "Required" }] };
+
+  it("resolves nested and RFC 6901 escaped pointer keys", () => {
+    const { result } = withProviders(() => useValidation(), {
+      user: { email: "a@b.c" },
+      fields: { "a/b": "ok", "c~d": "ok" },
+    });
+
+    expect(result.validate("/user/email", required).valid).toBe(true);
+    expect(result.validate("/fields/a~1b", required).valid).toBe(true);
+    expect(result.validate("/fields/c~0d", required).valid).toBe(true);
+  });
+
+  it("rejects non-strict array indexes and prototype keys", () => {
+    const { result } = withProviders(() => useValidation(), {
+      items: ["a", "b"],
+    });
+
+    expect(result.validate("/items/1", required).valid).toBe(true);
+    expect(result.validate("/items/01", required).valid).toBe(false);
+    expect(result.validate("/items/1x", required).valid).toBe(false);
+    expect(result.validate("/__proto__", required).valid).toBe(false);
+  });
+});
