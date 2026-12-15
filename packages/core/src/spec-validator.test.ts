@@ -576,6 +576,122 @@ describe("repeat validation", () => {
   });
 });
 
+describe("malformed repeat validation", () => {
+  const topLevel = (repeat: unknown): Spec => ({
+    root: "list",
+    state: { items: [{ label: "a" }] },
+    elements: {
+      list: {
+        type: "Stack",
+        props: {},
+        repeat: repeat as Spec["elements"][string]["repeat"],
+        children: ["label"],
+      },
+      label: { type: "Text", props: {}, children: [] },
+    },
+  });
+
+  const nested = (repeat: unknown): Spec => ({
+    root: "groups",
+    state: { groups: [{ items: [{ label: "a" }] }] },
+    elements: {
+      groups: {
+        type: "Stack",
+        props: {},
+        repeat: { statePath: "/groups" },
+        children: ["items"],
+      },
+      items: {
+        type: "Stack",
+        props: {},
+        repeat: repeat as Spec["elements"][string]["repeat"],
+        children: ["label"],
+      },
+      label: { type: "Text", props: {}, children: [] },
+    },
+  });
+
+  it("reports invalid_repeat for a malformed repeat instead of throwing", () => {
+    for (const repeat of [
+      null,
+      7,
+      "/items",
+      [],
+      {},
+      { statePath: null },
+      { statePath: 123 },
+      { statePath: { item: "items" } },
+      { statePath: { $item: 123 } },
+      { statePath: "/items", key: 42 },
+    ]) {
+      for (const spec of [topLevel(repeat), nested(repeat)]) {
+        const result = validateSpec(spec);
+        expect(result.valid).toBe(false);
+        expect(result.issues.map((issue) => issue.code)).toEqual([
+          "invalid_repeat",
+        ]);
+      }
+    }
+  });
+
+  it("names the element and the valid forms in the message", () => {
+    const issue = validateSpec(topLevel(null)).issues[0]!;
+    expect(issue.elementKey).toBe("list");
+    expect(issue.message).toContain('"list"');
+    expect(issue.message).toContain('{"statePath":"/path/to/array"}');
+    expect(issue.message).toContain('{"statePath":{"$item":"field"}}');
+  });
+
+  it("validates children of a malformed repeat outside any repeat scope", () => {
+    const result = validateSpec({
+      root: "list",
+      state: { items: [{ subitems: [] }] },
+      elements: {
+        list: {
+          type: "Stack",
+          props: {},
+          repeat: null as unknown as Spec["elements"][string]["repeat"],
+          children: ["inner"],
+        },
+        inner: {
+          type: "Stack",
+          props: {},
+          repeat: { statePath: { $item: "subitems" } },
+          children: ["label"],
+        },
+        label: { type: "Text", props: {}, children: [] },
+      },
+    });
+    expect(result.issues.map((issue) => issue.code)).toEqual([
+      "invalid_repeat",
+      "repeat_item_outside_scope",
+    ]);
+  });
+
+  it("leaves valid repeat forms untouched", () => {
+    const result = validateSpec({
+      root: "groups",
+      state: { groups: [{ subitems: [{ label: "a" }] }] },
+      elements: {
+        groups: {
+          type: "Stack",
+          props: {},
+          repeat: { statePath: "/groups", key: "id" },
+          children: ["items"],
+        },
+        items: {
+          type: "Stack",
+          props: {},
+          repeat: { statePath: { $item: "subitems" } },
+          children: ["label"],
+        },
+        label: { type: "Text", props: {}, children: [] },
+      },
+    });
+    expect(result).toEqual({ valid: true, issues: [] });
+  });
+});
+
 describe("visible condition validation", () => {
   const base = (visible: unknown): Spec => ({
     root: "root",

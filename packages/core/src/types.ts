@@ -365,23 +365,65 @@ export function getByPath(obj: unknown, path: string): unknown {
   return current;
 }
 
+/** Whether `value` is a plain object rather than an array or class instance. */
+export function isPlainRecord(
+  value: unknown,
+): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+/** Normalized reading of an element's `repeat` field. */
+export type ParsedRepeatConfig =
+  | { status: "absent" }
+  | { status: "invalid"; reason: string }
+  | { status: "valid"; statePath: RepeatStatePath; key?: string };
+
+/**
+ * Read an element's `repeat` field into one of three states: absent, invalid
+ * with a reason, or valid with a typed state path and optional key.
+ */
+export function parseRepeatConfig(repeat: unknown): ParsedRepeatConfig {
+  if (repeat === undefined) return { status: "absent" };
+  if (!isPlainRecord(repeat)) {
+    return { status: "invalid", reason: "must be an object" };
+  }
+  const statePath = readRepeatStatePath(repeat.statePath);
+  if (statePath === undefined) {
+    return {
+      status: "invalid",
+      reason: 'statePath must be a string or {"$item":"field"}',
+    };
+  }
+  const { key } = repeat;
+  if (key === undefined) return { status: "valid", statePath };
+  if (typeof key !== "string") {
+    return { status: "invalid", reason: "key must be a string" };
+  }
+  return { status: "valid", statePath, key };
+}
+
+function readRepeatStatePath(statePath: unknown): RepeatStatePath | undefined {
+  if (typeof statePath === "string") return statePath;
+  if (!isPlainRecord(statePath)) return undefined;
+  return typeof statePath.$item === "string"
+    ? { $item: statePath.$item }
+    : undefined;
+}
+
 export function resolveRepeatStatePath(
-  statePath: RepeatStatePath,
+  statePath: unknown,
   repeatBasePath?: string | null,
 ): string | undefined {
-  if (typeof statePath === "string") {
-    return statePath;
-  }
-
-  if (repeatBasePath == null) {
-    return undefined;
-  }
-
-  if (statePath.$item === "" || statePath.$item === "/") {
-    return repeatBasePath;
-  }
-
-  return joinStatePath(repeatBasePath, statePath.$item);
+  const parsed = readRepeatStatePath(statePath);
+  if (parsed === undefined) return undefined;
+  if (typeof parsed === "string") return parsed;
+  if (repeatBasePath == null) return undefined;
+  if (parsed.$item === "" || parsed.$item === "/") return repeatBasePath;
+  return joinStatePath(repeatBasePath, parsed.$item);
 }
 
 export function resolveRepeatItemStatePath(

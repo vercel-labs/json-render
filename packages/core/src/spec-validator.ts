@@ -1,6 +1,7 @@
-import type { Spec, UIElement } from "./types";
+import type { ParsedRepeatConfig, Spec, UIElement } from "./types";
 import {
   getByPath,
+  parseRepeatConfig,
   resolveRepeatItemStatePath,
   resolveRepeatStatePath,
 } from "./types";
@@ -31,6 +32,7 @@ export interface SpecIssue {
     | "root_not_found"
     | "missing_child"
     | "invalid_visible"
+    | "invalid_repeat"
     | "repeat_without_children"
     | "repeat_item_outside_scope"
     | "repeat_state_mismatch"
@@ -118,7 +120,11 @@ export function validateSpec(
   }
 
   // 3. Check each element
+  const parsedRepeats = new Map<string, ParsedRepeatConfig>();
   for (const [key, element] of Object.entries(spec.elements)) {
+    const repeat = parseRepeatConfig(element.repeat);
+    parsedRepeats.set(key, repeat);
+
     // 3a. Missing children
     if (element.children) {
       for (const childKey of element.children) {
@@ -147,17 +153,27 @@ export function validateSpec(
       }
     }
 
-    // 3b. Repeat containers that can never render anything. Both shapes pass
-    // schema validation but produce silently empty regions at runtime.
-    if (element.repeat !== undefined) {
-      if (!element.children || element.children.length === 0) {
-        issues.push({
-          severity: "error",
-          message: `Element "${key}" has "repeat" but no children. The repeated template must be a child element: add a child that renders one item (it may read fields with {"$item": "field"}).`,
-          elementKey: key,
-          code: "repeat_without_children",
-        });
-      }
+    // 3b. Repeat containers that can never render anything, and repeats whose
+    // shape no renderer can use. Both pass schema validation but produce
+    // silently empty regions at runtime.
+    if (repeat.status === "invalid") {
+      issues.push({
+        severity: "error",
+        message: `Element "${key}" has an invalid "repeat" (${repeat.reason}). Valid forms: {"statePath":"/path/to/array"}, or {"statePath":{"$item":"field"}} inside another repeat.`,
+        elementKey: key,
+        code: "invalid_repeat",
+      });
+    }
+    if (
+      repeat.status === "valid" &&
+      (!element.children || element.children.length === 0)
+    ) {
+      issues.push({
+        severity: "error",
+        message: `Element "${key}" has "repeat" but no children. The repeated template must be a child element: add a child that renders one item (it may read fields with {"$item": "field"}).`,
+        elementKey: key,
+        code: "repeat_without_children",
+      });
     }
 
     // 3b. Malformed visible condition. Unrecognized shapes silently evaluate
@@ -254,7 +270,8 @@ export function validateSpec(
     let childSampleAvailable = sampleAvailable;
     let childRepeatDepth = repeatDepth;
 
-    if (element.repeat !== undefined) {
+    const parsedRepeat = parsedRepeats.get(key);
+    if (parsedRepeat?.status === "valid") {
       childRepeatDepth = repeatDepth + 1;
       if (childRepeatDepth > MAX_REPEAT_DEPTH) {
         repeatLimitExceeded = true;
@@ -267,14 +284,12 @@ export function validateSpec(
         return;
       }
 
-      const statePath = resolveRepeatStatePath(
-        element.repeat.statePath,
-        repeatBasePath,
-      );
+      const { statePath: repeatStatePath } = parsedRepeat;
+      const statePath = resolveRepeatStatePath(repeatStatePath, repeatBasePath);
       const displayPath =
-        typeof element.repeat.statePath === "string"
-          ? element.repeat.statePath
-          : JSON.stringify(element.repeat.statePath);
+        typeof repeatStatePath === "string"
+          ? repeatStatePath
+          : JSON.stringify(repeatStatePath);
 
       if (statePath === undefined) {
         issues.push({
@@ -288,7 +303,7 @@ export function validateSpec(
       } else {
         const canCheckSample =
           spec.state !== undefined &&
-          (typeof element.repeat.statePath === "string" || sampleAvailable);
+          (typeof repeatStatePath === "string" || sampleAvailable);
         const value = canCheckSample
           ? getByPath(spec.state, statePath)
           : undefined;
