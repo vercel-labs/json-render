@@ -576,6 +576,44 @@ describe("modals", () => {
     expect(confirmTiny.focused()).toBe("__confirm_accept__/face");
     confirmTiny.session.dispatch({ type: "confirm.cancel" });
   });
+  it("marks the open dialog as a trap and clears it when the dialog closes", () => {
+    const tui = createTestTui({
+      columns: 60,
+      rows: 16,
+      spec: {
+        root: "root",
+        state: { open: false },
+        elements: {
+          root: el("Stack", {}, ["bg", "dialog"]),
+          bg: button("Background"),
+          dialog: el(
+            "Dialog",
+            { open: { $bindState: "/open" }, title: "Trap" },
+            ["inside"],
+          ),
+          inside: button("Inside"),
+        },
+      },
+    });
+    expect(tui.tui.frame.trapIds).toHaveLength(0);
+    expect(tui.focused()).toBe("bg/face");
+    tui.session.setValue("/open", true);
+    expect(tui.tui.frame.trapIds).toHaveLength(1);
+    expect(tui.focused()).toBe("inside/face");
+    tui.press("tab");
+    expect(tui.focused()).toBe("inside/face");
+    expect(
+      tui.agent().act({ steps: [{ ref: "bg", action: "activate", args: [] }] })
+        .ok,
+    ).toBe(false);
+    tui.session.setValue("/open", false);
+    expect(tui.tui.frame.trapIds).toHaveLength(0);
+    expect(tui.focused()).toBe("bg/face");
+    expect(
+      tui.agent().act({ steps: [{ ref: "bg", action: "activate", args: [] }] })
+        .ok,
+    ).toBe(true);
+  });
   it("restores flow focus and cursor when the host closes a dialog", () => {
     const spec: Spec = {
       root: "root",
@@ -1360,6 +1398,32 @@ describe("component sweep", () => {
     expect(malformedScreen).not.toContain("NO_NULL");
     expect(malformedScreen).not.toContain("NO_STATE");
     expect(malformedScreen).not.toContain("NO_REPEAT");
+  });
+});
+describe("agent screens", () => {
+  it("masks a secret control on the agent screen while the app screen keeps it", () => {
+    const tui = createTestTui({
+      columns: 40,
+      rows: 6,
+      spec: {
+        root: "root",
+        elements: {
+          root: el("Stack", {}, ["token"]),
+          token: el("Input", { label: "API token", agent: "secret" }),
+        },
+      },
+    });
+    tui.settle();
+    tui.press("tab");
+    tui.type("sk-live-1234");
+    tui.settle();
+    const appScreen = tui.screen().join("\n");
+    expect(appScreen).toContain("API token");
+    expect(appScreen).toContain("sk-live-1234");
+    const snapshotScreen = createAgent(tui.tui).snapshot().screen.join("\n");
+    expect(snapshotScreen).toContain("API token");
+    expect(snapshotScreen).not.toContain("sk-live-1234");
+    expect(snapshotScreen).toMatch(/#{5,}/);
   });
 });
 describe("streaming and running", () => {

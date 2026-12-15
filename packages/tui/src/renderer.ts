@@ -854,7 +854,7 @@ export function renderSession(
   for (const entry of frame.agents) {
     if (entry.secret) tracker.secretRefs.add(entry.ref);
   }
-  if (frame.traps.length > 0) {
+  if (frame.trapIds.length > 0) {
     if (
       !tracker.hadTrap &&
       frame.focused &&
