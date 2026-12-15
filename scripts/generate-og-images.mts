@@ -56,6 +56,7 @@ function buildMarkup(title: string) {
         width: "100%",
         height: "100%",
         display: "flex",
+        boxSizing: "border-box",
         flexDirection: "column",
         backgroundColor: "black",
         padding: "60px 80px",

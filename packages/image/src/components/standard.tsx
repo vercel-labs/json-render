@@ -45,6 +45,7 @@ function FrameComponent({
     <div
       style={cleanStyle({
         display: p.display ?? "flex",
+        boxSizing: "border-box",
         flexDirection: p.flexDirection ?? "column",
         width: p.width,
         height: p.height,
@@ -73,6 +74,7 @@ function BoxComponent({
     <div
       style={cleanStyle({
         display: "flex",
+        boxSizing: "border-box",
         flexDirection: p.flexDirection ?? "column",
         padding: p.padding,
         paddingTop: p.paddingTop,
