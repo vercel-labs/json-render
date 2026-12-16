@@ -1,4 +1,8 @@
-import { defineSchema, type PromptContext } from "@json-render/core";
+import {
+  defineSchema,
+  type InferSpec,
+  type PromptContext,
+} from "@json-render/core";
 import type { z } from "zod";
 
 /**
@@ -313,8 +317,7 @@ export type RemotionSchema = typeof schema;
 /**
  * Infer the spec type from a catalog
  */
-export type RemotionSpec<TCatalog> = typeof schema extends {
-  createCatalog: (catalog: TCatalog) => { _specType: infer S };
-}
-  ? S
-  : never;
+export type RemotionSpec<TCatalog> = InferSpec<
+  typeof schema.definition,
+  TCatalog
+>;

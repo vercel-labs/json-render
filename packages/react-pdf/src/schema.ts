@@ -1,4 +1,4 @@
-import { defineSchema } from "@json-render/core";
+import { defineSchema, type InferSpec } from "@json-render/core";
 
 /**
  * The schema for @json-render/react-pdf
@@ -53,8 +53,7 @@ export const schema = defineSchema(
 
 export type ReactPdfSchema = typeof schema;
 
-export type ReactPdfSpec<TCatalog> = typeof schema extends {
-  createCatalog: (catalog: TCatalog) => { _specType: infer S };
-}
-  ? S
-  : never;
+export type ReactPdfSpec<TCatalog> = InferSpec<
+  typeof schema.definition,
+  TCatalog
+>;

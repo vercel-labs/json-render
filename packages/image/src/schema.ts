@@ -1,4 +1,4 @@
-import { defineSchema } from "@json-render/core";
+import { defineSchema, type InferSpec } from "@json-render/core";
 
 /**
  * The schema for @json-render/image
@@ -50,8 +50,4 @@ export const schema = defineSchema(
 
 export type ImageSchema = typeof schema;
 
-export type ImageSpec<TCatalog> = typeof schema extends {
-  createCatalog: (catalog: TCatalog) => { _specType: infer S };
-}
-  ? S
-  : never;
+export type ImageSpec<TCatalog> = InferSpec<typeof schema.definition, TCatalog>;

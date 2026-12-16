@@ -1,4 +1,4 @@
-import { defineSchema } from "@json-render/core";
+import { defineSchema, type InferSpec } from "@json-render/core";
 
 /**
  * The schema for @json-render/solid
@@ -107,11 +107,7 @@ export type SolidSchema = typeof schema;
 /**
  * Infer the spec type from a catalog
  */
-export type SolidSpec<TCatalog> = typeof schema extends {
-  createCatalog: (catalog: TCatalog) => { _specType: infer S };
-}
-  ? S
-  : never;
+export type SolidSpec<TCatalog> = InferSpec<typeof schema.definition, TCatalog>;
 
 // Backward compatibility aliases
 /** @deprecated Use `schema` instead */

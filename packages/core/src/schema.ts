@@ -36,11 +36,11 @@ export interface SchemaBuilder {
   /** Placeholder for user-provided Zod schema */
   zod(): SchemaType<"zod">;
   /** Reference to catalog key (e.g., 'catalog.components') */
-  ref(path: string): SchemaType<"ref", string>;
+  ref<Path extends string>(path: Path): SchemaType<"ref", Path>;
   /** Props from referenced catalog entry */
-  propsOf(path: string): SchemaType<"propsOf", string>;
+  propsOf<Path extends string>(path: Path): SchemaType<"propsOf", Path>;
   /** Event bindings for the events declared by referenced catalog entries */
-  eventsOf(path: string): SchemaType<"eventsOf", string>;
+  eventsOf<Path extends string>(path: Path): SchemaType<"eventsOf", Path>;
   /** Map of named entries with shared shape */
   map<T extends Record<string, SchemaType>>(
     entryShape: T,
@@ -112,11 +112,11 @@ export interface Catalog<
   validate(
     spec: unknown,
     options?: ValidateOptions,
-  ): SpecValidationResult<InferSpec<TDef, TCatalog>>;
+  ): SpecValidationResult<InferSpec<TDef>>;
   /** Get the Zod schema for the spec */
-  zodSchema(): z.ZodType<InferSpec<TDef, TCatalog>>;
+  zodSchema(): z.ZodType<InferSpec<TDef>>;
   /** Type helper for the spec type */
-  readonly _specType: InferSpec<TDef, TCatalog>;
+  readonly _specType: InferSpec<TDef>;
 }
 
 /**
@@ -381,7 +381,14 @@ type InferMapEntryField<T> =
               : unknown;
 
 // Spec inference (simplified - will be expanded)
-export type InferSpec<TDef extends SchemaDefinition, TCatalog> = TDef extends {
+/**
+ * Infer the spec type from a schema definition. Passing the catalog data keeps
+ * the literal component and action keys in `ref` and `propsOf` fields.
+ */
+export type InferSpec<
+  TDef extends SchemaDefinition,
+  TCatalog = unknown,
+> = TDef extends {
   spec: SchemaType<"object", infer Shape>;
 }
   ? InferSpecObject<Shape, TCatalog>
@@ -420,23 +427,37 @@ type InferSpecField<T, TCatalog> =
                       ? any
                       : unknown;
 
-type InferRefType<Path, TCatalog> = Path extends "catalog.components"
-  ? TCatalog extends { components: infer C }
-    ? keyof C
+/**
+ * Keys a catalog reference accepts: the literal catalog keys, or `string` when
+ * the referenced section is empty or keyed by an index signature.
+ */
+export type CatalogReferenceKeys<T> = string extends keyof T
+  ? string
+  : [keyof T] extends [never]
+    ? string
+    : `${Extract<keyof T, string | number>}`;
+
+type InferRefType<Path, TCatalog> = Path extends `catalog.${infer Key}`
+  ? Key extends keyof TCatalog
+    ? CatalogReferenceKeys<TCatalog[Key]>
     : string
-  : Path extends "catalog.actions"
-    ? TCatalog extends { actions: infer A }
-      ? keyof A
-      : string
-    : string;
+  : string;
 
 type InferPropsOfType<Path, TCatalog> = Path extends "catalog.components"
   ? TCatalog extends { components: infer C }
-    ? C extends Record<string, { props: z.ZodType<infer P> }>
-      ? P
-      : Record<string, unknown>
+    ? InferComponentPropsUnion<C>
     : Record<string, unknown>
   : Record<string, unknown>;
+
+type InferComponentPropsUnion<C> = string extends keyof C
+  ? Record<string, unknown>
+  : [keyof C] extends [never]
+    ? Record<string, unknown>
+    : {
+        [K in keyof C]: C[K] extends { props: infer P extends z.ZodType }
+          ? z.output<P>
+          : Record<string, unknown>;
+      }[keyof C];
 
 /**
  * Create the schema builder
@@ -525,7 +546,7 @@ function createCatalogFromSchema<TDef extends SchemaDefinition, TCatalog>(
     validate(
       spec: unknown,
       options?: ValidateOptions,
-    ): SpecValidationResult<InferSpec<TDef, TCatalog>> {
+    ): SpecValidationResult<InferSpec<TDef>> {
       const activeSchema = options?.directives?.length
         ? buildZodSchemaFromDefinition(
             schema.definition,
@@ -538,17 +559,17 @@ function createCatalogFromSchema<TDef extends SchemaDefinition, TCatalog>(
       if (result.success) {
         return {
           success: true,
-          data: result.data as InferSpec<TDef, TCatalog>,
+          data: result.data as InferSpec<TDef>,
         };
       }
       return { success: false, error: result.error };
     },
 
-    zodSchema(): z.ZodType<InferSpec<TDef, TCatalog>> {
-      return zodSchema as z.ZodType<InferSpec<TDef, TCatalog>>;
+    zodSchema(): z.ZodType<InferSpec<TDef>> {
+      return zodSchema as z.ZodType<InferSpec<TDef>>;
     },
 
-    get _specType(): InferSpec<TDef, TCatalog> {
+    get _specType(): InferSpec<TDef> {
       throw new Error("_specType is only for type inference");
     },
   };
@@ -1882,8 +1903,10 @@ function generateExampleValue(schema: z.ZodType): unknown {
     case "boolean":
       return true;
     case "ZodLiteral":
-    case "literal":
-      return def.value;
+    case "literal": {
+      const litValues = def.values as unknown[] | undefined;
+      return litValues?.[0] ?? def.value;
+    }
     case "ZodEnum":
     case "enum": {
       if (Array.isArray(def.values) && def.values.length > 0)

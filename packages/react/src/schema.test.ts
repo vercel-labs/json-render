@@ -3,9 +3,9 @@ import {
   defineDirective,
   defineSchema,
 } from "@json-render/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import { z, ZodError } from "zod";
-import { schema } from "./schema";
+import { schema, type ReactSpec } from "./schema";
 
 const catalog = defineCatalog(schema, {
   components: {
@@ -477,5 +477,18 @@ describe("React catalog runtime state", () => {
     // Only the real `root` and `state` issues remain: the registered `$format`
     // directive prop is not re-parsed as a plain prop.
     expect(issuePaths(validated.error!.issues)).toEqual([["root"], ["state"]]);
+  });
+
+  it("infers element type, props, and optional state", () => {
+    type Spec = ReactSpec<typeof catalog.data>;
+    type Element = Spec["elements"][string];
+
+    expectTypeOf<Element["type"]>().toEqualTypeOf<"Button" | "Field">();
+    expectTypeOf<Element["props"]>().toEqualTypeOf<
+      { label: string } | { value: string }
+    >();
+    expectTypeOf<Spec["state"]>().toEqualTypeOf<
+      Record<string, unknown> | undefined
+    >();
   });
 });

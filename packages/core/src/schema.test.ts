@@ -1,7 +1,7 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, expectTypeOf } from "vitest";
 import { z } from "zod";
 import { defineSchema, defineCatalog } from "./schema";
-import type { PromptSection } from "./schema";
+import type { CatalogReferenceKeys, InferSpec, PromptSection } from "./schema";
 import { defineDirective } from "./directives";
 import type { Spec } from "./types";
 
@@ -476,6 +476,25 @@ describe("catalog.prompt", () => {
     expect(prompt).toContain('"count":0');
     expect(prompt).toContain('"active":true');
     expect(prompt).toContain('"variant":"primary"');
+  });
+
+  it("generates literal example props on Zod 4", () => {
+    const catalog = defineCatalog(testSchema, {
+      components: {
+        Badge: {
+          props: z.object({
+            variant: z.literal("primary"),
+            level: z.literal(42),
+          }),
+          description: "",
+          slots: [],
+        },
+      },
+      actions: {},
+    });
+    const prompt = catalog.prompt();
+    expect(prompt).toContain('"variant":"primary"');
+    expect(prompt).toContain('"level":42');
   });
 
   it("uses explicit example over Zod-generated values", () => {
@@ -2108,5 +2127,59 @@ describe("catalog.zodSchema", () => {
     const zodSchema = catalog.zodSchema();
     const result = zodSchema.safeParse({ root: 42 });
     expect(result.success).toBe(false);
+  });
+});
+
+describe("InferSpec", () => {
+  const catalog = defineCatalog(testSchema, {
+    components: {
+      Card: {
+        props: z.object({ title: z.string() }),
+        description: "",
+        slots: [],
+      },
+      Button: {
+        props: z.object({ label: z.string() }),
+        description: "",
+        slots: [],
+      },
+    },
+    actions: { go: { description: "Go" } },
+  });
+
+  it("keeps catalog component and action keys", () => {
+    type Spec = InferSpec<typeof testSchema.definition, typeof catalog.data>;
+    type Element = Spec["elements"][string];
+
+    expectTypeOf<Element["type"]>().toEqualTypeOf<"Card" | "Button">();
+    expectTypeOf<Element["props"]>().toEqualTypeOf<
+      { title: string } | { label: string }
+    >();
+    expectTypeOf<
+      CatalogReferenceKeys<typeof catalog.data.actions>
+    >().toEqualTypeOf<"go">();
+  });
+
+  it("falls back to open types for empty and index-signature catalogs", () => {
+    type EmptySpec = InferSpec<
+      typeof testSchema.definition,
+      { components: {}; actions: {} }
+    >;
+    type EmptyElement = EmptySpec["elements"][string];
+    type EmptyProps = EmptyElement["props"];
+    expectTypeOf<EmptyElement["type"]>().toEqualTypeOf<string>();
+    expectTypeOf<EmptyProps>().toEqualTypeOf<Record<string, unknown>>();
+
+    type WideSpec = InferSpec<
+      typeof testSchema.definition,
+      {
+        components: Record<string, { props: z.ZodType<{ title: string }> }>;
+        actions: Record<string, { description: string }>;
+      }
+    >;
+    type WideElement = WideSpec["elements"][string];
+    type WideProps = WideElement["props"];
+    expectTypeOf<WideElement["type"]>().toEqualTypeOf<string>();
+    expectTypeOf<WideProps>().toEqualTypeOf<Record<string, unknown>>();
   });
 });
