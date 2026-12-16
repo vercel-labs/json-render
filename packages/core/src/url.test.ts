@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { isSafeUrl, sanitizeUrl, SAFE_URL_SCHEMES } from "./url";
+import {
+  decodeEntities,
+  isSafeUrl,
+  sanitizeTerminalUrl,
+  sanitizeUrl,
+  SAFE_URL_SCHEMES,
+} from "./url";
 
 describe("sanitizeUrl", () => {
   it("keeps the default safe schemes", () => {
@@ -132,5 +138,53 @@ describe("sanitizeUrl", () => {
     expect(isSafeUrl("sms:+15551234", { additionalSchemes: ["sms"] })).toBe(
       true,
     );
+  });
+});
+
+describe("decodeEntities", () => {
+  it("decodes character references once", () => {
+    expect(decodeEntities("&#106;avascript&colon;")).toBe("javascript:");
+    expect(decodeEntities("&Tab;x&NewLine;")).toBe("\tx\n");
+    expect(decodeEntities("&amp;#106;")).toBe("&#106;");
+  });
+
+  it("leaves unknown and inherited object keys alone", () => {
+    expect(decodeEntities("&nope;")).toBe("&nope;");
+    expect(decodeEntities("&constructor;")).toBe("&constructor;");
+    expect(decodeEntities("&toString;")).toBe("&toString;");
+    expect(decodeEntities("&hasOwnProperty;")).toBe("&hasOwnProperty;");
+  });
+});
+
+describe("sanitizeTerminalUrl", () => {
+  it("keeps safe and relative URLs", () => {
+    expect(sanitizeTerminalUrl("https://example.com/a?b=c#d")).toBe(
+      "https://example.com/a?b=c#d",
+    );
+    expect(sanitizeTerminalUrl("  /path  ")).toBe("/path");
+    expect(
+      sanitizeTerminalUrl("sms:+15551234", { additionalSchemes: ["sms"] }),
+    ).toBe("sms:+15551234");
+  });
+
+  it("strips control characters a terminal would interpret", () => {
+    expect(sanitizeTerminalUrl("https://example.com/\u001b]0;pwned\u0007")).toBe(
+      "https://example.com/]0;pwned",
+    );
+    expect(sanitizeTerminalUrl("https://example.com/\u009b2J\r\n")).toBe(
+      "https://example.com/2J",
+    );
+  });
+
+  it("rejects unsafe schemes", () => {
+    expect(sanitizeTerminalUrl("javascript:alert(1)")).toBeUndefined();
+    expect(sanitizeTerminalUrl(" JaVaScRiPt:alert(1)")).toBeUndefined();
+    expect(
+      sanitizeTerminalUrl("data:text/html,<script>alert(1)</script>"),
+    ).toBeUndefined();
+  });
+
+  it("rejects a value that is only control characters", () => {
+    expect(sanitizeTerminalUrl("\u0000\u001b\u009f")).toBeUndefined();
   });
 });
