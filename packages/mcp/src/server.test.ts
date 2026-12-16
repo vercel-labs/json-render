@@ -359,6 +359,75 @@ describe("@json-render/mcp server", () => {
     }
   });
 
+  it("reports actionable validation errors", async () => {
+    const { call, close } = await connect(
+      defineCatalog(reactSchema, {
+        components: shadcnComponentDefinitions,
+        actions: {},
+      }),
+    );
+    const cases: [Record<string, unknown>, string[]][] = [
+      [one("Button", {}), ["props.label", "expected string"]],
+      [
+        one("Card", { maxWidth: "xl" }),
+        ["props.maxWidth", '"sm"|"md"|"lg"|"full"'],
+      ],
+      [
+        one(
+          "Button",
+          { label: "Go" },
+          { on: { press: { action: "exorcise" } } },
+        ),
+        ["on.press.action", '"exorcise"', "Available actions:", "setState"],
+      ],
+      [
+        one(
+          "Button",
+          { label: "Go" },
+          { on: { press: { action: "setState" } } },
+        ),
+        ["on.press.params", "expected object"],
+      ],
+      [
+        one("Ghost", {}),
+        ["elements.a.type", '"Ghost"', "Available components:"],
+      ],
+      [
+        one("Button", { label: { $state: 123 } }),
+        ["props.label.$state", "expected string"],
+      ],
+      [
+        one("Tabs", { tabs: [{ label: 42, value: "x" }] }),
+        ["props.tabs.0.label", "expected string"],
+      ],
+      [
+        one(
+          "Button",
+          { label: "Go" },
+          { visible: { $state: "/a", $item: "b" } },
+        ),
+        ["Unrecognized key"],
+      ],
+      [
+        one("Button", { label: { foo: "bar" } }),
+        ["props.label", "expected string", "received object"],
+      ],
+      [
+        one("Button", { label: { $bogus: "/x" } }),
+        ["Unrecognized key", '"$bogus"'],
+      ],
+    ];
+    try {
+      for (const [spec, expected] of cases) {
+        const result = await call(spec);
+        expect(result.isError).toBe(true);
+        for (const part of expected) expect(result.text).toContain(part);
+      }
+    } finally {
+      await close();
+    }
+  });
+
   it("omits nullable props while keeping defaults and refinements", async () => {
     const { client, call, close } = await connect(
       defineCatalog(reactSchema, {

@@ -274,7 +274,7 @@ describe("@json-render/mcp image tool", () => {
         },
       });
       expect(badType.isError).toBe(true);
-      expect(badType.text.length).toBeGreaterThan(0);
+      expect(badType.text).toContain("expected number");
     } finally {
       await close();
     }
