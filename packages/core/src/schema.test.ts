@@ -2109,4 +2109,30 @@ describe("catalog.zodSchema", () => {
     const result = zodSchema.safeParse({ root: 42 });
     expect(result.success).toBe(false);
   });
+
+  it("derives the inline format example from filtered components", () => {
+    const catalog = defineCatalog(testSchema, {
+      components: {
+        Card: {
+          props: z.object({ title: z.string() }),
+          description: "Card container",
+          slots: [],
+        },
+        Badge: {
+          props: z.object({ label: z.string() }),
+          description: "Status badge",
+          slots: [],
+        },
+      },
+      actions: {},
+    });
+
+    const prompt = catalog.prompt({
+      mode: "inline",
+      components: { exclude: ["Card"] },
+    });
+
+    expect(prompt).toContain('"type":"Badge"');
+    expect(prompt).not.toContain('"type":"Card"');
+  });
 });
