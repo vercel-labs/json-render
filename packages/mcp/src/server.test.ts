@@ -619,6 +619,30 @@ describe("@json-render/mcp createMcpApp modes", () => {
     }
   });
 
+  it("marks render-ui and render-image as read-only", async () => {
+    const app = await connectApp({
+      name: "test",
+      version: "0.0.0",
+      mode: {
+        kind: "ui+image",
+        catalog: reproCatalog,
+        html: "<p>view</p>",
+        image: { fonts: await loadImageFonts() },
+      },
+    });
+    try {
+      const { tools } = await app.client.listTools();
+      expect(
+        tools.map((tool) => [tool.name, tool.annotations?.readOnlyHint]).sort(),
+      ).toEqual([
+        ["render-image", true],
+        ["render-ui", true],
+      ]);
+    } finally {
+      await app.close();
+    }
+  });
+
   it("registers only render-image for image", async () => {
     const app = await connectApp({
       name: "test",

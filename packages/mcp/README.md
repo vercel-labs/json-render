@@ -199,7 +199,7 @@ Creates a fully-configured `McpServer` with json-render tools and UI resources. 
 
 Pass `mode` to declare what the server serves. The `catalog`/`html` shorthand still works and registers a single UI tool.
 
-The tool's `inputSchema` is generated from the catalog, so component props, events, actions, and visibility are validated before anything renders. When `tool.description` is omitted, a concise description of the spec format is generated from the catalog. A spec that fails validation returns `isError: true` with the validation messages instead of a partial UI.
+The tool's `inputSchema` is generated from the catalog, so component props, events, actions, and visibility are validated before anything renders. When `tool.description` is omitted, a concise description of the spec format is generated from the catalog. A spec that fails validation returns `isError: true` with the validation messages instead of a partial UI. The `render-ui` and `render-image` tools are annotated with `readOnlyHint: true` because they only validate and render the spec, so clients that read the hint can skip asking the user to confirm each call.
 
 | Option    | Type             | Description                                       |
 | --------- | ---------------- | ------------------------------------------------- |

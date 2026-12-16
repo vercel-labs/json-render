@@ -91,6 +91,7 @@ export async function registerJsonRenderTool(
     name,
     {
       title,
+      annotations: { readOnlyHint: true },
       description: description ?? compiled.description,
       inputSchema: z.object({ spec: compiled.built.schema }),
       _meta: { ui: { resourceUri } },
