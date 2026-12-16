@@ -2135,4 +2135,76 @@ describe("catalog.zodSchema", () => {
     expect(prompt).toContain('"type":"Badge"');
     expect(prompt).not.toContain('"type":"Card"');
   });
+
+  it("populates params for built-in setState watchers and omits unknown built-in examples", () => {
+    const withSetState = defineSchema(
+      (s) => ({
+        spec: s.object({
+          root: s.string(),
+          elements: s.record(
+            s.object({
+              type: s.ref("catalog.components"),
+              props: s.propsOf("catalog.components"),
+              children: s.array(s.string()),
+            }),
+          ),
+        }),
+        catalog: s.object({
+          components: s.map({
+            props: s.zod(),
+            description: s.string(),
+            slots: s.array(s.string()),
+          }),
+          actions: s.map({ description: s.string() }),
+        }),
+      }),
+      {
+        builtInActions: [{ name: "setState", description: "Update state" }],
+      },
+    );
+    const setStateCatalog = defineCatalog(withSetState, {
+      components: {
+        Probe: { props: z.object({ label: z.string() }), description: "Probe", slots: [] },
+      },
+      actions: {},
+    });
+    expect(setStateCatalog.prompt()).toContain(
+      '"watch":{"/filter":{"action":"setState","params":{"statePath":"/selected","value":"example"}}}',
+    );
+
+    const withOpaqueBuiltIn = defineSchema(
+      (s) => ({
+        spec: s.object({
+          root: s.string(),
+          elements: s.record(
+            s.object({
+              type: s.ref("catalog.components"),
+              props: s.propsOf("catalog.components"),
+              children: s.array(s.string()),
+            }),
+          ),
+        }),
+        catalog: s.object({
+          components: s.map({
+            props: s.zod(),
+            description: s.string(),
+            slots: s.array(s.string()),
+          }),
+          actions: s.map({ description: s.string() }),
+        }),
+      }),
+      {
+        builtInActions: [{ name: "customBuiltIn", description: "Opaque built-in" }],
+      },
+    );
+    const opaqueCatalog = defineCatalog(withOpaqueBuiltIn, {
+      components: {
+        Probe: { props: z.object({ label: z.string() }), description: "Probe", slots: [] },
+      },
+      actions: {},
+    });
+    const opaquePrompt = opaqueCatalog.prompt();
+    expect(opaquePrompt).toContain("STATE WATCHERS:");
+    expect(opaquePrompt).not.toContain('"action":"customBuiltIn"');
+  });
 });
