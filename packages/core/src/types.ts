@@ -511,10 +511,11 @@ const VALID_PATCH_OPS: ReadonlySet<string> = new Set<PatchOp>([
 
 /**
  * Whether a parsed value is a patch that can be applied: a plain object with a
- * known `op` and a string `path`, plus a string `from` for `move` and `copy`.
+ * known `op` and a string `path`, a string `from` for `move` and `copy`, and an
+ * own `value` for `add`, `replace` and `test`.
  *
  * Anything else is rejected instead of reaching a path helper with a
- * non-string path.
+ * non-string path, or writing a value nobody supplied.
  */
 function isValidSpecPatch(value: unknown): value is SpecStreamLine {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -528,7 +529,40 @@ function isValidSpecPatch(value: unknown): value is SpecStreamLine {
   if (patch.op === "move" || patch.op === "copy") {
     return typeof patch.from === "string";
   }
+  if (patch.op === "add" || patch.op === "replace" || patch.op === "test") {
+    return Object.hasOwn(patch, "value");
+  }
   return true;
+}
+
+/**
+ * Whether a parsed value was clearly meant to be a patch, even though it failed
+ * {@link isValidSpecPatch}: it names a known operation, or it carries both an
+ * `op` and a `path`. JSON such as `{"op":"AND","operands":[...]}` is not.
+ */
+function isPatchShaped(value: unknown): boolean {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const candidate = value as Record<string, unknown>;
+  if (typeof candidate.op === "string" && VALID_PATCH_OPS.has(candidate.op)) {
+    return true;
+  }
+  return "op" in candidate && "path" in candidate;
+}
+
+const PATCH_OP_FIELD = /"op"\s*:/;
+const PATCH_PATH_FIELD = /"path"\s*:/;
+const KNOWN_PATCH_OP_FIELD =
+  /"op"\s*:\s*"(?:add|replace|remove|move|copy|test)"/;
+
+/**
+ * Whether text that does not parse was clearly meant to be a patch: it names a
+ * known operation, or it carries both an `op` and a `path` field.
+ */
+function isBrokenPatchShaped(trimmed: string): boolean {
+  if (KNOWN_PATCH_OP_FIELD.test(trimmed)) return true;
+  return PATCH_OP_FIELD.test(trimmed) && PATCH_PATH_FIELD.test(trimmed);
 }
 
 /**
@@ -583,7 +617,7 @@ export function classifySpecStreamLine(
   try {
     parsed = JSON.parse(trimmed);
   } catch (error) {
-    if (inFence || /"op"\s*:/.test(trimmed)) {
+    if (inFence || isBrokenPatchShaped(trimmed)) {
       return {
         kind: "invalid_patch",
         line,
@@ -597,10 +631,7 @@ export function classifySpecStreamLine(
   if (isValidSpecPatch(parsed)) {
     return { kind: "patch", line, patch: parsed };
   }
-  if (inFence) {
-    return { kind: "invalid_patch", line, reason: "Invalid patch object" };
-  }
-  if (typeof parsed === "object" && parsed !== null && "op" in parsed) {
+  if (inFence || isPatchShaped(parsed)) {
     return { kind: "invalid_patch", line, reason: "Invalid patch object" };
   }
   return { kind: "prose", line };
@@ -621,11 +652,31 @@ export function parseSpecStreamLine(line: string): SpecStreamLine | null {
 }
 
 /**
+ * Put a moved value back at its source path after a move that failed half way.
+ *
+ * Returns false when the restore itself fails; the caller rethrows the original
+ * failure either way.
+ */
+function restoreMovedValue(
+  obj: Record<string, unknown>,
+  path: string,
+  value: unknown,
+): boolean {
+  try {
+    addByPath(obj, path, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Apply a single RFC 6902 JSON Patch operation to an object.
  * Mutates the object in place.
  *
  * Supports all six RFC 6902 operations: add, remove, replace, move, copy, test.
  * A patch that is not a valid operation is ignored, so the object is unchanged.
+ * A move that cannot reach its destination leaves the source in place.
  *
  * @throws {Error} If a "test" operation fails (value mismatch).
  */
@@ -647,10 +698,17 @@ export function applySpecStreamPatch<T extends Record<string, unknown>>(
       removeByPath(obj, patch.path);
       break;
     case "move": {
-      if (!patch.from) break;
-      const moveValue = getByPath(obj, patch.from);
-      removeByPath(obj, patch.from);
-      addByPath(obj, patch.path, moveValue);
+      const from = patch.from;
+      if (!from) break;
+      const moveValue = getByPath(obj, from);
+      const hadSource = moveValue !== undefined;
+      removeByPath(obj, from);
+      try {
+        addByPath(obj, patch.path, moveValue);
+      } catch (error) {
+        if (hadSource) restoreMovedValue(obj, from, moveValue);
+        throw error;
+      }
       break;
     }
     case "copy": {
