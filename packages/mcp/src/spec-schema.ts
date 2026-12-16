@@ -271,7 +271,17 @@ export function buildMcpSpecSchema(catalog: Catalog): BuiltCatalogSpecSchema {
 
   const cache = new Map<z.ZodType, z.ZodType>();
   const transformShape = (shape: Record<string, z.ZodType>) =>
-    Object.fromEntries(Object.entries(shape).map(([k, f]) => [k, dynamic(f)]));
+    Object.fromEntries(
+      Object.entries(shape).map(([k, f]) => {
+        const schema = dynamic(f);
+        return [
+          k,
+          f.def.type === "nullable" && !f._zod.optin
+            ? schema.prefault(null)
+            : schema,
+        ];
+      }),
+    );
 
   const dynamic = (value: z.ZodType): z.ZodType => {
     const cached = cache.get(value);
