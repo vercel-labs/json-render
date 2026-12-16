@@ -3,7 +3,6 @@ import satori from "satori";
 import type { Spec } from "@json-render/core";
 import { renderToSvg } from "./render";
 
-// Do not send an over-budget tree to the layout engine if a guard regresses.
 vi.mock("satori", () => ({ default: vi.fn(async () => "<svg />") }));
 
 describe("repeat budgets", () => {
@@ -44,7 +43,6 @@ describe("repeat budgets", () => {
         },
       };
 
-      // The expanded tree fits the MCP tool's 2,000-node limit.
       await expect(renderToSvg(spec, { maxNodes: 2000 })).rejects.toThrow(
         /character budget/,
       );
@@ -111,6 +109,108 @@ describe("repeat budgets", () => {
     await expect(renderToSvg(spec, { maxNodes: 2000 })).rejects.toThrow(
       /entry budget/,
     );
+    expect(satori).not.toHaveBeenCalled();
+  });
+
+  it("fits a repeated element right inside the text budget", async () => {
+    const spec: Spec = {
+      root: "frame",
+      state: {
+        text: "x".repeat(1_000_000),
+        items: Array(8).fill(null),
+      },
+      elements: {
+        frame: {
+          type: "Frame",
+          props: { width: 400, height: 200 },
+          children: ["text"],
+        },
+        text: {
+          type: "Text",
+          props: { text: { $state: "/text" } },
+          repeat: { statePath: "/items" },
+          children: [],
+        },
+      },
+    };
+
+    await expect(renderToSvg(spec)).resolves.toBe("<svg />");
+    expect(satori).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back to item indexes when repeat keys are not primitives", async () => {
+    const spec: Spec = {
+      root: "frame",
+      state: {
+        items: [
+          {
+            id: {
+              toString() {
+                throw new Error("repeat key was coerced");
+              },
+            },
+          },
+          { id: ["a", "b"] },
+        ],
+      },
+      elements: {
+        frame: {
+          type: "Frame",
+          props: { width: 400, height: 200 },
+          children: ["box"],
+        },
+        box: {
+          type: "Box",
+          props: {},
+          repeat: { statePath: "/items", key: "id" },
+          children: [],
+        },
+      },
+    };
+
+    await renderToSvg(spec);
+    const tree = vi.mocked(satori).mock.calls[0]?.[0];
+    const keys: string[] = [];
+    const collectKeys = (node: unknown) => {
+      if (node === null || typeof node !== "object") return;
+      const element = node as {
+        key?: string | null;
+        props?: { children?: unknown };
+      };
+      if (element.key != null) keys.push(element.key);
+      const children = element.props?.children;
+      for (const child of Array.isArray(children) ? children : [children]) {
+        collectKeys(child);
+      }
+    };
+    collectKeys(tree);
+
+    expect(keys).toEqual(["frame", "0", "1"]);
+  });
+
+  it("charges huge string repeat keys against the shared text budget", async () => {
+    const id = "k".repeat(1024 * 1024);
+    const spec: Spec = {
+      root: "frame",
+      state: {
+        items: Array.from({ length: 8 }, () => ({ id })),
+      },
+      elements: {
+        frame: {
+          type: "Frame",
+          props: { width: 400, height: 200 },
+          children: ["box"],
+        },
+        box: {
+          type: "Box",
+          props: {},
+          repeat: { statePath: "/items", key: "id" },
+          children: [],
+        },
+      },
+    };
+
+    await expect(renderToSvg(spec)).rejects.toThrow(/character budget/);
     expect(satori).not.toHaveBeenCalled();
   });
 });
