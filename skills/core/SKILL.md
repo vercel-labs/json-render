@@ -190,11 +190,14 @@ import { validateSpec, autoFixSpec } from "@json-render/core";
 const { valid, issues } = validateSpec(spec);
 // issues include: missing_child, invalid_visible (malformed conditions),
 // repeat_without_children, invalid_repeat, repeat_item_outside_scope,
-// repeat_state_mismatch
+// repeat_state_mismatch, and element fields placed inside props
+// (visible_in_props, on_in_props, repeat_in_props, watch_in_props,
+// children_in_props, action_in_props, actionParams_in_props, state_in_props)
 
 const { spec: fixed, fixDetails } = autoFixSpec(spec);
 // fixDetails entries are { message, lossy }. Lossless fixes relocate
-// misplaced fields; lossy fixes prune dangling children references.
+// visible/on/repeat/watch out of props when not already set on the element.
+// Lossy fixes prune dangling children references.
 // In a repair loop, withhold lossy fixes until retries are exhausted:
 const attempt = autoFixSpec(spec, { lossy: retriesExhausted });
 ```

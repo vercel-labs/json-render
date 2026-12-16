@@ -42,7 +42,11 @@ export interface SpecIssue {
     | "empty_spec"
     | "on_in_props"
     | "repeat_in_props"
-    | "watch_in_props";
+    | "watch_in_props"
+    | "children_in_props"
+    | "action_in_props"
+    | "actionParams_in_props"
+    | "state_in_props";
 }
 
 /**
@@ -67,13 +71,113 @@ export interface ValidateSpecOptions {
 }
 
 /**
+ * Element fields that belong on the element, not inside `props`, along with
+ * how `autoFixSpec` relocates them.
+ */
+type MisplacedElementField =
+  | {
+      repair: "element";
+      prop: "visible" | "on" | "repeat" | "watch";
+      code: SpecIssue["code"];
+      severity: "error";
+    }
+  | {
+      repair: "report";
+      prop: "children" | "action" | "actionParams" | "state";
+      code: SpecIssue["code"];
+      severity: "warning";
+    };
+
+const MISPLACED_ELEMENT_FIELDS: MisplacedElementField[] = [
+  {
+    repair: "element",
+    prop: "visible",
+    code: "visible_in_props",
+    severity: "error",
+  },
+  { repair: "element", prop: "on", code: "on_in_props", severity: "error" },
+  {
+    repair: "element",
+    prop: "repeat",
+    code: "repeat_in_props",
+    severity: "error",
+  },
+  {
+    repair: "element",
+    prop: "watch",
+    code: "watch_in_props",
+    severity: "error",
+  },
+  {
+    repair: "report",
+    prop: "children",
+    code: "children_in_props",
+    severity: "warning",
+  },
+  {
+    repair: "report",
+    prop: "action",
+    code: "action_in_props",
+    severity: "warning",
+  },
+  {
+    repair: "report",
+    prop: "actionParams",
+    code: "actionParams_in_props",
+    severity: "warning",
+  },
+  {
+    repair: "report",
+    prop: "state",
+    code: "state_in_props",
+    severity: "warning",
+  },
+];
+
+const misplacedFieldHint = (field: MisplacedElementField) => {
+  if (field.prop === "action" || field.prop === "actionParams")
+    return 'If this is an event handler rather than a component prop, use the "on" field instead: { "on": { "press": { "action": "...", "params": {...} } } }';
+  if (field.prop === "state")
+    return 'If this is spec state rather than a component prop, put it at spec.state or reference it with { "$state": "/path" } or { "$bindState": "/path" }.';
+  if (field.prop === "children")
+    return 'If these are child element keys rather than a component prop, put "children" at the top level of the element.';
+  return "It should be a top-level field on the element (sibling of type/props/children).";
+};
+
+const isElementKeyList = (
+  value: unknown,
+  elements: Record<string, UIElement>,
+): value is string[] =>
+  Array.isArray(value) &&
+  value.length > 0 &&
+  value.every((child) => typeof child === "string" && child in elements);
+
+const moveToElementField = (
+  element: UIElement,
+  prop: "visible" | "on" | "repeat" | "watch",
+  value: unknown,
+): UIElement => {
+  switch (prop) {
+    case "visible":
+      return { ...element, visible: value as UIElement["visible"] };
+    case "on":
+      return { ...element, on: value as UIElement["on"] };
+    case "repeat":
+      return { ...element, repeat: value as UIElement["repeat"] };
+    case "watch":
+      return { ...element, watch: value as UIElement["watch"] };
+  }
+};
+
+/**
  * Validate a spec for structural integrity.
  *
  * Checks for common AI-generation errors:
  * - Missing or empty root
  * - Root element not found in elements map
  * - Children referencing non-existent elements
- * - `visible` placed inside `props` instead of on the element
+ * - Element fields (`visible`, `on`, `repeat`, `watch`, `children`) placed
+ *   inside `props` instead of on the element
  * - Orphaned elements (optional)
  *
  * @example
@@ -190,45 +294,24 @@ export function validateSpec(
       });
     }
 
-    // 3b. `visible` inside props
     const props = element.props as Record<string, unknown> | undefined;
-    if (props && "visible" in props && props.visible !== undefined) {
-      issues.push({
-        severity: "error",
-        message: `Element "${key}" has "visible" inside "props". It should be a top-level field on the element (sibling of type/props/children).`,
-        elementKey: key,
-        code: "visible_in_props",
-      });
-    }
-
-    // 3c. `on` inside props (should be a top-level field)
-    if (props && "on" in props && props.on !== undefined) {
-      issues.push({
-        severity: "error",
-        message: `Element "${key}" has "on" inside "props". It should be a top-level field on the element (sibling of type/props/children).`,
-        elementKey: key,
-        code: "on_in_props",
-      });
-    }
-
-    // 3d. `repeat` inside props (should be a top-level field)
-    if (props && "repeat" in props && props.repeat !== undefined) {
-      issues.push({
-        severity: "error",
-        message: `Element "${key}" has "repeat" inside "props". It should be a top-level field on the element (sibling of type/props/children).`,
-        elementKey: key,
-        code: "repeat_in_props",
-      });
-    }
-
-    // 3e. `watch` inside props (should be a top-level field)
-    if (props && "watch" in props && props.watch !== undefined) {
-      issues.push({
-        severity: "error",
-        message: `Element "${key}" has "watch" inside "props". It should be a top-level field on the element (sibling of type/props/children).`,
-        elementKey: key,
-        code: "watch_in_props",
-      });
+    if (props) {
+      for (const field of MISPLACED_ELEMENT_FIELDS) {
+        const value = props[field.prop];
+        if (value === undefined) continue;
+        if (
+          field.prop === "children" &&
+          !isElementKeyList(value, spec.elements)
+        ) {
+          continue;
+        }
+        issues.push({
+          severity: field.severity,
+          message: `Element "${key}" has "${field.prop}" inside "props". ${misplacedFieldHint(field)}`,
+          elementKey: key,
+          code: field.code,
+        });
+      }
     }
   }
 
@@ -408,9 +491,9 @@ export function validateSpec(
  * Auto-fix common spec issues in-place and return a corrected copy.
  *
  * Currently fixes:
- * - `visible` inside `props` → moved to element level
- * - `on` inside `props` → moved to element level
- * - `repeat` inside `props` → moved to element level
+ * - Element fields (`visible`, `on`, `repeat`, `watch`, `children`) inside
+ *   `props` → moved to the element when the element field is free
+ * - Legacy `action`/`actionParams` in `props` → `on.press`
  *
  * Returns the fixed spec and a list of fixes applied.
  */
@@ -453,63 +536,20 @@ export function autoFixSpec(
   const fixedElements: Record<string, UIElement> = {};
 
   for (const [key, element] of Object.entries(spec.elements)) {
-    const props = element.props as Record<string, unknown> | undefined;
     let fixed = element;
-
-    if (props && "visible" in props && props.visible !== undefined) {
-      // Move visible from props to element level
-      const { visible, ...restProps } = fixed.props as Record<string, unknown>;
-      fixed = {
-        ...fixed,
-        props: restProps,
-        visible: visible as UIElement["visible"],
-      };
-      fixes.push(`Moved "visible" from props to element level on "${key}".`);
+    for (const field of MISPLACED_ELEMENT_FIELDS) {
+      if (field.repair !== "element") continue;
+      const props = fixed.props as Record<string, unknown> | undefined;
+      const value = props?.[field.prop];
+      if (!props || value === undefined) continue;
+      if (fixed[field.prop] !== undefined) continue;
+      const rest = { ...props };
+      delete rest[field.prop];
+      fixed = moveToElementField({ ...fixed, props: rest }, field.prop, value);
+      fixes.push(
+        `Moved "${field.prop}" from props to element level on "${key}".`,
+      );
     }
-
-    let currentProps = fixed.props as Record<string, unknown> | undefined;
-    if (currentProps && "on" in currentProps && currentProps.on !== undefined) {
-      // Move on from props to element level
-      const { on, ...restProps } = currentProps;
-      fixed = {
-        ...fixed,
-        props: restProps,
-        on: on as UIElement["on"],
-      };
-      fixes.push(`Moved "on" from props to element level on "${key}".`);
-    }
-
-    currentProps = fixed.props as Record<string, unknown> | undefined;
-    if (
-      currentProps &&
-      "repeat" in currentProps &&
-      currentProps.repeat !== undefined
-    ) {
-      // Move repeat from props to element level
-      const { repeat, ...restProps } = currentProps;
-      fixed = {
-        ...fixed,
-        props: restProps,
-        repeat: repeat as UIElement["repeat"],
-      };
-      fixes.push(`Moved "repeat" from props to element level on "${key}".`);
-    }
-
-    currentProps = fixed.props as Record<string, unknown> | undefined;
-    if (
-      currentProps &&
-      "watch" in currentProps &&
-      currentProps.watch !== undefined
-    ) {
-      const { watch, ...restProps } = currentProps;
-      fixed = {
-        ...fixed,
-        props: restProps,
-        watch: watch as UIElement["watch"],
-      };
-      fixes.push(`Moved "watch" from props to element level on "${key}".`);
-    }
-
     fixedElements[key] = fixed;
   }
 
