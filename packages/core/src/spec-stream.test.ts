@@ -756,6 +756,32 @@ describe("applySpecStreamPatch failed move", () => {
     expect("missing" in obj).toBe(false);
   });
 
+  it("does not create a self-reference when moving from '/' on an object without an empty-string key", () => {
+    const obj: Record<string, unknown> = { items: [] };
+
+    applySpecStreamPatch(obj, {
+      op: "move",
+      from: "/",
+      path: "/items/2",
+    });
+
+    expect(obj).toEqual({ items: [] });
+    expect("" in obj).toBe(false);
+    expect(() => JSON.stringify(obj)).not.toThrow();
+  });
+
+  it("restores an actual empty-string key when moving from '/' fails", () => {
+    const obj: Record<string, unknown> = { "": "kept", items: [] };
+
+    applySpecStreamPatch(obj, {
+      op: "move",
+      from: "/",
+      path: "/items/2",
+    });
+
+    expect(obj).toEqual({ "": "kept", items: [] });
+  });
+
   it("restores a source whose value is undefined", () => {
     const obj: Record<string, unknown> = {
       source: undefined,
