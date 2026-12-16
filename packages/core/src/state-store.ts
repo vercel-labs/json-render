@@ -1,11 +1,11 @@
 import {
+  appendPointerSegment,
   getByPath,
   hasNonFinalAppendToken,
   parseArrayIndex,
   parseJsonPointer,
-  type StateModel,
-  type StateStore,
-} from "./types";
+} from "./pointer";
+import type { StateModel, StateStore } from "./types";
 
 /**
  * Immutably set a value at a JSON Pointer path using structural sharing.
@@ -295,7 +295,7 @@ export function flattenToPointers(
   const warned = _warned ?? { current: false };
   const result: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(obj)) {
-    const pointer = `${prefix}/${key}`;
+    const pointer = appendPointerSegment(prefix, key);
     if (
       _depth < MAX_FLATTEN_DEPTH &&
       value !== null &&

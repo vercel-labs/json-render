@@ -1,16 +1,5 @@
 import type { JsonPatch } from "./types";
-
-/**
- * Escape a single JSON Pointer token per RFC 6901.
- * `~` → `~0`, `/` → `~1`.
- */
-function escapeToken(token: string): string {
-  return token.replace(/~/g, "~0").replace(/\//g, "~1");
-}
-
-function buildPath(basePath: string, key: string): string {
-  return `${basePath}/${escapeToken(key)}`;
-}
+import { appendPointerSegment } from "./pointer";
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -46,7 +35,7 @@ export function diffToPatches(
 
   // Keys present in newObj
   for (const key of Object.keys(newObj)) {
-    const path = buildPath(basePath, key);
+    const path = appendPointerSegment(basePath, key);
     const oldVal = oldObj[key];
     const newVal = newObj[key];
 
@@ -70,7 +59,7 @@ export function diffToPatches(
   // Keys removed from oldObj
   for (const key of Object.keys(oldObj)) {
     if (!(key in newObj)) {
-      patches.push({ op: "remove", path: buildPath(basePath, key) });
+      patches.push({ op: "remove", path: appendPointerSegment(basePath, key) });
     }
   }
 

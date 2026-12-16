@@ -74,6 +74,16 @@ export {
 export type { StoreAdapterConfig } from "./state-store";
 export { createStateStore } from "./state-store";
 
+// JSON Pointer codec
+export {
+  appendPointerSegment,
+  escapePointerToken,
+  formatJsonPointer,
+  parseArrayIndex,
+  parseJsonPointer,
+  unescapePointerToken,
+} from "./pointer";
+
 // Visibility
 export type { VisibilityContext } from "./visibility";
 
