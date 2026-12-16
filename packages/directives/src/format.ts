@@ -1,6 +1,19 @@
 import { z } from "zod";
 import { defineDirective, resolvePropValue } from "@json-render/core";
 
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Parse a `YYYY-MM-DD` string as a UTC midnight calendar date, returning `undefined` when the day does not exist.
+ */
+function parseCalendarDate(text: string): Date | undefined {
+  const [year, month, day] = text.split("-").map(Number);
+  const date = new Date(0);
+  date.setUTCFullYear(year!, month! - 1, day!);
+  if (Number.isNaN(date.getTime())) return undefined;
+  return date.toISOString().slice(0, 10) === text ? date : undefined;
+}
+
 export const formatDirective = defineDirective({
   name: "$format",
   description:
@@ -22,8 +35,18 @@ export const formatDirective = defineDirective({
 
     switch (raw.$format) {
       case "date": {
-        const date =
-          value instanceof Date ? value : new Date(value as string | number);
+        const calendar =
+          typeof value === "string" && DATE_ONLY.test(value)
+            ? value
+            : undefined;
+        const date = calendar
+          ? parseCalendarDate(calendar)
+          : value instanceof Date
+            ? value
+            : new Date(value as string | number);
+        if (!date || Number.isNaN(date.getTime())) {
+          return value == null ? "" : String(value);
+        }
         if (raw.style === "relative") {
           const now = raw.now ?? Date.now();
           const diff = now - date.getTime();
@@ -39,10 +62,13 @@ export const formatDirective = defineDirective({
           if (minutes > 0) return `${minutes}m ${suffix}`;
           return `${seconds}s ${suffix}`;
         }
-        return new Intl.DateTimeFormat(
-          locale,
-          extra as Intl.DateTimeFormatOptions,
-        ).format(date);
+        const dateOptions =
+          calendar &&
+          (raw.options as Intl.DateTimeFormatOptions | undefined)?.timeZone ===
+            undefined
+            ? { ...(extra as Intl.DateTimeFormatOptions), timeZone: "UTC" }
+            : (raw.options as Intl.DateTimeFormatOptions | undefined);
+        return new Intl.DateTimeFormat(locale, dateOptions).format(date);
       }
       case "currency":
         return new Intl.NumberFormat(locale, {

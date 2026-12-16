@@ -3,6 +3,7 @@ import {
   resolveDynamicValue,
   getByPath,
   findFormValue,
+  parseRepeatConfig,
   resolveRepeatStatePath,
   resolveRepeatItemStatePath,
   setByPath,
@@ -194,10 +195,69 @@ describe("resolveRepeatStatePath", () => {
     expect(resolveRepeatStatePath({ $item: "items" })).toBeUndefined();
   });
 
+  it("returns undefined for shapes that are not a repeat state path", () => {
+    for (const statePath of [
+      null,
+      undefined,
+      7,
+      true,
+      [],
+      {},
+      { item: "items" },
+      { $item: 7 },
+    ]) {
+      expect(resolveRepeatStatePath(statePath, "/groups/0")).toBeUndefined();
+    }
+  });
+
   it("builds item paths without duplicate root separators", () => {
     expect(resolveRepeatItemStatePath("/items", 2)).toBe("/items/2");
     expect(resolveRepeatItemStatePath("/", 2)).toBe("/2");
     expect(resolveRepeatItemStatePath("items", 2)).toBe("items/2");
+  });
+});
+
+describe("parseRepeatConfig", () => {
+  it("reads every valid shape into one state", () => {
+    expect(parseRepeatConfig(undefined)).toEqual({ status: "absent" });
+    expect(parseRepeatConfig({ statePath: "/items" })).toEqual({
+      status: "valid",
+      statePath: "/items",
+    });
+    expect(parseRepeatConfig({ statePath: "/items", key: "id" })).toEqual({
+      status: "valid",
+      statePath: "/items",
+      key: "id",
+    });
+    expect(parseRepeatConfig({ statePath: { $item: "subitems" } })).toEqual({
+      status: "valid",
+      statePath: { $item: "subitems" },
+    });
+    expect(parseRepeatConfig({ statePath: "/items", key: undefined })).toEqual({
+      status: "valid",
+      statePath: "/items",
+    });
+  });
+
+  it("reports every malformed shape as invalid with a reason", () => {
+    for (const repeat of [
+      null,
+      7,
+      true,
+      "/items",
+      [],
+      {},
+      { statePath: null },
+      { statePath: 7 },
+      { statePath: [] },
+      { statePath: { item: "items" } },
+      { statePath: { $item: 7 } },
+      { statePath: "/items", key: 42 },
+    ]) {
+      const parsed = parseRepeatConfig(repeat);
+      expect(parsed.status).toBe("invalid");
+      expect(parsed.status === "invalid" && parsed.reason).toBeTruthy();
+    }
   });
 });
 

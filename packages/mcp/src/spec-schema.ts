@@ -5,6 +5,18 @@ import {
   type SchemaType,
 } from "@json-render/core";
 
+/** Named `$defs` ids assigned by the flat-tree schema builder. */
+export interface FlatTreeDefIds {
+  jsonValue: string;
+  expression: string;
+  visibility: string;
+  actionBinding?: string;
+  actionConfirm?: string;
+  actionOnSuccess?: string;
+  actionOnError?: string;
+  actionBindings?: string;
+}
+
 /** Compiled catalog spec schema and capability flags for MCP tool registration. */
 export type BuiltCatalogSpecSchema =
   | {
@@ -14,6 +26,8 @@ export type BuiltCatalogSpecSchema =
       supportsActions: boolean;
       hasFunctions: boolean;
       actionNames: string[];
+      componentNames: string[];
+      defIds: FlatTreeDefIds;
     }
   | { kind: "custom"; schema: z.ZodType };
 
@@ -146,12 +160,133 @@ function makeTagger(taken: Set<string>) {
   };
 }
 
+function idOf(schema: z.ZodType): string {
+  const id = z.globalRegistry.get(schema)?.id;
+  if (typeof id !== "string") throw new Error("Schema is not tagged");
+  return id;
+}
+
+function cloneSchemaWithDef(
+  schema: z.ZodType,
+  updates: Record<string, unknown>,
+): z.ZodType {
+  const def = Object.defineProperties(
+    {},
+    Object.getOwnPropertyDescriptors(schema.def),
+  ) as Record<string, unknown>;
+  for (const [key, value] of Object.entries(updates)) {
+    Object.defineProperty(def, key, {
+      value,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  }
+  return schema.clone(def as never);
+}
+
+function optionalizeShapeField(
+  original: z.ZodType,
+  transformed: z.ZodType,
+): z.ZodType {
+  return original.def.type === "nullable" && !original._zod.optin
+    ? transformed.prefault(null)
+    : transformed;
+}
+
+function unwrapPipeInput(schema: z.ZodType): z.ZodType {
+  let current = schema;
+  while ((current.def as unknown as Record<string, unknown>).type === "pipe") {
+    const input = (current.def as unknown as Record<string, unknown>).in;
+    if (!(input instanceof z.ZodType)) break;
+    current = input;
+  }
+  return current;
+}
+
+/**
+ * Recursively make nullable object fields optional by prefaulting them with
+ * `null`, matching MCP admission while preserving refinements and transforms.
+ */
+export function optionalizeNullableProps(schema: z.ZodType): z.ZodType {
+  const cache = new Map<z.ZodType, z.ZodType>();
+  const transform = (value: z.ZodType): z.ZodType => {
+    const cached = cache.get(value);
+    if (cached) return cached;
+    let result: z.ZodType;
+    cache.set(
+      value,
+      z.lazy(() => result),
+    );
+    const def = value.def as unknown as Record<string, unknown>;
+    const type = def.type as string;
+    if (type === "object") {
+      const shape = def.shape as Record<string, z.ZodType>;
+      const nextShape: Record<string, z.ZodType> = {};
+      let changed = false;
+      for (const [key, field] of Object.entries(shape)) {
+        const next = optionalizeShapeField(field, transform(field));
+        nextShape[key] = next;
+        if (next !== field) changed = true;
+      }
+      const catchall = def.catchall;
+      const nextCatchall =
+        catchall instanceof z.ZodType ? transform(catchall) : catchall;
+      if (nextCatchall !== catchall) changed = true;
+      result = changed
+        ? cloneSchemaWithDef(value, {
+            shape: nextShape,
+            ...(nextCatchall !== catchall ? { catchall: nextCatchall } : {}),
+          })
+        : value;
+    } else if (type === "array") {
+      const element = def.element as z.ZodType;
+      const next = transform(element);
+      result =
+        next === element ? value : cloneSchemaWithDef(value, { element: next });
+    } else if (type === "union") {
+      const options = def.options as z.ZodType[];
+      const nextOptions = options.map(transform);
+      result = nextOptions.every((option, index) => option === options[index])
+        ? value
+        : cloneSchemaWithDef(value, { options: nextOptions });
+    } else if (
+      type === "optional" ||
+      type === "nullable" ||
+      type === "default" ||
+      type === "prefault"
+    ) {
+      const inner = def.innerType as z.ZodType;
+      const next = transform(inner);
+      result =
+        next === inner ? value : cloneSchemaWithDef(value, { innerType: next });
+    } else if (type === "lazy") {
+      const getter = def.getter as () => z.ZodType;
+      result = cloneSchemaWithDef(value, {
+        getter: () => transform(getter()),
+      });
+    } else if (type === "pipe") {
+      const input = def.in as z.ZodType;
+      const next = transform(input);
+      result = next === input ? value : cloneSchemaWithDef(value, { in: next });
+    } else {
+      result = value;
+    }
+    cache.set(value, result);
+    return result;
+  };
+  return transform(schema);
+}
+
 /**
  * Build a catalog-driven Zod schema for a flat-tree spec with shared named
  * JSON Schema definitions, or fall back to `catalog.zodSchema()` for custom
  * schema shapes.
  */
-export function buildMcpSpecSchema(catalog: Catalog): BuiltCatalogSpecSchema {
+export function buildMcpSpecSchema(
+  catalog: Catalog,
+  options?: { deferTransforms?: boolean },
+): BuiltCatalogSpecSchema {
   const spec = catalog.schema.definition.spec;
   const specShape =
     spec.kind === "object"
@@ -269,9 +404,21 @@ export function buildMcpSpecSchema(catalog: Catalog): BuiltCatalogSpecSchema {
     "RepeatConfig",
   );
 
+  const defIds: FlatTreeDefIds = {
+    jsonValue: idOf(jsonValue),
+    expression: idOf(expression),
+    visibility: idOf(visibility),
+  };
+
+  const deferTransforms = options?.deferTransforms === true;
   const cache = new Map<z.ZodType, z.ZodType>();
   const transformShape = (shape: Record<string, z.ZodType>) =>
-    Object.fromEntries(Object.entries(shape).map(([k, f]) => [k, dynamic(f)]));
+    Object.fromEntries(
+      Object.entries(shape).map(([k, f]) => [
+        k,
+        optionalizeShapeField(f, dynamic(f)),
+      ]),
+    );
 
   const dynamic = (value: z.ZodType): z.ZodType => {
     const cached = cache.get(value);
@@ -282,6 +429,17 @@ export function buildMcpSpecSchema(catalog: Catalog): BuiltCatalogSpecSchema {
       z.lazy(() => result),
     );
     const orig = value.def as unknown as Record<string, unknown>;
+    if (deferTransforms && orig.type === "pipe") {
+      const input = unwrapPipeInput(value);
+      let unwrapped =
+        (input.def as unknown as Record<string, unknown>).type === "transform"
+          ? z.unknown()
+          : dynamic(input);
+      if (value.description) unwrapped = unwrapped.describe(value.description);
+      result = unwrapped;
+      cache.set(value, result);
+      return result;
+    }
     const source = orig.discriminator
       ? z.union(orig.options as [z.ZodType, z.ZodType])
       : value;
@@ -318,16 +476,27 @@ export function buildMcpSpecSchema(catalog: Catalog): BuiltCatalogSpecSchema {
   };
 
   const strictProps = (schema: z.ZodType): z.ZodType => {
+    const target =
+      deferTransforms &&
+      (schema.def as unknown as Record<string, unknown>).type === "pipe"
+        ? unwrapPipeInput(schema)
+        : schema;
     if (
-      !(schema instanceof z.ZodObject) ||
-      (schema.def.catchall && schema.def.catchall._zod.def.type !== "never")
+      deferTransforms &&
+      (target.def as unknown as Record<string, unknown>).type === "transform"
     ) {
-      return dynamic(schema);
+      return z.unknown();
+    }
+    if (
+      !(target instanceof z.ZodObject) ||
+      (target.def.catchall && target.def.catchall._zod.def.type !== "never")
+    ) {
+      return dynamic(target);
     }
     const base = z.strictObject(
-      transformShape(schema.shape as Record<string, z.ZodType>),
+      transformShape(target.shape as Record<string, z.ZodType>),
     );
-    const checks = guardChecks(schema.def.checks, hasExpression);
+    const checks = guardChecks(target.def.checks, hasExpression);
     return checks ? base.check(...checks) : base;
   };
 
@@ -447,6 +616,11 @@ export function buildMcpSpecSchema(catalog: Catalog): BuiltCatalogSpecSchema {
       z.record(z.string(), actionBindingList.nullish()),
       "ActionBindings",
     );
+    defIds.actionBinding = idOf(binding);
+    defIds.actionConfirm = idOf(confirm);
+    defIds.actionOnSuccess = idOf(onSuccess);
+    defIds.actionOnError = idOf(onError);
+    defIds.actionBindings = idOf(actionBindings);
   }
 
   const childrenSchema = elShape.children?.optional
@@ -507,6 +681,8 @@ export function buildMcpSpecSchema(catalog: Catalog): BuiltCatalogSpecSchema {
     supportsActions,
     hasFunctions,
     actionNames,
+    componentNames: components.map(([type]) => type),
+    defIds,
     schema: z.strictObject({
       root: z.string(),
       elements: z.record(z.string(), unionOf(elements, "type")),

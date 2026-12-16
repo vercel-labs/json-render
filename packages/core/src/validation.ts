@@ -2,22 +2,8 @@ import { z } from "zod";
 import type { DynamicValue, StateModel, VisibilityCondition } from "./types";
 import { DynamicValueSchema, resolveDynamicValue } from "./types";
 import { VisibilityConditionSchema, evaluateVisibility } from "./visibility";
+import { toDecimalNumber, toFiniteNumber } from "./numeric";
 import { resolvePropValue } from "./props";
-
-const toNumber = (value: unknown): number => {
-  if (typeof value === "number") return value;
-  if (typeof value === "string" && value.trim() !== "") return Number(value);
-  return NaN;
-};
-
-const toDecimalNumber = (value: unknown): number => {
-  if (typeof value === "number") return value;
-  if (typeof value !== "string") return NaN;
-  const text = value.trim();
-  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(text)) return NaN;
-  const number = Number(text);
-  return Number.isFinite(number) ? number : NaN;
-};
 
 /**
  * Validation check definition
@@ -86,6 +72,20 @@ const matchesImpl: ValidationFunction = (
   const other = args?.other;
   return value === other;
 };
+
+type RangeMeasure = (value: unknown) => number | undefined;
+
+function rangeCheck(measure: RangeMeasure): ValidationFunction {
+  return (value: unknown, args?: Record<string, unknown>) => {
+    const min = args?.min;
+    const max = args?.max;
+    if (typeof min !== "number" || typeof max !== "number") return false;
+    if (!Number.isFinite(min) || !Number.isFinite(max)) return false;
+    const measured = measure(value);
+    if (measured === undefined || !Number.isFinite(measured)) return false;
+    return measured >= min && measured <= max;
+  };
+}
 
 /**
  * Built-in validation functions
@@ -162,10 +162,22 @@ export const builtInValidationFunctions: Record<string, ValidationFunction> = {
   },
 
   /**
+   * Check that a number or numeric string falls within an inclusive range
+   */
+  between: rangeCheck(toDecimalNumber),
+
+  /**
+   * Check that a string length falls within an inclusive range
+   */
+  lengthBetween: rangeCheck((value) =>
+    typeof value === "string" ? value.length : undefined,
+  ),
+
+  /**
    * Check if value is a number
    */
   numeric: (value: unknown) => {
-    return !Number.isNaN(toNumber(value));
+    return toFiniteNumber(value) !== undefined;
   },
 
   /**
@@ -275,6 +287,86 @@ export interface ValidationContext {
   customFunctions?: Record<string, ValidationFunction>;
 }
 
+type RequiredArgType = "any" | "number" | "string";
+
+const REQUIRED_CHECK_ARGS: Record<string, Record<string, RequiredArgType>> = {
+  minLength: { min: "number" },
+  maxLength: { max: "number" },
+  min: { min: "number" },
+  max: { max: "number" },
+  between: { min: "number", max: "number" },
+  lengthBetween: { min: "number", max: "number" },
+  pattern: { pattern: "string" },
+  matches: { other: "any" },
+  equalTo: { other: "any" },
+  lessThan: { other: "any" },
+  greaterThan: { other: "any" },
+  requiredIf: { field: "any" },
+};
+
+const WARNED_CHECK_ARGS_MAX = 200;
+const warnedCheckArgs = new Set<string>();
+
+/** @internal Test-only: clear the deduplication set for check arg warnings. */
+export function _resetWarnedCheckArgs(): void {
+  warnedCheckArgs.clear();
+}
+
+function satisfiesRequiredArg(
+  value: unknown,
+  expected: RequiredArgType,
+): boolean {
+  if (expected === "any") return value !== undefined;
+  if (expected === "number") {
+    return typeof value === "number" && Number.isFinite(value);
+  }
+  return typeof value === "string";
+}
+
+function isProduction(): boolean {
+  try {
+    return process.env.NODE_ENV === "production";
+  } catch {
+    return false;
+  }
+}
+
+function warnRequiredCheckArgs(
+  type: string,
+  rawArgs: Record<string, unknown> | undefined,
+  resolvedArgs: Record<string, unknown>,
+): void {
+  if (isProduction()) return;
+
+  const required = REQUIRED_CHECK_ARGS[type];
+  if (!required) return;
+
+  for (const [argName, expected] of Object.entries(required)) {
+    const satisfied =
+      expected === "any"
+        ? rawArgs !== undefined &&
+          Object.prototype.hasOwnProperty.call(rawArgs, argName)
+        : satisfiesRequiredArg(resolvedArgs[argName], expected);
+    if (satisfied) continue;
+
+    const key = `${type}:${argName}`;
+    if (warnedCheckArgs.has(key)) continue;
+    if (warnedCheckArgs.size < WARNED_CHECK_ARGS_MAX) {
+      warnedCheckArgs.add(key);
+    }
+
+    const requirement =
+      expected === "number"
+        ? " to be a finite number"
+        : expected === "string"
+          ? " to be a string"
+          : "";
+    console.warn(
+      `Validation check "${type}" requires the "${argName}" argument${requirement}`,
+    );
+  }
+}
+
 /**
  * Run a single validation check
  */
@@ -294,8 +386,9 @@ export function runValidationCheck(
   }
 
   // Find the validation function
-  const validationFn =
-    builtInValidationFunctions[check.type] ?? customFunctions?.[check.type];
+  const builtInFn = builtInValidationFunctions[check.type];
+  const customFn = customFunctions?.[check.type];
+  const validationFn = builtInFn ?? customFn;
 
   if (!validationFn) {
     console.warn(`Unknown validation function: ${check.type}`);
@@ -304,6 +397,10 @@ export function runValidationCheck(
       valid: true, // Don't fail on unknown functions
       message: check.message,
     };
+  }
+
+  if (validationFn === builtInFn) {
+    warnRequiredCheckArgs(check.type, check.args, resolvedArgs);
   }
 
   const valid = validationFn(value, resolvedArgs);
@@ -395,6 +492,22 @@ export const check = {
     type: "max",
     args: { max },
     message: message ?? `Must be at most ${max}`,
+  }),
+
+  between: (min: number, max: number, message?: string): ValidationCheck => ({
+    type: "between",
+    args: { min, max },
+    message: message ?? `Must be between ${min} and ${max}`,
+  }),
+
+  lengthBetween: (
+    min: number,
+    max: number,
+    message?: string,
+  ): ValidationCheck => ({
+    type: "lengthBetween",
+    args: { min, max },
+    message: message ?? `Must be between ${min} and ${max} characters`,
   }),
 
   url: (message = "Invalid URL"): ValidationCheck => ({

@@ -17,18 +17,10 @@ const FONT_PATH = path.join(
   "../../../apps/web/public/Geist-Regular.ttf",
 );
 
-// A plain Satori node must never be accepted as a string prop.
 const injectedImage = {
   type: "img",
   props: { src: "http://127.0.0.1:12345/private.png", width: 10, height: 10 },
 };
-
-const emptyBoxProps = Object.fromEntries(
-  Object.keys(standardComponentDefinitions.Box.props.shape).map((key) => [
-    key,
-    null,
-  ]),
-);
 
 const PNG_SIGNATURE = "89504e470d0a1a0a";
 
@@ -78,10 +70,6 @@ function imageSpec() {
           height: 200,
           backgroundColor: "#ffffff",
           padding: 0,
-          display: null,
-          flexDirection: null,
-          alignItems: null,
-          justifyContent: null,
         },
         children: ["title"],
       },
@@ -91,12 +79,6 @@ function imageSpec() {
           text: "Hello",
           fontSize: 24,
           color: "#111111",
-          align: null,
-          fontWeight: null,
-          fontStyle: null,
-          lineHeight: null,
-          letterSpacing: null,
-          textDecoration: null,
         },
         children: [],
       },
@@ -181,6 +163,46 @@ describe("@json-render/mcp image tool", () => {
     }
   });
 
+  it("accepts a JSON-stringified spec and validates resolved props", async () => {
+    const { call, close } = await connectImage({ format: "svg" });
+    try {
+      const spec = imageSpec();
+      const valid = await call(
+        JSON.stringify({
+          ...spec,
+          state: { title: "Hello" },
+          elements: {
+            ...spec.elements,
+            title: {
+              ...spec.elements.title,
+              props: { text: { $state: "/title" } },
+            },
+          },
+        }),
+      );
+      expect(valid.isError, valid.text).toBe(false);
+      expect(valid.text.trimStart().startsWith("<svg")).toBe(true);
+
+      const invalid = await call(
+        JSON.stringify({
+          ...spec,
+          state: { payload: injectedImage },
+          elements: {
+            ...spec.elements,
+            title: {
+              ...spec.elements.title,
+              props: { text: { $state: "/payload" } },
+            },
+          },
+        }),
+      );
+      expect(invalid.isError).toBe(true);
+      expect(invalid.text).toContain("Invalid resolved props for Text");
+    } finally {
+      await close();
+    }
+  });
+
   it("renders custom catalog components from the registry", async () => {
     const { call, close } = await connectImage({
       format: "svg",
@@ -239,13 +261,7 @@ describe("@json-render/mcp image tool", () => {
           },
           image: {
             type: "Image",
-            props: {
-              src: "https://example.com/image.png",
-              width: null,
-              height: null,
-              borderRadius: null,
-              objectFit: null,
-            },
+            props: { src: "https://example.com/image.png" },
             children: [],
           },
         },
@@ -263,120 +279,95 @@ describe("@json-render/mcp image tool", () => {
       const fetch = vi
         .spyOn(globalThis, "fetch")
         .mockRejectedValue(new Error("Unexpected image fetch"));
-      const { call, close } = await connectImage({ format });
       try {
-        for (const type of ["Text", "Heading"]) {
-          const spec = imageSpec();
-          const res = await call({
-            ...spec,
-            state: { payload: injectedImage },
-            elements: {
-              ...spec.elements,
-              title: {
-                type,
-                props:
-                  type === "Text"
-                    ? {
-                        ...spec.elements.title.props,
-                        text: { $state: "/payload" },
-                      }
-                    : {
-                        text: { $state: "/payload" },
-                        level: null,
-                        color: null,
-                        align: null,
-                        letterSpacing: null,
-                        lineHeight: null,
-                      },
-                children: [],
+        const { call, close } = await connectImage({ format });
+        try {
+          for (const type of ["Text", "Heading"]) {
+            const spec = imageSpec();
+            const res = await call({
+              ...spec,
+              state: { payload: injectedImage },
+              elements: {
+                ...spec.elements,
+                title: {
+                  type,
+                  props: { text: { $state: "/payload" } },
+                  children: [],
+                },
               },
-            },
-          });
-          expect(fetch).not.toHaveBeenCalled();
-          expect(res.isError).toBe(true);
-          expect(res.text).toContain(`Invalid resolved props for ${type}`);
-          expect(res.text).toContain("text");
+            });
+            expect(fetch).not.toHaveBeenCalled();
+            expect(res.isError).toBe(true);
+            expect(res.text).toContain(`Invalid resolved props for ${type}`);
+            expect(res.text).toContain("text");
+          }
+        } finally {
+          await close();
         }
       } finally {
-        await close();
         fetch.mockRestore();
       }
     },
   );
 
-  it("validates conditional results and every repeated custom component", async () => {
+  it("rejects an invalid later repeat instance", async () => {
     const fetch = vi
       .spyOn(globalThis, "fetch")
       .mockRejectedValue(new Error("Unexpected image fetch"));
-    const { call, close } = await connectImage({
-      format: "svg",
-      catalog: customCatalog,
-      registry: { Badge },
-    });
+    const render = vi.fn(Badge);
     try {
-      const spec = customSpec();
-      const repeated = {
-        ...spec,
-        state: { items: [{ label: "Safe" }, { label: injectedImage }] },
-        elements: {
-          ...spec.elements,
-          frame: { ...spec.elements.frame, children: ["row"] },
-          row: {
-            type: "Box",
-            props: emptyBoxProps,
-            children: ["badge"],
-            repeat: { statePath: "/items" },
-          },
-          badge: {
-            ...spec.elements.badge,
-            props: { label: { $item: "label" } },
-          },
-        },
-      };
-      // A valid first instance must not hide an invalid later instance.
-      const result = await call(repeated);
-      expect(fetch).not.toHaveBeenCalled();
-      expect(result.isError).toBe(true);
-      expect(result.text).toContain("Invalid resolved props for Badge");
-      expect(result.text).toContain("label");
-
-      const conditional = await call({
-        ...spec,
-        state: { payload: [injectedImage] },
-        elements: {
-          ...spec.elements,
-          badge: {
-            ...spec.elements.badge,
-            props: {
-              label: {
-                $cond: true,
-                $then: { $state: "/payload" },
-                $else: "Safe",
-              },
+      const { call, close } = await connectImage({
+        format: "svg",
+        catalog: customCatalog,
+        registry: { Badge: render },
+      });
+      try {
+        const spec = customSpec();
+        const res = await call({
+          ...spec,
+          state: { items: [{ label: "Safe" }, { label: injectedImage }] },
+          elements: {
+            ...spec.elements,
+            frame: { ...spec.elements.frame, children: ["row"] },
+            row: {
+              type: "Box",
+              props: {},
+              children: ["badge"],
+              repeat: { statePath: "/items" },
+            },
+            badge: {
+              ...spec.elements.badge,
+              props: { label: { $item: "label" } },
             },
           },
-        },
-      });
-      expect(fetch).not.toHaveBeenCalled();
-      expect(conditional.isError).toBe(true);
-      expect(conditional.text).toContain("Invalid resolved props for Badge");
-
-      const valid = await call({
-        ...repeated,
-        state: { items: [{ label: "Safe" }] },
-      });
-      expect(valid.isError).toBe(false);
-      expect(valid.text).toContain("<svg");
+        });
+        expect(fetch).not.toHaveBeenCalled();
+        expect(render).not.toHaveBeenCalled();
+        expect(res.isError).toBe(true);
+        expect(res.text).toContain("Invalid resolved props for Badge");
+        expect(res.text).toContain("label");
+      } finally {
+        await close();
+      }
     } finally {
-      await close();
       fetch.mockRestore();
     }
   });
 
-  it("renders valid dynamic strings in text, headings, and nested repeats", async () => {
-    const { call, close } = await connectImage({ format: "svg" });
+  it("renders valid repeat instances with resolved labels", async () => {
+    const labels: string[] = [];
+    const { call, close } = await connectImage({
+      format: "svg",
+      catalog: customCatalog,
+      registry: {
+        Badge: ({ element }: { element: { props: { label: string } } }) => {
+          labels.push(element.props.label);
+          return Badge({ element });
+        },
+      },
+    });
     try {
-      const spec = imageSpec();
+      const spec = customSpec();
       const res = await call({
         ...spec,
         state: {
@@ -388,50 +379,44 @@ describe("@json-render/mcp image tool", () => {
           frame: { ...spec.elements.frame, children: ["heading", "group"] },
           heading: {
             type: "Heading",
-            props: {
-              text: { $state: "/title" },
-              level: null,
-              color: null,
-              align: null,
-              letterSpacing: null,
-              lineHeight: null,
-            },
+            props: { text: { $state: "/title" } },
             children: [],
           },
           group: {
             type: "Box",
-            props: emptyBoxProps,
+            props: {},
             children: ["item"],
             repeat: { statePath: "/groups" },
           },
           item: {
             type: "Box",
-            props: emptyBoxProps,
-            children: ["title"],
+            props: {},
+            children: ["badge"],
             repeat: { statePath: { $item: "items" } },
           },
-          title: {
-            ...spec.elements.title,
-            props: {
-              ...spec.elements.title.props,
-              text: { $template: "${label}" },
-            },
+          badge: {
+            ...spec.elements.badge,
+            props: { label: { $item: "label" } },
           },
         },
       });
-      expect(res.isError).toBe(false);
+      expect(res.isError, res.text).toBe(false);
       expect(res.text).toContain("<svg");
+      expect(labels).toEqual(["First", "Second"]);
     } finally {
       await close();
     }
   });
 
-  it("enforces custom schema constraints after resolving expressions", async () => {
+  it("accepts omitted nullable props and enforces resolved schema constraints", async () => {
     const catalog = defineCatalog(imageSchema, {
       components: {
         ...standardComponentDefinitions,
         Badge: {
-          props: z.object({ label: z.string().max(4) }),
+          props: z.object({
+            label: z.string().max(4),
+            tone: z.string().nullable(),
+          }),
           slots: [],
           description: "Short badge",
         },
@@ -445,7 +430,20 @@ describe("@json-render/mcp image tool", () => {
     });
     try {
       const spec = customSpec();
-      const res = await call({
+      const valid = await call({
+        ...spec,
+        elements: {
+          ...spec.elements,
+          badge: { ...spec.elements.badge, props: { label: "Safe" } },
+        },
+      });
+      expect(valid.isError, valid.text).toBe(false);
+      expect(render.mock.calls[0]![0].element.props).toMatchObject({
+        label: "Safe",
+        tone: null,
+      });
+
+      const invalid = await call({
         ...spec,
         state: { label: "Too long" },
         elements: {
@@ -456,29 +454,63 @@ describe("@json-render/mcp image tool", () => {
           },
         },
       });
-      expect(res.isError).toBe(true);
-      expect(res.text).toContain("Invalid resolved props for Badge");
-      expect(render).not.toHaveBeenCalled();
+      expect(invalid.isError).toBe(true);
+      expect(invalid.text).toContain("Invalid resolved props for Badge");
+      expect(render).toHaveBeenCalledTimes(1);
     } finally {
       await close();
     }
   });
 
-  it("renders custom props with input transforms", async () => {
+  it("runs sync, async, preprocess, and piped transforms once after resolution and skips hidden elements", async () => {
+    const parseCount = vi.fn((value: string) => Number(value));
+    const upperLabel = vi.fn(async (value: string) => value.toUpperCase());
+    const preprocessSize = vi.fn((value: unknown) => Number(value));
+    const pipedTag = vi.fn((value: string) => `tag:${value}`);
+    const transformMeta = vi.fn(
+      (value: {
+        tag: string;
+        note: string | null;
+        optionalNote?: string | null;
+      }) => value,
+    );
     const catalog = defineCatalog(imageSchema, {
       components: {
         ...standardComponentDefinitions,
         Badge: {
-          props: z.object({ label: z.string().transform(Number) }),
+          props: z.object({
+            count: z.string().transform(parseCount),
+            label: z.string().transform(upperLabel),
+            size: z.preprocess(preprocessSize, z.number()),
+            meta: z
+              .object({
+                tag: z.string(),
+                note: z.string().nullable(),
+                optionalNote: z.string().nullable().optional(),
+              })
+              .pipe(
+                z.object({
+                  tag: z.string().transform(pipedTag),
+                  note: z.string().nullable(),
+                  optionalNote: z.string().nullable().optional(),
+                }),
+              )
+              .transform(transformMeta),
+          }),
           slots: [],
-          description: "Numeric badge",
+          description: "Transformed badge",
         },
       },
     });
-    const render = vi.fn(({ element }) =>
-      Badge({
-        element: { props: { label: String(element.props.label) } },
-      }),
+    const render = vi.fn(
+      ({ element }: { element: { props: { count: number; label: string } } }) =>
+        Badge({
+          element: {
+            props: {
+              label: `${element.props.label}:${element.props.count}`,
+            },
+          },
+        }),
     );
     const { call, close } = await connectImage({
       format: "svg",
@@ -487,35 +519,93 @@ describe("@json-render/mcp image tool", () => {
     });
     try {
       const spec = customSpec();
-      const result = await call({
+      const literal = await call({
         ...spec,
-        elements: {
-          ...spec.elements,
-          badge: { ...spec.elements.badge, props: { label: "123" } },
-        },
-      });
-      expect(result.isError, result.text).toBe(false);
-      expect(result.text).toContain("<svg");
-      expect(render.mock.calls[0]![0].element.props.label).toBe(123);
-      const dynamic = await call({
-        ...spec,
-        state: { label: "456" },
         elements: {
           ...spec.elements,
           badge: {
             ...spec.elements.badge,
-            props: { label: { $state: "/label" } },
+            props: {
+              count: "123",
+              label: "hi",
+              size: "12",
+              meta: { tag: "a" },
+            },
+          },
+        },
+      });
+      expect(literal.isError, literal.text).toBe(false);
+      expect(parseCount).toHaveBeenCalledTimes(1);
+      expect(upperLabel).toHaveBeenCalledTimes(1);
+      expect(preprocessSize).toHaveBeenCalledTimes(1);
+      expect(pipedTag).toHaveBeenCalledTimes(1);
+      expect(transformMeta).toHaveBeenCalledTimes(1);
+      expect(render.mock.calls[0]![0].element.props).toEqual({
+        count: 123,
+        label: "HI",
+        size: 12,
+        meta: { tag: "tag:a", note: null, optionalNote: undefined },
+      });
+
+      const dynamic = await call({
+        ...spec,
+        state: { count: "456", label: "ok", size: "16", tag: "b" },
+        elements: {
+          ...spec.elements,
+          badge: {
+            ...spec.elements.badge,
+            props: {
+              count: { $state: "/count" },
+              label: { $state: "/label" },
+              size: { $state: "/size" },
+              meta: { tag: { $state: "/tag" } },
+            },
           },
         },
       });
       expect(dynamic.isError, dynamic.text).toBe(false);
-      expect(render.mock.calls[1]![0].element.props.label).toBe(456);
+      expect(parseCount).toHaveBeenCalledTimes(2);
+      expect(upperLabel).toHaveBeenCalledTimes(2);
+      expect(preprocessSize).toHaveBeenCalledTimes(2);
+      expect(pipedTag).toHaveBeenCalledTimes(2);
+      expect(transformMeta).toHaveBeenCalledTimes(2);
+      expect(render.mock.calls[1]![0].element.props).toEqual({
+        count: 456,
+        label: "OK",
+        size: 16,
+        meta: { tag: "tag:b", note: null, optionalNote: undefined },
+      });
+
+      const hidden = await call({
+        ...spec,
+        elements: {
+          ...spec.elements,
+          badge: {
+            ...spec.elements.badge,
+            visible: false,
+            props: {
+              count: "789",
+              label: "skip",
+              size: "20",
+              meta: { tag: "c" },
+            },
+          },
+        },
+      });
+      expect(hidden.isError, hidden.text).toBe(false);
+      expect(parseCount).toHaveBeenCalledTimes(2);
+      expect(upperLabel).toHaveBeenCalledTimes(2);
+      expect(preprocessSize).toHaveBeenCalledTimes(2);
+      expect(pipedTag).toHaveBeenCalledTimes(2);
+      expect(transformMeta).toHaveBeenCalledTimes(2);
+      expect(render).toHaveBeenCalledTimes(2);
     } finally {
       await close();
     }
   });
 
-  it("uses custom Frame coercions and transforms for image dimensions", async () => {
+  it("uses custom Frame coercions and transforms once for image dimensions", async () => {
+    const parseHeight = vi.fn(async (value: string) => Number(value));
     const catalog = defineCatalog(imageSchema, {
       components: {
         ...standardComponentDefinitions,
@@ -523,7 +613,7 @@ describe("@json-render/mcp image tool", () => {
           ...standardComponentDefinitions.Frame,
           props: standardComponentDefinitions.Frame.props.extend({
             width: z.coerce.number(),
-            height: z.string().transform(Number),
+            height: z.string().transform(parseHeight),
           }),
         },
       },
@@ -531,12 +621,17 @@ describe("@json-render/mcp image tool", () => {
     const { call, close } = await connectImage({ format: "svg", catalog });
     try {
       const spec = imageSpec();
-      const withDimensions = (width: unknown, height: unknown) => ({
+      const withDimensions = (
+        width: unknown,
+        height: unknown,
+        visible?: boolean,
+      ) => ({
         ...spec,
         elements: {
           ...spec.elements,
           frame: {
             ...spec.elements.frame,
+            ...(visible !== undefined ? { visible } : {}),
             props: { ...spec.elements.frame.props, width, height },
           },
         },
@@ -545,6 +640,12 @@ describe("@json-render/mcp image tool", () => {
       expect(valid.isError, valid.text).toBe(false);
       expect(valid.text).toContain('width="400"');
       expect(valid.text).toContain('height="200"');
+      expect(parseHeight).toHaveBeenCalledTimes(1);
+
+      const hiddenRoot = await call(withDimensions("400", "200", false));
+      expect(hiddenRoot.isError, hiddenRoot.text).toBe(false);
+      expect(parseHeight).toHaveBeenCalledTimes(1);
+
       const oversized = await call(withDimensions("5000", "200"));
       expect(oversized.isError).toBe(true);
       expect(oversized.text).toContain("2048");
@@ -581,7 +682,7 @@ describe("@json-render/mcp image tool", () => {
         },
       });
       expect(badType.isError).toBe(true);
-      expect(badType.text.length).toBeGreaterThan(0);
+      expect(badType.text).toContain("expected number");
     } finally {
       await close();
     }

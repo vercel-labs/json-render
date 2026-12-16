@@ -28,6 +28,100 @@ const one = (
   elements: { a: { type, props, children: [], ...extra } },
 });
 
+function refsIn(node: unknown, into: string[] = []): string[] {
+  if (Array.isArray(node)) {
+    for (const item of node) refsIn(item, into);
+  } else if (node && typeof node === "object") {
+    for (const [key, value] of Object.entries(node)) {
+      if (key === "$ref" && typeof value === "string") into.push(value);
+      else refsIn(value, into);
+    }
+  }
+  return into;
+}
+
+function resolvePointer(root: unknown, pointer: string): unknown {
+  if (pointer === "#") return root;
+  if (!pointer.startsWith("#/")) {
+    throw new Error(`Unsupported $ref: ${pointer}`);
+  }
+  let current: unknown = root;
+  for (const raw of pointer.slice(2).split("/")) {
+    let decoded = raw;
+    try {
+      decoded = decodeURIComponent(raw);
+    } catch {
+      decoded = raw;
+    }
+    const segment = decoded.replace(/~1/g, "/").replace(/~0/g, "~");
+    if (Array.isArray(current)) {
+      const index = Number(segment);
+      current =
+        Number.isInteger(index) && index >= 0 && index < current.length
+          ? current[index]
+          : undefined;
+    } else if (
+      current &&
+      typeof current === "object" &&
+      Object.prototype.hasOwnProperty.call(current, segment)
+    ) {
+      current = (current as Record<string, unknown>)[segment];
+    } else current = undefined;
+    if (current === undefined) throw new Error(`Dangling $ref: ${pointer}`);
+  }
+  return current;
+}
+
+function refDangling(schema: unknown): string[] {
+  return refsIn(schema).filter((ref) => {
+    try {
+      resolvePointer(schema, ref);
+      return false;
+    } catch {
+      return true;
+    }
+  });
+}
+
+function refCycles(
+  schema: unknown,
+  defsKey: string,
+  defs: Record<string, unknown>,
+): string[] {
+  const roots = [
+    ...Object.keys(defs).map((name) => `#/${defsKey}/${name}`),
+    ...new Set(refsIn(schema)),
+  ];
+  return roots.filter((start) => {
+    const cyclic = (pointer: string, stack: string[]): boolean =>
+      stack.includes(pointer) ||
+      refsIn(resolvePointer(schema, pointer)).some((ref) =>
+        cyclic(ref, [...stack, pointer]),
+      );
+    return cyclic(start, []);
+  });
+}
+
+function expandRefs(schema: unknown, node: unknown = schema): unknown {
+  if (Array.isArray(node)) return node.map((item) => expandRefs(schema, item));
+  if (!node || typeof node !== "object") return node;
+  const record = node as Record<string, unknown>;
+  if (typeof record.$ref === "string") {
+    const { $ref, ...rest } = record;
+    const target = expandRefs(schema, resolvePointer(schema, $ref)) as Record<
+      string,
+      unknown
+    >;
+    return Object.keys(rest).length ? { ...target, ...rest } : target;
+  }
+  return Object.fromEntries(
+    Object.entries(record).map(([key, value]) => [
+      key,
+      expandRefs(schema, value),
+    ]),
+  );
+}
+
 async function connect(catalog: Catalog, description?: string) {
   const server = await createMcpApp({
     name: "test",
@@ -142,6 +236,33 @@ describe("@json-render/mcp server", () => {
       });
       expect(bogus.isError).toBe(true);
       expect(bogus.text).toContain("bogus");
+    } finally {
+      await close();
+    }
+  });
+
+  it("accepts a JSON-stringified spec", async () => {
+    const { client, call, close } = await connect(reproCatalog);
+    try {
+      const spec = one("Button", { label: "Go" });
+      const parsed = await call(JSON.stringify(spec));
+      expect(parsed.isError).toBe(false);
+      expect(JSON.parse(parsed.text)).toEqual(spec);
+
+      const invalidJson = await call("{bad");
+      expect(invalidJson.isError).toBe(true);
+      expect(invalidJson.text).toContain("Invalid JSON string");
+
+      expect((await call("42")).isError).toBe(true);
+      expect((await call(JSON.stringify(one("Button", {})))).isError).toBe(
+        true,
+      );
+
+      const tool = (await client.listTools()).tools[0]!;
+      const advertised = (
+        tool.inputSchema as { properties: { spec: { type?: string } } }
+      ).properties.spec;
+      expect(advertised.type).toBe("object");
     } finally {
       await close();
     }
@@ -272,14 +393,12 @@ describe("@json-render/mcp server", () => {
       );
 
       const serialized = JSON.stringify(tool.inputSchema);
-      expect(serialized.length).toBeLessThan(60000);
+      expect(serialized.length).toBeLessThan(45000);
       expect(serialized).toContain("Additional CSS classes");
-      const defs = Object.keys(
-        (tool.inputSchema as { $defs?: Record<string, unknown> }).$defs ?? {},
-      );
-      expect(defs).toEqual(
+      const schema = tool.inputSchema as Record<string, unknown>;
+      const defs = (schema.$defs ?? {}) as Record<string, unknown>;
+      expect(Object.keys(defs)).toEqual(
         expect.arrayContaining([
-          "JsonValue",
           "VisibilityCondition",
           "PropExpression",
           "RepeatConfig",
@@ -288,7 +407,12 @@ describe("@json-render/mcp server", () => {
           "ActionBindings",
         ]),
       );
-      expect(defs.some((d) => /^__schema\d+$/.test(d))).toBe(false);
+      expect(Object.keys(defs).some((d) => /^__schema\d+$/.test(d))).toBe(
+        false,
+      );
+      expect(refDangling(schema)).toEqual([]);
+      expect(refCycles(schema, "$defs", defs)).toEqual([]);
+      expect(JSON.stringify(expandRefs(schema)).length).toBeLessThan(120000);
 
       expect(
         (
@@ -303,45 +427,221 @@ describe("@json-render/mcp server", () => {
           )
         ).isError,
       ).toBe(false);
-      expect((await call(one("Card", { title: "Overview" }))).isError).toBe(
-        true,
-      );
+      const omitted = await call(one("Card", { title: "Overview" }));
+      expect(omitted.isError).toBe(false);
+      expect(JSON.parse(omitted.text).elements.a.props).toEqual({
+        title: "Overview",
+        description: null,
+        maxWidth: null,
+        centered: null,
+        className: null,
+      });
+      expect((await call(one("Button", {}))).isError).toBe(true);
       expect(
         (
           await call({
             root: "a",
             elements: {
-              a: {
-                type: "Card",
-                props: {
-                  title: "Overview",
-                  description: null,
-                  maxWidth: null,
-                  centered: null,
-                  className: null,
-                },
-              },
+              a: { type: "Card", props: { title: "Overview" } },
             },
           })
         ).isError,
       ).toBe(true);
       expect(
-        (
-          await call(
-            one("Card", {
-              title: "Overview",
-              description: null,
-              maxWidth: null,
-              centered: null,
-              className: null,
-              bogus: true,
-            }),
-          )
-        ).isError,
+        (await call(one("Card", { title: "Overview", bogus: true }))).isError,
       ).toBe(true);
     } finally {
       await close();
       await second.close();
+    }
+  });
+
+  it("breaks $ref cycles from recursive catalog props", async () => {
+    const Tree = z.object({
+      label: z.string(),
+      children: z.array(z.lazy(() => Tree)).optional(),
+    });
+    const { client, call, close } = await connect(
+      defineCatalog(reactSchema, {
+        components: { Tree: { props: Tree, description: "Tree" } },
+        actions: {},
+      }),
+    );
+    try {
+      const schema = (await client.listTools()).tools[0]!.inputSchema as Record<
+        string,
+        unknown
+      >;
+      const defs = (schema.$defs ?? {}) as Record<string, unknown>;
+      expect(Object.keys(defs).length).toBeGreaterThan(0);
+      expect(refDangling(schema)).toEqual([]);
+      expect(refCycles(schema, "$defs", defs)).toEqual([]);
+      const spec = {
+        root: "a",
+        elements: {
+          a: {
+            type: "Tree",
+            props: {
+              label: "a",
+              children: [{ label: "b", children: [{ label: "c" }] }],
+            },
+            children: [],
+          },
+        },
+      };
+      const ok = await call(spec);
+      expect(ok.isError).toBe(false);
+      expect(JSON.parse(ok.text).elements.a.props).toEqual(
+        spec.elements.a.props,
+      );
+    } finally {
+      await close();
+    }
+  });
+
+  it("reports actionable validation errors", async () => {
+    const { call, close } = await connect(
+      defineCatalog(reactSchema, {
+        components: shadcnComponentDefinitions,
+        actions: {},
+      }),
+    );
+    const cases: [Record<string, unknown>, string[]][] = [
+      [one("Button", {}), ["props.label", "expected string"]],
+      [
+        one("Card", { maxWidth: "xl" }),
+        ["props.maxWidth", '"sm"|"md"|"lg"|"full"'],
+      ],
+      [
+        one(
+          "Button",
+          { label: "Go" },
+          { on: { press: { action: "exorcise" } } },
+        ),
+        ["on.press.action", '"exorcise"', "Available actions:", "setState"],
+      ],
+      [
+        one(
+          "Button",
+          { label: "Go" },
+          { on: { press: { action: "setState" } } },
+        ),
+        ["on.press.params", "expected object"],
+      ],
+      [
+        one("Ghost", {}),
+        ["elements.a.type", '"Ghost"', "Available components:"],
+      ],
+      [
+        one("Button", { label: { $state: 123 } }),
+        ["props.label.$state", "expected string"],
+      ],
+      [
+        one("Tabs", { tabs: [{ label: 42, value: "x" }] }),
+        ["props.tabs.0.label", "expected string"],
+      ],
+      [
+        one(
+          "Button",
+          { label: "Go" },
+          { visible: { $state: "/a", $item: "b" } },
+        ),
+        ["Unrecognized key"],
+      ],
+      [
+        one("Button", { label: { foo: "bar" } }),
+        ["props.label", "expected string", "received object"],
+      ],
+      [
+        one("Button", { label: { $bogus: "/x" } }),
+        ["Unrecognized key", '"$bogus"'],
+      ],
+    ];
+    try {
+      for (const [spec, expected] of cases) {
+        const result = await call(spec);
+        expect(result.isError).toBe(true);
+        for (const part of expected) expect(result.text).toContain(part);
+      }
+    } finally {
+      await close();
+    }
+  });
+
+  it("omits nullable props while keeping defaults and refinements", async () => {
+    const { client, call, close } = await connect(
+      defineCatalog(reactSchema, {
+        components: {
+          Panel: {
+            props: z.object({
+              title: z.string().nullable(),
+              mode: z.string().default("configured").nullable(),
+              rows: z.array(
+                z.object({ align: z.enum(["left", "right"]).nullable() }),
+              ),
+            }),
+            description: "Panel",
+          },
+        },
+        actions: {
+          pin: {
+            params: z
+              .object({
+                id: z.string().nullable().describe("Item identifier"),
+              })
+              .refine((p) => p.id !== "x", { message: "id cannot be x" }),
+            description: "Pin an item",
+          },
+          tag: {
+            params: z.object({
+              label: z.string().describe("Tag name"),
+              headers: z.record(z.string(), z.string()),
+            }),
+            description: "Tag an item",
+          },
+        },
+      }),
+    );
+    try {
+      const schema = (await client.listTools()).tools[0]!.inputSchema as Record<
+        string,
+        any
+      >;
+      expect(
+        schema.properties.spec.properties.elements.additionalProperties
+          .properties.props.required,
+      ).toEqual(["rows"]);
+      expect(schema.properties.spec.description).toContain(
+        "- pin(params: { id?: string | null (Item identifier) }): Pin an item",
+      );
+      expect(schema.properties.spec.description).toContain(
+        "- tag(params: { label: string (Tag name), headers: Record<string, string> }): Tag an item",
+      );
+
+      const ok = await call(
+        one(
+          "Panel",
+          { rows: [{}] },
+          { on: { press: { action: "pin", params: {} } } },
+        ),
+      );
+      expect(ok.isError).toBe(false);
+      expect(JSON.parse(ok.text).elements.a).toMatchObject({
+        props: { title: null, mode: "configured", rows: [{ align: null }] },
+        on: { press: { action: "pin", params: { id: null } } },
+      });
+
+      const bad = await call(
+        one(
+          "Panel",
+          { title: { $state: "/t" }, rows: [{}] },
+          { on: { press: { action: "pin", params: { id: "x" } } } },
+        ),
+      );
+      expect(bad.isError).toBe(true);
+      expect(bad.text).toContain("id cannot be x");
+    } finally {
+      await close();
     }
   });
 
@@ -351,7 +651,7 @@ describe("@json-render/mcp server", () => {
         components: {
           Frame: {
             props: z.object({
-              val: z.string().meta({ id: "JsonValue" }),
+              val: z.string().meta({ id: "VisibilityCondition" }),
               expr: z.string().meta({ id: "PropExpression" }),
             }),
             description: "Frame",
@@ -361,11 +661,17 @@ describe("@json-render/mcp server", () => {
     );
     try {
       const tool = (await img.client.listTools()).tools[0]!;
-      const defs = Object.keys(
-        (tool.inputSchema as { $defs?: Record<string, unknown> }).$defs ?? {},
+      const defs = (tool.inputSchema as { $defs?: Record<string, unknown> })
+        .$defs!;
+      expect(Object.keys(defs)).toEqual(
+        expect.arrayContaining(["VisibilityCondition_jr", "PropExpression_jr"]),
       );
-      expect(defs).toContain("JsonValue_jr");
-      expect(defs).toContain("PropExpression_jr");
+      expect(defs.PropExpression).toBeUndefined();
+      expect(defs.VisibilityCondition).toBeUndefined();
+      expect(defs.PropExpression_jr).toEqual({
+        type: "object",
+        description: "Dynamic expression",
+      });
       expect(
         (await img.call(one("Frame", { val: "a", expr: "b" }, { on: {} })))
           .isError,
@@ -390,6 +696,20 @@ describe("@json-render/mcp server", () => {
       expect((await custom.call({ title: 42 })).isError).toBe(true);
     } finally {
       await custom.close();
+    }
+
+    const rawSpec = await connect(
+      defineCatalog(
+        defineSchema((s) => ({ spec: s.string(), catalog: s.object({}) })),
+        {},
+      ),
+    );
+    try {
+      const res = await rawSpec.call("hello");
+      expect(res.isError).toBe(false);
+      expect(JSON.parse(res.text)).toBe("hello");
+    } finally {
+      await rawSpec.close();
     }
 
     const extendedFlat = await connect(

@@ -92,14 +92,14 @@
     "@json-render/core": "workspace:*"
   },
   "peerDependencies": {
-    "tui": "^0.2.1",
+    "tui": ">=0.5.0 <0.6.0",
     "zod": "^4.0.0"
   },
   "devDependencies": {
     "@internal/typescript-config": "workspace:*",
     "@types/node": "^22.0.0",
     "tsup": "^8.0.2",
-    "tui": "^0.2.1",
+    "tui": "^0.5.2",
     "typescript": "^5.4.5",
     "zod": "^4.3.6"
   }

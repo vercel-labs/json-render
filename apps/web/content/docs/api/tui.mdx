@@ -8,7 +8,7 @@ Native-compilable terminal renderer powered by [Vercel Labs `tui`](https://tui-s
 
 <PackageInstall packages="@json-render/core @json-render/tui tui zod" />
 
-Peer dependencies: `tui ^0.2.1` and `zod ^4.0.0`. Node.js 24 or later is required.
+Peer dependencies: `tui >=0.5.0 <0.6.0` and `zod ^4.0.0`. Node.js 24 or later is required.
 
 ## Quick start
 
@@ -83,7 +83,7 @@ The catalog includes 16 components. Each definition declares its props, slots, d
 <tr><td>Tone</td><td><code>default</code>, <code>primary</code>, <code>success</code>, <code>destructive</code>, <code>muted</code>, <code>highlight</code>, <code>selected</code>, <code>code</code>, <code>link</code>, <code>heading</code>, <code>border</code>, <code>match</code></td></tr>
 <tr><td>Color</td><td><code>default</code>, an integer from 0 to 255, or a <code>#rrggbb</code> string</td></tr>
 <tr><td>Border</td><td><code>rounded</code>, <code>single</code>, <code>double</code>, <code>heavy</code></td></tr>
-<tr><td>Agent mode</td><td><code>secret</code> redacts structured state metadata, <code>hidden</code> omits the component from the snapshot's component list; neither hides text on <code>snapshot.screen</code></td></tr>
+<tr><td>Agent mode</td><td><code>secret</code> redacts structured state metadata and masks the control on <code>snapshot.screen</code>; <code>hidden</code> omits the component from the snapshot's component list and blanks the control on <code>snapshot.screen</code></td></tr>
 <tr><td>Items</td><td>Objects with <code>value</code> and <code>label</code> strings</td></tr>
 <tr><td>Canvas shapes</td><td><code>point</code>, <code>line</code>, <code>rect</code>, and <code>circle</code>, each with coordinates and a color</td></tr>
 </tbody>
@@ -286,7 +286,7 @@ tui.press("enter");
 const screen = tui.screen();
 ```
 
-`agent: "secret"` redacts a component's structured state metadata as `[redacted]`, and `agent: "hidden"` omits the component from the snapshot's component list. Neither hides text already rendered on `snapshot.screen`, so they are not confidentiality controls.
+`agent: "secret"` redacts a component's structured state metadata as `[redacted]`, and `agent: "hidden"` omits the component from the snapshot's component list. On `snapshot.screen`, `tui` also masks the control of a `secret` component with `#` and blanks a `hidden` one. The `label` stays visible, as does the same value drawn by another component, such as a `Text` bound to the same state path, so these modes are not complete confidentiality controls.
 
 ## Subpath exports
 

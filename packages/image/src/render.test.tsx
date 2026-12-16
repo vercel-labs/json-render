@@ -1,4 +1,6 @@
-import { describe, it, expect } from "vitest";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { describe, it, expect, vi } from "vitest";
 import type { Spec } from "@json-render/core";
 import { renderToSvg, renderToPng } from "./render";
 
@@ -44,6 +46,57 @@ describe("renderToSvg", () => {
     const svg = await renderToSvg(minimalSpec, { width: 800, height: 600 });
     expect(svg).toContain('width="800"');
     expect(svg).toContain('height="600"');
+  });
+
+  it("ignores non-string text values in Text and Heading", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockRejectedValue(new Error("Unexpected image fetch"));
+    try {
+      const injectedImage = {
+        type: "img",
+        props: {
+          src: "http://127.0.0.1:12345/private.png",
+          width: 10,
+          height: 10,
+        },
+      };
+      const spec: Spec = {
+        root: "frame",
+        elements: {
+          frame: {
+            type: "Frame",
+            props: { width: 400, height: 200, backgroundColor: "#ffffff" },
+            children: ["heading", "text"],
+          },
+          heading: {
+            type: "Heading",
+            props: { text: injectedImage },
+            children: [],
+          },
+          text: {
+            type: "Text",
+            props: { text: injectedImage },
+            children: [],
+          },
+        },
+      };
+      const svg = await renderToSvg(spec, {
+        fonts: [
+          {
+            name: "Geist",
+            data: await readFile(
+              path.join(process.cwd(), "apps/web/public/Geist-Regular.ttf"),
+            ),
+            weight: 400,
+          },
+        ],
+      });
+      expect(svg).toContain("<svg");
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
   it("rejects specs that exceed the node budget", async () => {
@@ -194,6 +247,91 @@ describe("renderToSvg", () => {
     };
     const svg = await renderToSvg(spec);
     expect(svg).toContain("<svg");
+  });
+
+  it("escapes crafted color values instead of injecting SVG markup", async () => {
+    const elementInjection = 'red"><script>alert(1)</script><rect fill="';
+    const attributeInjection = 'red"/><path data-pwned="true"/><text fill="red';
+
+    const spec: Spec = {
+      root: "frame",
+      elements: {
+        frame: {
+          type: "Frame",
+          props: { width: 400, height: 200, backgroundColor: elementInjection },
+          children: ["box"],
+        },
+        box: {
+          type: "Box",
+          props: {
+            width: 100,
+            height: 50,
+            backgroundColor: attributeInjection,
+            borderRadius: 8,
+          },
+          children: [],
+        },
+      },
+    };
+
+    const svg = await renderToSvg(spec);
+
+    expect(svg).not.toContain("<script");
+    expect(svg).not.toContain('<path data-pwned="true"');
+    expect(svg).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(svg).toContain("&lt;path data-pwned=&quot;true&quot;/&gt;");
+  });
+
+  it("keeps declared Frame size when padding is set", async () => {
+    const width = 400;
+    const height = 200;
+    const padding = 50;
+
+    const spec: Spec = {
+      root: "frame",
+      elements: {
+        frame: {
+          type: "Frame",
+          props: { width, height, padding, backgroundColor: "#ffffff" },
+          children: ["box"],
+        },
+        box: {
+          type: "Box",
+          props: {
+            width: 100,
+            height: 50,
+            padding: 10,
+            backgroundColor: "#ff0000",
+          },
+          children: [],
+        },
+      },
+    };
+
+    const svg = await renderToSvg(spec);
+    const rects = [
+      ...svg.matchAll(
+        /<rect x="([\d.-]+)" y="([\d.-]+)" width="([\d.-]+)" height="([\d.-]+)"/g,
+      ),
+    ].map(([, x, y, w, h]) => ({
+      x: Number(x),
+      y: Number(y),
+      width: Number(w),
+      height: Number(h),
+    }));
+
+    expect(rects).toContainEqual({ x: 0, y: 0, width, height });
+    expect(rects).toContainEqual({
+      x: padding,
+      y: padding,
+      width: 100,
+      height: 50,
+    });
+
+    for (const rect of rects) {
+      expect(rect.x + rect.width).toBeLessThanOrEqual(width);
+      expect(rect.y + rect.height).toBeLessThanOrEqual(height);
+    }
   });
 
   it("renders without standard components when includeStandard is false", async () => {
