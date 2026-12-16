@@ -323,17 +323,20 @@ function satisfiesRequiredArg(
   return typeof value === "string";
 }
 
+function isProduction(): boolean {
+  try {
+    return process.env.NODE_ENV === "production";
+  } catch {
+    return false;
+  }
+}
+
 function warnRequiredCheckArgs(
   type: string,
   rawArgs: Record<string, unknown> | undefined,
   resolvedArgs: Record<string, unknown>,
 ): void {
-  if (
-    typeof process !== "undefined" &&
-    process.env?.NODE_ENV === "production"
-  ) {
-    return;
-  }
+  if (isProduction()) return;
 
   const required = REQUIRED_CHECK_ARGS[type];
   if (!required) return;

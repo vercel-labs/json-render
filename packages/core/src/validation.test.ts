@@ -822,6 +822,23 @@ describe("missing check args warnings", () => {
     warn.mockRestore();
   });
 
+  it("suppresses missing-argument warnings when NODE_ENV is production", () => {
+    _resetWarnedCheckArgs();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubEnv("NODE_ENV", "production");
+    try {
+      const result = runValidationCheck(
+        { type: "between", args: { min: 1 }, message: "Out of range" },
+        { value: 5, stateModel: {} },
+      );
+      expect(result.valid).toBe(false);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+      warn.mockRestore();
+    }
+  });
+
   it("does not warn for a custom validation function", () => {
     _resetWarnedCheckArgs();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
