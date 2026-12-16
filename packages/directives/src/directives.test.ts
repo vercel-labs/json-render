@@ -341,15 +341,14 @@ describe("$count", () => {
 // ============================================================================
 
 describe("$truncate", () => {
-  it("truncates long text", () => {
+  it("truncates long text to the length budget", () => {
     const ctx = makeCtx();
-    const text = "a".repeat(200);
     const result = resolvePropValue(
-      { $truncate: text, length: 10, suffix: "..." },
+      { $truncate: "Hello, world!", length: 10, suffix: "..." },
       ctx,
     ) as string;
-    expect(result.length).toBe(13);
-    expect(result).toBe("a".repeat(10) + "...");
+    expect(result).toBe("Hello, ...");
+    expect([...result]).toHaveLength(10);
   });
 
   it("does not truncate short text", () => {
@@ -363,7 +362,8 @@ describe("$truncate", () => {
     const ctx = makeCtx();
     const text = "a".repeat(200);
     const result = resolvePropValue({ $truncate: text }, ctx) as string;
-    expect(result.length).toBe(103); // 100 + "..."
+    expect(result).toBe("a".repeat(97) + "...");
+    expect([...result]).toHaveLength(100);
   });
 
   it("resolves dynamic values", () => {
@@ -373,23 +373,34 @@ describe("$truncate", () => {
         { $truncate: { $state: "/body" }, length: 11, suffix: "…" },
         ctx,
       ),
-    ).toBe("hello world…");
+    ).toBe("hello worl…");
   });
 
-  it("counts length in unicode code points", () => {
+  it("counts the length budget in unicode code points", () => {
     const ctx = makeCtx();
     expect(
       resolvePropValue(
-        { $truncate: "Great day \u{1F600} yes", length: 11 },
+        { $truncate: "Great \u{1F600} day yes", length: 11 },
         ctx,
       ),
-    ).toBe("Great day \u{1F600}...");
+    ).toBe("Great \u{1F600} ...");
     expect(
       resolvePropValue(
-        { $truncate: "Great day \u{1F600} yes", length: 10 },
+        { $truncate: "Great \u{1F600} day yes", length: 9 },
         ctx,
       ),
-    ).toBe("Great day ...");
+    ).toBe("Great ...");
+  });
+
+  it("never splits a surrogate pair", () => {
+    const ctx = makeCtx();
+    const result = resolvePropValue(
+      { $truncate: "\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}", length: 4 },
+      ctx,
+    ) as string;
+    expect(result).toBe("\u{1F600}...");
+    expect(result.length).toBe(5);
+    expect([...result]).toHaveLength(4);
   });
 
   it("does not truncate text whose code point length fits", () => {
@@ -399,16 +410,58 @@ describe("$truncate", () => {
     ).toBe("\u{1F600}\u{1F600}");
   });
 
-  it("keeps the suffix for empty text with a negative length", () => {
-    const ctx = makeCtx();
-    expect(resolvePropValue({ $truncate: "", length: -1 }, ctx)).toBe("...");
-  });
-
-  it("counts a negative length back from the end of the text", () => {
+  it("clamps the suffix when the length is shorter than it", () => {
     const ctx = makeCtx();
     expect(
-      resolvePropValue({ $truncate: "\u{1F600}\u{1F600}", length: -1 }, ctx),
-    ).toBe("\u{1F600}...");
+      resolvePropValue({ $truncate: "abcdef", length: 2, suffix: "..." }, ctx),
+    ).toBe("..");
+  });
+
+  it("keeps only the suffix when the length equals its size", () => {
+    const ctx = makeCtx();
+    expect(
+      resolvePropValue({ $truncate: "abcdef", length: 3, suffix: "..." }, ctx),
+    ).toBe("...");
+  });
+
+  it("returns an empty string when no length remains", () => {
+    const ctx = makeCtx();
+    expect(resolvePropValue({ $truncate: "abcdef", length: 0 }, ctx)).toBe("");
+    expect(resolvePropValue({ $truncate: "", length: 0 }, ctx)).toBe("");
+    expect(resolvePropValue({ $truncate: "abcdef", length: -1 }, ctx)).toBe("");
+  });
+
+  it("counts suffix emoji as single code points", () => {
+    const ctx = makeCtx();
+    expect(
+      resolvePropValue(
+        { $truncate: "abcdef", length: 3, suffix: "\u{1F600}" },
+        ctx,
+      ),
+    ).toBe("ab\u{1F600}");
+    expect(
+      resolvePropValue(
+        { $truncate: "abcdef", length: 1, suffix: "\u{1F600}\u{1F600}" },
+        ctx,
+      ),
+    ).toBe("\u{1F600}");
+  });
+
+  it("keeps the text when the suffix is empty", () => {
+    const ctx = makeCtx();
+    expect(
+      resolvePropValue({ $truncate: "abcdef", length: 3, suffix: "" }, ctx),
+    ).toBe("abc");
+  });
+
+  it("normalizes fractional and NaN lengths", () => {
+    const ctx = makeCtx();
+    expect(
+      resolvePropValue({ $truncate: "Hello, world!", length: 10.9 }, ctx),
+    ).toBe("Hello, ...");
+    expect(resolvePropValue({ $truncate: "abcdef", length: NaN }, ctx)).toBe(
+      "",
+    );
   });
 });
 
