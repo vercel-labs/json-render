@@ -484,11 +484,35 @@ describe("React catalog runtime state", () => {
     type Element = Spec["elements"][string];
 
     expectTypeOf<Element["type"]>().toEqualTypeOf<"Button" | "Field">();
-    expectTypeOf<Element["props"]>().toEqualTypeOf<
-      { label: string } | { value: string }
-    >();
+    expectTypeOf<Element["props"]>().toEqualTypeOf<Record<string, unknown>>();
     expectTypeOf<Spec["state"]>().toEqualTypeOf<
       Record<string, unknown> | undefined
     >();
+  });
+
+  it("accepts raw prop expressions in ReactSpec", () => {
+    type Spec = ReactSpec<typeof catalog.data>;
+    const spec: Spec = {
+      root: "button",
+      elements: {
+        button: {
+          type: "Button",
+          props: {
+            label: { $state: "/label" },
+            tone: {
+              $cond: { $state: "/dark" },
+              $then: "dark",
+              $else: "light",
+            },
+          },
+          children: [],
+        },
+      },
+    };
+
+    expect(spec.elements["button"]?.props).toEqual({
+      label: { $state: "/label" },
+      tone: { $cond: { $state: "/dark" }, $then: "dark", $else: "light" },
+    });
   });
 });

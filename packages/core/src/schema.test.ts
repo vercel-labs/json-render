@@ -485,6 +485,8 @@ describe("catalog.prompt", () => {
           props: z.object({
             variant: z.literal("primary"),
             level: z.literal(42),
+            empty: z.literal(null),
+            hidden: z.literal(false),
           }),
           description: "",
           slots: [],
@@ -495,6 +497,8 @@ describe("catalog.prompt", () => {
     const prompt = catalog.prompt();
     expect(prompt).toContain('"variant":"primary"');
     expect(prompt).toContain('"level":42');
+    expect(prompt).toContain('"empty":null');
+    expect(prompt).toContain('"hidden":false');
   });
 
   it("uses explicit example over Zod-generated values", () => {
@@ -2152,12 +2156,37 @@ describe("InferSpec", () => {
     type Element = Spec["elements"][string];
 
     expectTypeOf<Element["type"]>().toEqualTypeOf<"Card" | "Button">();
-    expectTypeOf<Element["props"]>().toEqualTypeOf<
-      { title: string } | { label: string }
-    >();
+    expectTypeOf<Element["props"]>().toEqualTypeOf<Record<string, unknown>>();
     expectTypeOf<
       CatalogReferenceKeys<typeof catalog.data.actions>
     >().toEqualTypeOf<"go">();
+  });
+
+  it("keeps catalog keys in the catalog's own spec type", () => {
+    type OwnElement = (typeof catalog._specType)["elements"][string];
+    type Validated = NonNullable<ReturnType<typeof catalog.validate>["data"]>;
+    type ValidatedElement = Validated["elements"][string];
+
+    expectTypeOf<OwnElement["type"]>().toEqualTypeOf<"Card" | "Button">();
+    expectTypeOf<ValidatedElement["type"]>().toEqualTypeOf<"Card" | "Button">();
+  });
+
+  it("treats optional, numeric, and symbol-only catalogs as open", () => {
+    type Entry = { props: z.ZodType; description: string };
+
+    expectTypeOf<CatalogReferenceKeys<{}>>().toEqualTypeOf<string>();
+    expectTypeOf<
+      CatalogReferenceKeys<{ Text?: Entry }>
+    >().toEqualTypeOf<string>();
+    expectTypeOf<
+      CatalogReferenceKeys<Record<string, Entry>>
+    >().toEqualTypeOf<string>();
+    expectTypeOf<
+      CatalogReferenceKeys<Record<number, Entry>>
+    >().toEqualTypeOf<string>();
+    expectTypeOf<
+      CatalogReferenceKeys<{ [key: symbol]: Entry }>
+    >().toEqualTypeOf<string>();
   });
 
   it("falls back to open types for empty and index-signature catalogs", () => {

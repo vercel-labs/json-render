@@ -163,6 +163,8 @@ const stateShape = defineSchema((s) => ({
   .createCatalog({})
   .zodSchema() as ZodObject;
 
+type ReactCatalogInput = Parameters<typeof schema.createCatalog>[0];
+
 const createGenerationCatalog = schema.createCatalog;
 
 schema.createCatalog = function createRuntimeCatalog<
@@ -170,7 +172,7 @@ schema.createCatalog = function createRuntimeCatalog<
 >(this: ReactSchema, data: TCatalog) {
   const catalog = createGenerationCatalog.call(
     this,
-    data,
+    data as ReactCatalogInput,
   ) as unknown as Catalog<typeof schema.definition, TCatalog>;
   // A schema built from a custom definition owns its own state handling.
   if (this.definition !== schema.definition) return catalog;
