@@ -557,22 +557,58 @@ function isPatchShaped(value: unknown): boolean {
   return "op" in candidate && ("path" in candidate || "from" in candidate);
 }
 
-const PATCH_FIRST_FIELD = /^\{\s*"(?:op|path|from|value)"\s*:/;
-const PATCH_OP_FIELD = /"op"\s*:/;
-const PATCH_PATH_FIELD = /"path"\s*:/;
-const PATCH_FROM_FIELD = /"from"\s*:/;
-
 /**
- * Whether text that does not parse was clearly meant to be a patch: it opens
- * with a patch field and carries an `op` plus a `path` or a `from`.
- *
- * A prose sentence that only wraps a JSON example, such as
- * `{"example":{"op":"add","path":"/a"}} is a wrapper.`, is not one.
+ * Whether text that does not parse was clearly meant to be a patch: its
+ * top-level object carries an `op` key plus a `path` or `from` key, with no
+ * trailing prose after the closing brace.
  */
 function isBrokenPatchShaped(trimmed: string): boolean {
-  if (!PATCH_FIRST_FIELD.test(trimmed)) return false;
-  if (!PATCH_OP_FIELD.test(trimmed)) return false;
-  return PATCH_PATH_FIELD.test(trimmed) || PATCH_FROM_FIELD.test(trimmed);
+  if (!trimmed.startsWith("{")) return false;
+  let depth = 0;
+  let hasOp = false;
+  let hasTarget = false;
+  let i = 0;
+
+  while (i < trimmed.length) {
+    const ch = trimmed[i]!;
+    if (ch === '"') {
+      const start = i + 1;
+      i++;
+      while (i < trimmed.length) {
+        if (trimmed[i] === "\\") {
+          i += 2;
+          continue;
+        }
+        if (trimmed[i] === '"') break;
+        i++;
+      }
+      if (i >= trimmed.length) break;
+      const key = trimmed.slice(start, i);
+      i++;
+      if (depth === 1) {
+        let j = i;
+        while (j < trimmed.length && /\s/.test(trimmed[j]!)) j++;
+        if (trimmed[j] === ":") {
+          if (key === "op") hasOp = true;
+          else if (key === "path" || key === "from") hasTarget = true;
+        }
+      }
+      continue;
+    }
+    if (ch === "{" || ch === "[") {
+      depth++;
+    } else if (ch === "}" || ch === "]") {
+      depth--;
+      if (depth === 0) {
+        const rest = trimmed.slice(i + 1).trim();
+        if (rest && !/^[}\]]+$/.test(rest)) return false;
+        break;
+      }
+    }
+    i++;
+  }
+
+  return hasOp && hasTarget;
 }
 
 /**
@@ -798,11 +834,11 @@ export function applySpecStreamPatch<T extends Record<string, unknown>>(
       const moveValue = getByPath(obj, from);
       const hadSource = hasPath(obj, from);
       removeByPath(obj, from);
-      if (!canAddAtPath(obj, patch.path)) {
-        if (hadSource) restoreMovedValue(obj, from, moveValue);
-        break;
-      }
       try {
+        if (!canAddAtPath(obj, patch.path)) {
+          if (hadSource) restoreMovedValue(obj, from, moveValue);
+          break;
+        }
         addByPath(obj, patch.path, moveValue);
       } catch (error) {
         if (hadSource) restoreMovedValue(obj, from, moveValue);
