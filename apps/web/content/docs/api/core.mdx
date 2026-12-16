@@ -164,13 +164,31 @@ interface PromptOptions {
   customRules?: string[];    // Additional rules to append
   mode?: "standalone" | "inline" | "generate" | "chat"; // Output mode (default: "standalone")
   editModes?: EditMode[];    // Edit modes to document in prompt (default: ["patch"])
+  components?: { include?: string[]; exclude?: string[] }; // Limit described components
+  sections?: { include?: PromptSection[]; exclude?: PromptSection[] }; // Limit prompt sections
 }
+
+type PromptSection = "format" | "examples" | "state" | "components" | "actions" | "rules";
 
 interface SpecValidationResult<T> {
   success: boolean;
   data?: T;               // Validated spec (if success)
   error?: z.ZodError;     // Validation errors (if failed)
 }
+```
+
+### Prompt Filters
+
+`components` limits which catalog components the prompt describes and `sections` limits which parts of the prompt are generated. Both accept `include` and `exclude`, and `include` wins when both are set. Catalog order is preserved. Unknown names log a console warning and are ignored.
+
+A filtered catalog is also passed to a schema's `promptTemplate`, so `context.componentNames` and `context.catalog.components` match the filter.
+
+```typescript
+// Describe only the components and sections a request needs
+const focusedPrompt = catalog.prompt({
+  components: { include: ["Card", "Text"] },
+  sections: { exclude: ["examples", "state"] },
+});
 ```
 
 ### Catalog Methods

@@ -140,7 +140,17 @@ const systemPrompt = catalog.prompt({
     "Use Card components for grouping",
   ],
 });
+
+// Describe only what a request needs
+const focusedPrompt = catalog.prompt({
+  components: { include: ["Card", "Text", "Button"] },
+  sections: { exclude: ["examples"] },
+});
 ```
+
+`components` limits which catalog components the prompt describes, and `sections` limits which parts of the prompt are generated. Both accept `include` and `exclude`, and `include` wins when both are set. Catalog order is preserved. Unknown names are reported with a console warning and ignored. The available sections are `format`, `examples`, `state`, `components`, `actions`, and `rules`.
+
+A filtered catalog is also passed to a schema's `promptTemplate`, so `context.componentNames` and `context.catalog.components` stay consistent with the filter.
 
 ### Stream AI Responses (SpecStream)
 

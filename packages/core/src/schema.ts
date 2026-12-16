@@ -150,6 +150,33 @@ export interface JsonSchemaOptions {
 }
 
 /**
+ * Named regions of the generated system prompt
+ */
+export type PromptSection =
+  | "format"
+  | "examples"
+  | "state"
+  | "components"
+  | "actions"
+  | "rules";
+
+/**
+ * Selects which prompt sections are generated. `include` wins over `exclude`.
+ */
+export interface PromptSectionFilter {
+  include?: PromptSection[];
+  exclude?: PromptSection[];
+}
+
+/**
+ * Selects which catalog components are described in the prompt. `include` wins over `exclude`.
+ */
+export interface PromptComponentFilter {
+  include?: string[];
+  exclude?: string[];
+}
+
+/**
  * Prompt generation options
  */
 export interface PromptOptions {
@@ -176,6 +203,16 @@ export interface PromptOptions {
    * field adds behavioral context. Pass the same array used at runtime.
    */
   directives?: DirectiveDefinition[];
+  /**
+   * Restrict the components described in the prompt. Unknown names are reported
+   * on the console. Filtered catalogs are passed to `promptTemplate` as well.
+   */
+  components?: PromptComponentFilter;
+  /**
+   * Restrict the prompt sections to generate. Unknown names are reported on the
+   * console. Defaults to every section, in canonical order.
+   */
+  sections?: PromptSectionFilter;
 }
 
 /**
@@ -918,84 +955,123 @@ function isExpressionIssue(
   return false;
 }
 
+const PROMPT_SECTION_ORDER: PromptSection[] = [
+  "format",
+  "examples",
+  "state",
+  "components",
+  "actions",
+  "rules",
+];
+
+interface ResolvedComponents<TCatalog> {
+  componentNames: string[];
+  components?: Record<string, CatalogComponentDef>;
+  catalogData: TCatalog;
+}
+
+interface PromptActionDef {
+  params?: z.ZodType;
+  description?: string;
+}
+
+interface PromptBuildInput {
+  options: PromptOptions;
+  mode: "standalone" | "inline";
+  componentNames: string[];
+  components?: Record<string, CatalogComponentDef>;
+  supportsNamedSlots: boolean;
+  comp1: string;
+  comp2: string;
+  comp1Props: Record<string, unknown>;
+  comp2Props: Record<string, unknown>;
+  dynamicProps: Record<string, unknown>;
+  exampleOutput: string;
+  actions?: Record<string, PromptActionDef>;
+  builtInActions: BuiltInAction[];
+  hasActions: boolean;
+  hasChecksComponents: boolean;
+  functions?: Record<string, unknown>;
+  directives?: DirectiveDefinition[];
+  defaultRules: string[];
+}
+
+interface PromptBlock {
+  section: PromptSection;
+  build: (input: PromptBuildInput) => string[];
+}
+
 /**
- * Generate system prompt from catalog
+ * Resolve the enabled prompt sections. `include` wins over `exclude`, and unknown
+ * section names are reported on the console.
  */
-function generatePrompt<TDef extends SchemaDefinition, TCatalog>(
-  catalog: Catalog<TDef, TCatalog>,
-  options: PromptOptions,
-): string {
-  // Check if schema has a custom prompt template
-  if (catalog.schema.promptTemplate) {
-    const context: PromptContext<TCatalog> = {
-      catalog: catalog.data,
-      componentNames: catalog.componentNames,
-      actionNames: catalog.actionNames,
-      options,
-      formatZodType,
-    };
-    return catalog.schema.promptTemplate(context);
+function resolveSections(filter?: PromptSectionFilter): Set<PromptSection> {
+  const include = filter?.include;
+  const exclude = filter?.exclude;
+  if (!include && !exclude) return new Set(PROMPT_SECTION_ORDER);
+  for (const section of [...(include ?? []), ...(exclude ?? [])]) {
+    if (!PROMPT_SECTION_ORDER.includes(section)) {
+      console.warn(`[json-render] Unknown prompt section "${section}"`);
+    }
   }
-
-  // Default JSONL element-tree format (for @json-render/react and similar)
-  const {
-    system = "You are a UI generator that outputs JSON.",
-    customRules = [],
-    mode: rawMode = "standalone",
-  } = options;
-
-  const mode: "standalone" | "inline" =
-    rawMode === "chat"
-      ? (console.warn(
-          '[json-render] mode "chat" is deprecated, use "inline" instead',
-        ),
-        "inline")
-      : rawMode === "generate"
-        ? (console.warn(
-            '[json-render] mode "generate" is deprecated, use "standalone" instead',
-          ),
-          "standalone")
-        : rawMode;
-
-  const lines: string[] = [];
-  lines.push(system);
-  lines.push("");
-
-  // Output format section - explain JSONL streaming patch format
-  if (mode === "inline") {
-    lines.push("OUTPUT FORMAT (text + JSONL, RFC 6902 JSON Patch):");
-    lines.push(
-      "You respond conversationally. When generating UI, first write a brief explanation (1-3 sentences), then output JSONL patch lines wrapped in a ```spec code fence.",
-    );
-    lines.push(
-      "The JSONL lines use RFC 6902 JSON Patch operations to build a UI tree. Always wrap them in a ```spec fence block:",
-    );
-    lines.push("  ```spec");
-    lines.push('  {"op":"add","path":"/root","value":"main"}');
-    lines.push(
-      '  {"op":"add","path":"/elements/main","value":{"type":"Card","props":{"title":"Hello"},"children":[]}}',
-    );
-    lines.push("  ```");
-    lines.push(
-      "If the user's message does not require a UI (e.g. a greeting or clarifying question), respond with text only — no JSONL.",
-    );
-  } else {
-    lines.push("OUTPUT FORMAT (JSONL, RFC 6902 JSON Patch):");
-    lines.push(
-      "Output JSONL (one JSON object per line) using RFC 6902 JSON Patch operations to build a UI tree.",
-    );
+  if (include) {
+    return new Set(PROMPT_SECTION_ORDER.filter((s) => include.includes(s)));
   }
-  lines.push(
-    "Each line is a JSON patch operation (add, remove, replace). Start with /root, then stream /elements and /state patches interleaved so the UI fills in progressively as it streams.",
-  );
-  lines.push("");
-  lines.push("Example output (each line is a separate JSON object):");
-  lines.push("");
+  const excluded = new Set(exclude ?? []);
+  return new Set(PROMPT_SECTION_ORDER.filter((s) => !excluded.has(s)));
+}
 
-  // Build example using actual catalog component names and props to avoid hallucinations
-  const allComponents = (catalog.data as Record<string, unknown>).components as
+/**
+ * Resolve the components described in the prompt. `include` wins over `exclude`
+ * and unknown component names are reported on the console. A filtered result
+ * carries a shallow catalog copy so prompt templates stay consistent.
+ */
+function resolveFilteredComponents<TCatalog>(
+  catalogData: TCatalog,
+  componentNames: string[],
+  filter?: PromptComponentFilter,
+): ResolvedComponents<TCatalog> {
+  const allComponents = (catalogData as Record<string, unknown>).components as
     | Record<string, CatalogComponentDef>
     | undefined;
+  const include = filter?.include;
+  const exclude = filter?.exclude;
+  if (!include && !exclude) {
+    return { componentNames, components: allComponents, catalogData };
+  }
+  for (const name of [...(include ?? []), ...(exclude ?? [])]) {
+    if (!componentNames.includes(name)) {
+      console.warn(`[json-render] Unknown component "${name}" in prompt`);
+    }
+  }
+  const selected = include
+    ? componentNames.filter((name) => include.includes(name))
+    : componentNames.filter((name) => !(exclude ?? []).includes(name));
+  const components: Record<string, CatalogComponentDef> = {};
+  for (const name of selected) {
+    const def = allComponents?.[name];
+    if (def) components[name] = def;
+  }
+  return {
+    componentNames: selected,
+    components,
+    catalogData: {
+      ...(catalogData as Record<string, unknown>),
+      components,
+    } as TCatalog,
+  };
+}
+
+/**
+ * Build the shared values every prompt block reads.
+ */
+function createPromptBuildInput<TDef extends SchemaDefinition, TCatalog>(
+  catalog: Catalog<TDef, TCatalog>,
+  options: PromptOptions,
+  mode: "standalone" | "inline",
+  resolved: ResolvedComponents<TCatalog>,
+): PromptBuildInput {
+  const { componentNames, components } = resolved;
   const specDefinition = catalog.schema.definition.spec;
   const specShape =
     specDefinition.kind === "object"
@@ -1011,15 +1087,12 @@ function generatePrompt<TDef extends SchemaDefinition, TCatalog>(
       ? (elementDefinition.inner as Record<string, SchemaType>)
       : undefined;
   const supportsNamedSlots = elementShape?.slots !== undefined;
-  const cn = catalog.componentNames;
-  const comp1 = cn[0] || "Component";
-  const comp2 = cn.length > 1 ? cn[1]! : comp1;
-  const comp1Def = allComponents?.[comp1];
-  const comp2Def = allComponents?.[comp2];
+  const comp1 = componentNames[0] || "Component";
+  const comp2 = componentNames.length > 1 ? componentNames[1]! : comp1;
+  const comp1Def = components?.[comp1];
+  const comp2Def = components?.[comp2];
   const comp1Props = comp1Def ? getExampleProps(comp1Def) : {};
   const comp2Props = comp2Def ? getExampleProps(comp2Def) : {};
-
-  // Find a string prop on comp2 to demonstrate $state dynamic bindings
   const dynamicPropName = comp2Def?.props
     ? findFirstStringProp(comp2Def.props)
     : null;
@@ -1071,12 +1144,173 @@ function generatePrompt<TDef extends SchemaDefinition, TCatalog>(
     }),
   ].join("\n");
 
+  const catalogData = catalog.data as Record<string, unknown>;
+  const actions = catalogData.actions as
+    | Record<string, PromptActionDef>
+    | undefined;
+  const builtInActions = catalog.schema.builtInActions ?? [];
+  const hasCustomActions = Boolean(actions && catalog.actionNames.length > 0);
+  const hasBuiltInActions = builtInActions.length > 0;
+  const functions = catalogData.functions as
+    | Record<string, unknown>
+    | undefined;
+  const hasChecksComponents = components
+    ? Object.entries(components).some(([, def]) => {
+        if (!def.props) return false;
+        return formatZodType(def.props).includes("checks");
+      })
+    : false;
+
+  return {
+    options,
+    mode,
+    componentNames,
+    components,
+    supportsNamedSlots,
+    comp1,
+    comp2,
+    comp1Props,
+    comp2Props,
+    dynamicProps,
+    exampleOutput,
+    actions,
+    builtInActions,
+    hasActions: hasCustomActions || hasBuiltInActions,
+    hasChecksComponents,
+    functions,
+    directives: options.directives,
+    defaultRules: catalog.schema.defaultRules ?? [],
+  };
+}
+
+/**
+ * Generate system prompt from catalog
+ */
+function generatePrompt<TDef extends SchemaDefinition, TCatalog>(
+  catalog: Catalog<TDef, TCatalog>,
+  options: PromptOptions,
+): string {
+  // Check if schema has a custom prompt template
+  const resolved = resolveFilteredComponents(
+    catalog.data,
+    catalog.componentNames,
+    options.components,
+  );
+
+  if (catalog.schema.promptTemplate) {
+    const context: PromptContext<TCatalog> = {
+      catalog: resolved.catalogData,
+      componentNames: resolved.componentNames,
+      actionNames: catalog.actionNames,
+      options,
+      formatZodType,
+    };
+    return catalog.schema.promptTemplate(context);
+  }
+
+  // Default JSONL element-tree format (for @json-render/react and similar)
+  const {
+    system = "You are a UI generator that outputs JSON.",
+    customRules = [],
+    mode: rawMode = "standalone",
+  } = options;
+
+  const mode: "standalone" | "inline" =
+    rawMode === "chat"
+      ? (console.warn(
+          '[json-render] mode "chat" is deprecated, use "inline" instead',
+        ),
+        "inline")
+      : rawMode === "generate"
+        ? (console.warn(
+            '[json-render] mode "generate" is deprecated, use "standalone" instead',
+          ),
+          "standalone")
+        : rawMode;
+
+  const input = createPromptBuildInput(catalog, options, mode, resolved);
+  const enabledSections = resolveSections(options.sections);
+  const lines: string[] = [system, ""];
+
+  for (const block of PROMPT_BLOCKS) {
+    if (enabledSections.has(block.section)) {
+      lines.push(...block.build(input));
+    }
+  }
+
+  return lines.join("\n");
+}
+
+/**
+ * Ordered registry of prompt blocks. Each block belongs to one named section and
+ * runs in the order the blocks appear here.
+ */
+const PROMPT_BLOCKS: PromptBlock[] = [
+  { section: "format", build: buildFormatSection },
+  { section: "examples", build: buildExamplesSection },
+  { section: "state", build: buildStateSection },
+  { section: "components", build: buildComponentsSection },
+  { section: "actions", build: buildActionsSection },
+  { section: "actions", build: buildEventsSection },
+  { section: "state", build: buildVisibilitySection },
+  { section: "state", build: buildDynamicPropsSection },
+  { section: "state", build: buildCustomDirectivesSection },
+  { section: "state", build: buildValidationSection },
+  { section: "state", build: buildStateWatchersSection },
+  { section: "rules", build: buildEditModesSection },
+  { section: "rules", build: buildRulesSection },
+];
+
+function buildFormatSection({ mode }: PromptBuildInput): string[] {
+  const lines: string[] = [];
+  if (mode === "inline") {
+    lines.push("OUTPUT FORMAT (text + JSONL, RFC 6902 JSON Patch):");
+    lines.push(
+      "You respond conversationally. When generating UI, first write a brief explanation (1-3 sentences), then output JSONL patch lines wrapped in a ```spec code fence.",
+    );
+    lines.push(
+      "The JSONL lines use RFC 6902 JSON Patch operations to build a UI tree. Always wrap them in a ```spec fence block:",
+    );
+    lines.push("  ```spec");
+    lines.push('  {"op":"add","path":"/root","value":"main"}');
+    lines.push(
+      '  {"op":"add","path":"/elements/main","value":{"type":"Card","props":{"title":"Hello"},"children":[]}}',
+    );
+    lines.push("  ```");
+    lines.push(
+      "If the user's message does not require a UI (e.g. a greeting or clarifying question), respond with text only — no JSONL.",
+    );
+  } else {
+    lines.push("OUTPUT FORMAT (JSONL, RFC 6902 JSON Patch):");
+    lines.push(
+      "Output JSONL (one JSON object per line) using RFC 6902 JSON Patch operations to build a UI tree.",
+    );
+  }
+  lines.push(
+    "Each line is a JSON patch operation (add, remove, replace). Start with /root, then stream /elements and /state patches interleaved so the UI fills in progressively as it streams.",
+  );
+  lines.push("");
+  return lines;
+}
+
+function buildExamplesSection({
+  componentNames,
+  exampleOutput,
+}: PromptBuildInput): string[] {
+  if (componentNames.length === 0) return [];
+  const lines: string[] = [];
+  lines.push("Example output (each line is a separate JSON object):");
+  lines.push("");
+
   lines.push(`${exampleOutput}
 
 Note: state patches appear right after the elements that use them, so the UI fills in as it streams. ONLY use component types from the AVAILABLE COMPONENTS list below.`);
   lines.push("");
+  return lines;
+}
 
-  // Initial state section
+function buildStateSection({ comp1, comp1Props }: PromptBuildInput): string[] {
+  const lines: string[] = [];
   lines.push("INITIAL STATE:");
   lines.push(
     "Specs include a /state field to seed the state model. Components with { $bindState } or { $bindItem } read from and write to this state, and $state expressions read from it.",
@@ -1153,12 +1387,18 @@ Note: state patches appear right after the elements that use them, so the UI fil
     'IMPORTANT: State paths use RFC 6901 JSON Pointer syntax (e.g. "/todos/0/title"). Do NOT use JavaScript-style dot notation (e.g. "/todos.length" is WRONG). To generate unique IDs for new items, use "$id" instead of trying to read array length.',
   );
   lines.push("");
+  return lines;
+}
 
-  // Components section — reuse the typed reference from example generation
-  const components = allComponents;
+function buildComponentsSection({
+  componentNames,
+  components,
+  supportsNamedSlots,
+}: PromptBuildInput): string[] {
+  const lines: string[] = [];
 
   if (components) {
-    lines.push(`AVAILABLE COMPONENTS (${catalog.componentNames.length}):`);
+    lines.push(`AVAILABLE COMPONENTS (${componentNames.length}):`);
     lines.push("");
 
     for (const [name, def] of Object.entries(components)) {
@@ -1188,17 +1428,17 @@ Note: state patches appear right after the elements that use them, so the UI fil
     }
     lines.push("");
   }
+  return lines;
+}
 
-  // Actions section
-  const actions = (catalog.data as Record<string, unknown>).actions as
-    | Record<string, { params?: z.ZodType; description?: string }>
-    | undefined;
+function buildActionsSection({
+  actions,
+  builtInActions,
+  hasActions,
+}: PromptBuildInput): string[] {
+  const lines: string[] = [];
 
-  const builtInActions = catalog.schema.builtInActions ?? [];
-  const hasCustomActions = actions && catalog.actionNames.length > 0;
-  const hasBuiltInActions = builtInActions.length > 0;
-
-  if (hasCustomActions || hasBuiltInActions) {
+  if (hasActions) {
     lines.push("AVAILABLE ACTIONS:");
     lines.push("");
 
@@ -1208,7 +1448,7 @@ Note: state patches appear right after the elements that use them, so the UI fil
     }
 
     // Custom actions (declared in catalog, require handlers)
-    if (hasCustomActions) {
+    if (actions) {
       for (const [name, def] of Object.entries(actions)) {
         lines.push(`- ${name}${def.description ? `: ${def.description}` : ""}`);
       }
@@ -1216,8 +1456,11 @@ Note: state patches appear right after the elements that use them, so the UI fil
 
     lines.push("");
   }
+  return lines;
+}
 
-  // Events section
+function buildEventsSection({ comp1, comp1Props }: PromptBuildInput): string[] {
+  const lines: string[] = [];
   lines.push("EVENTS (the `on` field):");
   lines.push(
     "Elements can have an optional `on` field to bind events to actions. The `on` field is a top-level field on the element (sibling of type/props/children), NOT inside props.",
@@ -1238,8 +1481,14 @@ Note: state patches appear right after the elements that use them, so the UI fil
     "IMPORTANT: Do NOT put action/actionParams inside props. Always use the `on` field for event bindings.",
   );
   lines.push("");
+  return lines;
+}
 
-  // Visibility conditions
+function buildVisibilitySection({
+  comp1,
+  comp1Props,
+}: PromptBuildInput): string[] {
+  const lines: string[] = [];
   lines.push("VISIBILITY CONDITIONS:");
   lines.push(
     "Elements can have an optional `visible` field to conditionally show/hide based on state. IMPORTANT: `visible` is a top-level field on the element object (sibling of type/props/children), NOT inside props.",
@@ -1297,8 +1546,11 @@ Note: state patches appear right after the elements that use them, so the UI fil
     'For tab patterns where the first/default tab should be visible when no tab is selected yet, use $or to handle both cases: visible: { "$or": [{ "$state": "/activeTab", "eq": "home" }, { "$state": "/activeTab", "not": true }] }. This ensures the first tab is visible both when explicitly selected AND when /activeTab is not yet set.',
   );
   lines.push("");
+  return lines;
+}
 
-  // Dynamic prop expressions
+function buildDynamicPropsSection({ functions }: PromptBuildInput): string[] {
+  const lines: string[] = [];
   lines.push("DYNAMIC PROPS:");
   lines.push(
     "Any prop value can be a dynamic expression that resolves based on state. Three forms are supported:",
@@ -1340,9 +1592,7 @@ Note: state patches appear right after the elements that use them, so the UI fil
   );
   lines.push("");
 
-  // $computed section — only emit when catalog defines functions
-  const catalogFunctions = (catalog.data as Record<string, unknown>).functions;
-  if (catalogFunctions && Object.keys(catalogFunctions).length > 0) {
+  if (functions && Object.keys(functions).length > 0) {
     lines.push(
       '5. Computed: `{ "$computed": "<functionName>", "args": { "key": <expression> } }` - calls a registered function with resolved args and returns the result.',
     );
@@ -1350,16 +1600,18 @@ Note: state patches appear right after the elements that use them, so the UI fil
       '   Example: `"value": { "$computed": "fullName", "args": { "first": { "$state": "/form/firstName" }, "last": { "$state": "/form/lastName" } } }`',
     );
     lines.push("   Available functions:");
-    for (const name of Object.keys(
-      catalogFunctions as Record<string, unknown>,
-    )) {
+    for (const name of Object.keys(functions)) {
       lines.push(`   - ${name}`);
     }
     lines.push("");
   }
+  return lines;
+}
 
-  // Custom directives section — auto-describe schema + optional description
-  const directives = options.directives;
+function buildCustomDirectivesSection({
+  directives,
+}: PromptBuildInput): string[] {
+  const lines: string[] = [];
   if (directives && directives.length > 0) {
     lines.push("CUSTOM DYNAMIC VALUES:");
     lines.push("");
@@ -1377,15 +1629,13 @@ Note: state patches appear right after the elements that use them, so the UI fil
     );
     lines.push("");
   }
+  return lines;
+}
 
-  // Validation section — only emit when at least one component has a `checks` prop
-  const hasChecksComponents = allComponents
-    ? Object.entries(allComponents).some(([, def]) => {
-        if (!def.props) return false;
-        const formatted = formatZodType(def.props);
-        return formatted.includes("checks");
-      })
-    : false;
+function buildValidationSection({
+  hasChecksComponents,
+}: PromptBuildInput): string[] {
+  const lines: string[] = [];
 
   if (hasChecksComponents) {
     lines.push("VALIDATION:");
@@ -1435,10 +1685,13 @@ Note: state patches appear right after the elements that use them, so the UI fil
     );
     lines.push("");
   }
+  return lines;
+}
 
-  // State watchers section — only emit when actions are available (watchers
-  // trigger actions, so the section is irrelevant without them).
-  if (hasCustomActions || hasBuiltInActions) {
+function buildStateWatchersSection({ hasActions }: PromptBuildInput): string[] {
+  const lines: string[] = [];
+
+  if (hasActions) {
     lines.push("STATE WATCHERS:");
     lines.push(
       "Elements can have an optional `watch` field to react to state changes and trigger actions. The `watch` field is a top-level field on the element (sibling of type/props/children), NOT inside props.",
@@ -1462,14 +1715,22 @@ Note: state patches appear right after the elements that use them, so the UI fil
     );
     lines.push("");
   }
+  return lines;
+}
 
-  // Edit modes
+function buildEditModesSection({ options }: PromptBuildInput): string[] {
   const editModes = options.editModes;
-  if (editModes && editModes.length > 0) {
-    lines.push(buildEditInstructions({ modes: editModes }, "json"));
-  }
+  if (!editModes || editModes.length === 0) return [];
+  return [buildEditInstructions({ modes: editModes }, "json")];
+}
 
-  // Rules
+function buildRulesSection({
+  mode,
+  options,
+  defaultRules,
+}: PromptBuildInput): string[] {
+  const customRules = options.customRules ?? [];
+  const lines: string[] = [];
   lines.push("RULES:");
   const baseRules =
     mode === "inline"
@@ -1492,13 +1753,11 @@ Note: state patches appear right after the elements that use them, so the UI fil
           "Each element value needs: type, props, children (array of child keys)",
           "Use unique keys for the element map entries (e.g., 'header', 'metric-1', 'chart-revenue')",
         ];
-  const schemaRules = catalog.schema.defaultRules ?? [];
-  const allRules = [...baseRules, ...schemaRules, ...customRules];
+  const allRules = [...baseRules, ...defaultRules, ...customRules];
   allRules.forEach((rule, i) => {
     lines.push(`${i + 1}. ${rule}`);
   });
-
-  return lines.join("\n");
+  return lines;
 }
 
 // =============================================================================
