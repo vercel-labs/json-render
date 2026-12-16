@@ -1,9 +1,10 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   builtInValidationFunctions,
   runValidationCheck,
   runValidation,
   check,
+  _resetWarnedCheckArgs,
 } from "./validation";
 
 describe("builtInValidationFunctions", () => {
@@ -188,6 +189,149 @@ describe("builtInValidationFunctions", () => {
         expect(builtInValidationFunctions.max(value, { max: 5 })).toBe(false);
       },
     );
+  });
+
+  describe("between", () => {
+    it("passes for numbers inside the inclusive range", () => {
+      expect(builtInValidationFunctions.between(5, { min: 1, max: 10 })).toBe(
+        true,
+      );
+      expect(builtInValidationFunctions.between(1, { min: 1, max: 10 })).toBe(
+        true,
+      );
+      expect(builtInValidationFunctions.between(10, { min: 1, max: 10 })).toBe(
+        true,
+      );
+    });
+
+    it("compares numeric strings", () => {
+      expect(builtInValidationFunctions.between("5", { min: 1, max: 10 })).toBe(
+        true,
+      );
+      expect(
+        builtInValidationFunctions.between(" 5 ", { min: 1, max: 10 }),
+      ).toBe(true);
+      expect(builtInValidationFunctions.between("0", { min: 1, max: 10 })).toBe(
+        false,
+      );
+      expect(
+        builtInValidationFunctions.between("11", { min: 1, max: 10 }),
+      ).toBe(false);
+    });
+
+    it("fails outside the range", () => {
+      expect(builtInValidationFunctions.between(0, { min: 1, max: 10 })).toBe(
+        false,
+      );
+      expect(builtInValidationFunctions.between(11, { min: 1, max: 10 })).toBe(
+        false,
+      );
+      expect(builtInValidationFunctions.between(5, { min: 10, max: 1 })).toBe(
+        false,
+      );
+    });
+
+    it.each([null, undefined, ""])("fails for empty value %s", (value) => {
+      const args = { min: 1, max: 10 };
+
+      expect(builtInValidationFunctions.between(value, args)).toBe(false);
+    });
+
+    it.each(["123abc", "abc", "1e3", "0x10", NaN, Infinity, true])(
+      "fails for non-numeric value %s",
+      (value) => {
+        expect(
+          builtInValidationFunctions.between(value, { min: 1, max: 1000 }),
+        ).toBe(false);
+      },
+    );
+
+    it("fails for arrays and objects", () => {
+      expect(
+        builtInValidationFunctions.between(["5"], { min: 1, max: 10 }),
+      ).toBe(false);
+      expect(builtInValidationFunctions.between({}, { min: 1, max: 10 })).toBe(
+        false,
+      );
+    });
+
+    it("fails when min or max is missing or not finite", () => {
+      expect(builtInValidationFunctions.between(5, { min: 1 })).toBe(false);
+      expect(builtInValidationFunctions.between(5, { max: 10 })).toBe(false);
+      expect(builtInValidationFunctions.between(5, {})).toBe(false);
+      expect(
+        builtInValidationFunctions.between(5, { min: 1, max: Infinity }),
+      ).toBe(false);
+    });
+  });
+
+  describe("lengthBetween", () => {
+    it("passes for lengths inside the inclusive range", () => {
+      expect(
+        builtInValidationFunctions.lengthBetween("hello", { min: 3, max: 10 }),
+      ).toBe(true);
+      expect(
+        builtInValidationFunctions.lengthBetween("abc", { min: 3, max: 10 }),
+      ).toBe(true);
+      expect(
+        builtInValidationFunctions.lengthBetween("abcdefghij", {
+          min: 3,
+          max: 10,
+        }),
+      ).toBe(true);
+    });
+
+    it("fails outside the range", () => {
+      expect(
+        builtInValidationFunctions.lengthBetween("ab", { min: 3, max: 10 }),
+      ).toBe(false);
+      expect(
+        builtInValidationFunctions.lengthBetween("abcdefghijk", {
+          min: 3,
+          max: 10,
+        }),
+      ).toBe(false);
+    });
+
+    it("handles empty and nullish values like minLength/maxLength", () => {
+      const args = { min: 3, max: 10 };
+
+      expect(builtInValidationFunctions.lengthBetween("", args)).toBe(false);
+      expect(
+        builtInValidationFunctions.lengthBetween("", { min: 0, max: 10 }),
+      ).toBe(true);
+      expect(builtInValidationFunctions.lengthBetween(null, args)).toBe(false);
+      expect(builtInValidationFunctions.lengthBetween(undefined, args)).toBe(
+        false,
+      );
+    });
+
+    it("fails for non-strings", () => {
+      expect(
+        builtInValidationFunctions.lengthBetween(12345, { min: 3, max: 10 }),
+      ).toBe(false);
+      expect(
+        builtInValidationFunctions.lengthBetween(["a", "b"], {
+          min: 3,
+          max: 10,
+        }),
+      ).toBe(false);
+    });
+
+    it("fails when min or max is missing or not finite", () => {
+      expect(
+        builtInValidationFunctions.lengthBetween("hello", { min: 3 }),
+      ).toBe(false);
+      expect(
+        builtInValidationFunctions.lengthBetween("hello", { max: 10 }),
+      ).toBe(false);
+      expect(
+        builtInValidationFunctions.lengthBetween("hello", {
+          min: 3,
+          max: Number.NaN,
+        }),
+      ).toBe(false);
+    });
   });
 
   describe("numeric", () => {
@@ -608,6 +752,110 @@ describe("runValidation", () => {
   });
 });
 
+describe("missing check args warnings", () => {
+  it("warns once per missing argument across repeated runs", () => {
+    _resetWarnedCheckArgs();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const ctx = { value: 5, stateModel: {} };
+
+    runValidationCheck(
+      { type: "between", args: { min: 1 }, message: "Out of range" },
+      ctx,
+    );
+    runValidationCheck(
+      { type: "between", args: { min: 1 }, message: "Out of range" },
+      ctx,
+    );
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]?.[0])).toContain('"max"');
+
+    warn.mockRestore();
+  });
+
+  it("warns when a required argument has the wrong type", () => {
+    _resetWarnedCheckArgs();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const result = runValidationCheck(
+      { type: "minLength", args: { min: "5" }, message: "Too short" },
+      { value: "hello", stateModel: {} },
+    );
+
+    expect(result.valid).toBe(false);
+    expect(warn).toHaveBeenCalledTimes(1);
+
+    warn.mockRestore();
+  });
+
+  it("checks resolved args rather than raw expressions", () => {
+    _resetWarnedCheckArgs();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const result = runValidationCheck(
+      {
+        type: "between",
+        args: { min: { $state: "/min" }, max: { $state: "/max" } },
+        message: "Out of range",
+      },
+      { value: 5, stateModel: { min: 1, max: 10 } },
+    );
+
+    expect(result.valid).toBe(true);
+    expect(warn).not.toHaveBeenCalled();
+
+    warn.mockRestore();
+  });
+
+  it("does not warn for requiredIf when the referenced state field is uninitialized", () => {
+    _resetWarnedCheckArgs();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const result = runValidationCheck(check.requiredIf("/enableEmail"), {
+      value: "",
+      stateModel: {},
+    });
+
+    expect(result.valid).toBe(true);
+    expect(warn).not.toHaveBeenCalled();
+
+    warn.mockRestore();
+  });
+
+  it("suppresses missing-argument warnings when NODE_ENV is production", () => {
+    _resetWarnedCheckArgs();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubEnv("NODE_ENV", "production");
+    try {
+      const result = runValidationCheck(
+        { type: "between", args: { min: 1 }, message: "Out of range" },
+        { value: 5, stateModel: {} },
+      );
+      expect(result.valid).toBe(false);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+      warn.mockRestore();
+    }
+  });
+
+  it("does not warn for a custom validation function", () => {
+    _resetWarnedCheckArgs();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const customFunctions = { startsWithA: () => true };
+
+    const result = runValidationCheck(
+      { type: "startsWithA", message: "Must start with A" },
+      { value: "Apple", stateModel: {}, customFunctions },
+    );
+
+    expect(result.valid).toBe(true);
+    expect(warn).not.toHaveBeenCalled();
+
+    warn.mockRestore();
+  });
+});
+
 describe("check helper", () => {
   describe("required", () => {
     it("creates required check with default message", () => {
@@ -683,6 +931,38 @@ describe("check helper", () => {
 
       expect(c.type).toBe("max");
       expect(c.args).toEqual({ max: 100 });
+    });
+  });
+
+  describe("between", () => {
+    it("creates between check with args", () => {
+      const c = check.between(1, 100, "Out of range");
+
+      expect(c.type).toBe("between");
+      expect(c.args).toEqual({ min: 1, max: 100 });
+      expect(c.message).toBe("Out of range");
+    });
+
+    it("uses default message", () => {
+      const c = check.between(0, 10);
+
+      expect(c.message).toBe("Must be between 0 and 10");
+    });
+  });
+
+  describe("lengthBetween", () => {
+    it("creates lengthBetween check with args", () => {
+      const c = check.lengthBetween(3, 50, "Invalid length");
+
+      expect(c.type).toBe("lengthBetween");
+      expect(c.args).toEqual({ min: 3, max: 50 });
+      expect(c.message).toBe("Invalid length");
+    });
+
+    it("uses default message", () => {
+      const c = check.lengthBetween(5, 100);
+
+      expect(c.message).toBe("Must be between 5 and 100 characters");
     });
   });
 

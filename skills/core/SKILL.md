@@ -147,7 +147,7 @@ Watchers only fire on value changes, not on initial render.
 
 ## Validation
 
-Built-in validation functions: `required`, `email`, `url`, `numeric`, `minLength`, `maxLength`, `min`, `max`, `pattern`, `matches`, `equalTo`, `lessThan`, `greaterThan`, `requiredIf`.
+Built-in validation functions: `required`, `email`, `url`, `numeric`, `minLength`, `maxLength`, `min`, `max`, `between`, `lengthBetween`, `pattern`, `matches`, `equalTo`, `lessThan`, `greaterThan`, `requiredIf`.
 
 Cross-field validation uses `$state` expressions in args:
 
