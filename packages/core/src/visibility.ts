@@ -15,6 +15,7 @@ import {
   BUILT_IN_PROP_EXPRESSION_KEYS,
   type DirectiveRegistry,
 } from "./directives";
+import { toFiniteNumber } from "./numeric";
 import {
   isPropExpression,
   resolvePropValue,
@@ -415,6 +416,50 @@ function resolveConditionValue(
   return getByPath(ctx.stateModel, (cond as StateCondition).$state);
 }
 
+type OrderedOperator = "gt" | "gte" | "lt" | "lte";
+
+const ORDERED_OPERATORS: readonly OrderedOperator[] = [
+  "gt",
+  "gte",
+  "lt",
+  "lte",
+];
+
+const orderedComparisons: Record<
+  OrderedOperator,
+  (left: number, right: number) => boolean
+> = {
+  gt: (left, right) => left > right,
+  gte: (left, right) => left >= right,
+  lt: (left, right) => left < right,
+  lte: (left, right) => left <= right,
+};
+
+/**
+ * Compare `value` against the first ordering operator present on `cond`, or
+ * return `undefined` when the condition has none. Both sides go through
+ * {@link toFiniteNumber}, so anything that is not a finite number compares
+ * `false` instead of falling back to a lexicographic string comparison.
+ */
+function compareOrdered(
+  cond: SingleCondition,
+  value: unknown,
+  ctx: VisibilityContext,
+): boolean | undefined {
+  for (const operator of ORDERED_OPERATORS) {
+    const operand = cond[operator];
+    if (operand === undefined) continue;
+    const left = toFiniteNumber(value);
+    const right = toFiniteNumber(resolveOperand(operand, ctx));
+    return (
+      left !== undefined &&
+      right !== undefined &&
+      orderedComparisons[operator](left, right)
+    );
+  }
+  return undefined;
+}
+
 /**
  * Evaluate a single condition against the context.
  *
@@ -433,49 +478,13 @@ function evaluateCondition(
 
   // Equality
   if (cond.eq !== undefined) {
-    const rhs = resolveOperand(cond.eq, ctx);
-    result = value === rhs;
+    result = value === resolveOperand(cond.eq, ctx);
   }
   // Inequality
   else if (cond.neq !== undefined) {
-    const rhs = resolveOperand(cond.neq, ctx);
-    result = value !== rhs;
-  }
-  // Greater than
-  else if (cond.gt !== undefined) {
-    const rhs = resolveOperand(cond.gt, ctx);
-    result =
-      typeof value === "number" && typeof rhs === "number"
-        ? value > rhs
-        : false;
-  }
-  // Greater than or equal
-  else if (cond.gte !== undefined) {
-    const rhs = resolveOperand(cond.gte, ctx);
-    result =
-      typeof value === "number" && typeof rhs === "number"
-        ? value >= rhs
-        : false;
-  }
-  // Less than
-  else if (cond.lt !== undefined) {
-    const rhs = resolveOperand(cond.lt, ctx);
-    result =
-      typeof value === "number" && typeof rhs === "number"
-        ? value < rhs
-        : false;
-  }
-  // Less than or equal
-  else if (cond.lte !== undefined) {
-    const rhs = resolveOperand(cond.lte, ctx);
-    result =
-      typeof value === "number" && typeof rhs === "number"
-        ? value <= rhs
-        : false;
-  }
-  // Truthiness (no operator)
-  else {
-    result = Boolean(value);
+    result = value !== resolveOperand(cond.neq, ctx);
+  } else {
+    result = compareOrdered(cond, value, ctx) ?? Boolean(value);
   }
 
   // `not` inverts the result of any condition

@@ -217,6 +217,25 @@ describe("builtInValidationFunctions", () => {
       expect(builtInValidationFunctions.numeric("")).toBe(false);
       expect(builtInValidationFunctions.numeric("   ")).toBe(false);
     });
+
+    it("accepts numeric strings with surrounding whitespace", () => {
+      expect(builtInValidationFunctions.numeric(" 42 ")).toBe(true);
+    });
+
+    it("fails for non-finite values", () => {
+      expect(builtInValidationFunctions.numeric(Infinity)).toBe(false);
+      expect(builtInValidationFunctions.numeric(-Infinity)).toBe(false);
+      expect(builtInValidationFunctions.numeric("Infinity")).toBe(false);
+      expect(builtInValidationFunctions.numeric("-Infinity")).toBe(false);
+      expect(builtInValidationFunctions.numeric("1e999")).toBe(false);
+    });
+
+    it("fails for non-scalar values", () => {
+      expect(builtInValidationFunctions.numeric(undefined)).toBe(false);
+      expect(builtInValidationFunctions.numeric(true)).toBe(false);
+      expect(builtInValidationFunctions.numeric([])).toBe(false);
+      expect(builtInValidationFunctions.numeric({})).toBe(false);
+    });
   });
 
   describe("url", () => {
