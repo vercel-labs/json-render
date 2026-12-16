@@ -212,7 +212,10 @@ export interface PromptOptions {
   components?: PromptComponentFilter;
   /**
    * Restrict the prompt sections to generate. Unknown names are reported on the
-   * console. Defaults to every section, in canonical order.
+   * console. Defaults to every section, in canonical order. Applies to the
+   * default JSONL prompt generator; custom `promptTemplate` functions (including
+   * bundled app/timeline schemas) receive `options.sections` via
+   * {@link PromptContext} and control their own layout.
    */
   sections?: PromptSectionFilter;
 }
@@ -1720,6 +1723,41 @@ function buildValidationSection({
   return lines;
 }
 
+const BUILT_IN_WATCHER_PARAMS: Record<string, Record<string, unknown>> = {
+  setState: { statePath: "/selected", value: "example" },
+  pushState: { statePath: "/items", value: "example" },
+  removeState: { statePath: "/items", index: 0 },
+  validateForm: {},
+  push: { screen: "details" },
+  pop: {},
+};
+
+function buildWatcherBinding(
+  actions: PromptBuildInput["actions"],
+  builtInActions: BuiltInAction[],
+): Record<string, unknown> | null {
+  const customName = Object.keys(actions ?? {})[0];
+  if (customName) {
+    const binding: Record<string, unknown> = { action: customName };
+    const actionParams = actions?.[customName]?.params;
+    if (actionParams) {
+      const exampleParams = generateExamplePropsFromZod(actionParams);
+      if (Object.keys(exampleParams).length > 0) binding.params = exampleParams;
+    }
+    return binding;
+  }
+
+  for (const builtIn of builtInActions) {
+    if (!Object.hasOwn(BUILT_IN_WATCHER_PARAMS, builtIn.name)) continue;
+    const params = BUILT_IN_WATCHER_PARAMS[builtIn.name]!;
+    return Object.keys(params).length > 0
+      ? { action: builtIn.name, params }
+      : { action: builtIn.name };
+  }
+
+  return null;
+}
+
 function buildStateWatchersSection({
   componentNames,
   comp1,
@@ -1729,15 +1767,7 @@ function buildStateWatchersSection({
   hasActions,
 }: PromptBuildInput): string[] {
   if (!hasActions || componentNames.length === 0) return [];
-  const actionName = Object.keys(actions ?? {})[0] ?? builtInActions[0]?.name;
-  if (!actionName) return [];
-
-  const binding: Record<string, unknown> = { action: actionName };
-  const actionParams = actions?.[actionName]?.params;
-  if (actionParams) {
-    const exampleParams = generateExamplePropsFromZod(actionParams);
-    if (Object.keys(exampleParams).length > 0) binding.params = exampleParams;
-  }
+  const binding = buildWatcherBinding(actions, builtInActions);
 
   const lines: string[] = [];
   lines.push("STATE WATCHERS:");
@@ -1748,11 +1778,13 @@ function buildStateWatchersSection({
     "Maps state paths (JSON Pointers) to action bindings. When the value at a watched path changes, the bound actions fire automatically.",
   );
   lines.push("");
-  lines.push("Example (a change at /filter triggers an action):");
-  lines.push(
-    `  ${JSON.stringify({ type: comp1, props: comp1Props, watch: { "/filter": binding }, children: [] })}`,
-  );
-  lines.push("");
+  if (binding) {
+    lines.push("Example (a change at /filter triggers an action):");
+    lines.push(
+      `  ${JSON.stringify({ type: comp1, props: comp1Props, watch: { "/filter": binding }, children: [] })}`,
+    );
+    lines.push("");
+  }
   lines.push(
     "Use `watch` for cascading dependencies where changing one field should trigger side effects (loading data, resetting dependent fields, computing derived values).",
   );

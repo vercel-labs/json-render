@@ -181,7 +181,7 @@ interface SpecValidationResult<T> {
 
 `components` limits which catalog components the prompt describes and `sections` limits which parts of the prompt are generated. Both accept `include` and `exclude`, and `include` wins when both are set. Catalog order is preserved. Unknown names log a console warning and are ignored.
 
-A filtered catalog is also passed to a schema's `promptTemplate`, so `context.componentNames` and `context.catalog.components` match the filter.
+A filtered catalog is also passed to a schema's `promptTemplate`, so `context.componentNames` and `context.catalog.components` match the filter. `sections` applies to the default JSONL prompt generator; custom `promptTemplate` schemas (including bundled schemas such as Next.js, TanStack Start, and Remotion) receive `options.sections` via `PromptContext` and control their own layout.
 
 ```typescript
 // Describe only the components and sections a request needs
