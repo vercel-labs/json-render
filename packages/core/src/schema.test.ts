@@ -418,19 +418,41 @@ describe("catalog.prompt", () => {
   it("does not include hardcoded component names not in catalog", () => {
     const catalog = defineCatalog(testSchema, {
       components: {
-        Text: {
-          props: z.object({ content: z.string() }),
-          description: "",
+        Probe: {
+          props: z.object({ label: z.string() }),
+          description: "A probe",
           slots: [],
         },
       },
+      actions: {
+        ping: { description: "Ping the backend" },
+      },
+    });
+    const hardcoded = [
+      '"type":"Card"',
+      "Select",
+      "loadCities",
+      "realistic sample data",
+      "Never leave arrays empty",
+    ];
+    for (const mode of ["standalone", "inline"] as const) {
+      const prompt = catalog.prompt({ mode });
+      for (const text of hardcoded) {
+        expect(prompt).not.toContain(text);
+      }
+      expect(prompt).toContain("Probe");
+      expect(prompt).toContain("ping");
+    }
+  });
+
+  it("does not fabricate a component when the catalog declares none", () => {
+    const catalog = defineCatalog(testSchema, {
+      components: {},
       actions: {},
     });
     const prompt = catalog.prompt();
-    const hardcoded = ["Stack", "Grid", "Heading", "Column", "Pressable"];
-    for (const comp of hardcoded) {
-      expect(prompt).not.toContain(`"type":"${comp}"`);
-    }
+    expect(prompt).not.toContain('"Component"');
+    expect(prompt).not.toContain('"type":"Card"');
   });
 
   it("generates example props from Zod schemas", () => {

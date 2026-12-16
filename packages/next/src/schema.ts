@@ -185,7 +185,6 @@ function nextAppPromptTemplate(context: PromptContext): string {
     "Each element needs: type, props, children (array of child keys)",
     "Use unique keys for element map entries",
     "Escape forward slashes in route keys as ~1 in JSON Patch paths",
-    "Include realistic sample data in state for data-driven pages",
     "Use Link component for navigation between routes",
     "Create a cohesive multi-page app with consistent layouts and navigation",
   ];

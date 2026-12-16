@@ -1261,7 +1261,12 @@ const PROMPT_BLOCKS: PromptBlock[] = [
   { section: "rules", build: buildRulesSection },
 ];
 
-function buildFormatSection({ mode }: PromptBuildInput): string[] {
+function buildFormatSection({
+  mode,
+  componentNames,
+  comp1,
+  comp1Props,
+}: PromptBuildInput): string[] {
   const lines: string[] = [];
   if (mode === "inline") {
     lines.push("OUTPUT FORMAT (text + JSONL, RFC 6902 JSON Patch):");
@@ -1273,9 +1278,15 @@ function buildFormatSection({ mode }: PromptBuildInput): string[] {
     );
     lines.push("  ```spec");
     lines.push('  {"op":"add","path":"/root","value":"main"}');
-    lines.push(
-      '  {"op":"add","path":"/elements/main","value":{"type":"Card","props":{"title":"Hello"},"children":[]}}',
-    );
+    if (componentNames.length > 0) {
+      lines.push(
+        `  ${JSON.stringify({
+          op: "add",
+          path: "/elements/main",
+          value: { type: comp1, props: comp1Props, children: [] },
+        })}`,
+      );
+    }
     lines.push("  ```");
     lines.push(
       "If the user's message does not require a UI (e.g. a greeting or clarifying question), respond with text only — no JSONL.",
@@ -1309,7 +1320,11 @@ Note: state patches appear right after the elements that use them, so the UI fil
   return lines;
 }
 
-function buildStateSection({ comp1, comp1Props }: PromptBuildInput): string[] {
+function buildStateSection({
+  componentNames,
+  comp1,
+  comp1Props,
+}: PromptBuildInput): string[] {
   const lines: string[] = [];
   lines.push("INITIAL STATE:");
   lines.push(
@@ -1336,9 +1351,6 @@ function buildStateSection({ comp1, comp1Props }: PromptBuildInput): string[] {
   lines.push(
     'When content comes from the state model, use { "$state": "/some/path" } dynamic props to display it instead of hardcoding the same value in both state and props. The state model is the single source of truth.',
   );
-  lines.push(
-    "Include realistic sample data in state. For blogs: 3-4 posts with titles, excerpts, authors, dates. For product lists: 3-5 items with names, prices, descriptions. Never leave arrays empty.",
-  );
   lines.push("");
   lines.push("DYNAMIC LISTS (repeat field):");
   lines.push(
@@ -1350,9 +1362,11 @@ function buildStateSection({ comp1, comp1Props }: PromptBuildInput): string[] {
   lines.push(
     'For nested lists, an inner repeat can read an array from the enclosing item with { "statePath": { "$item": "field" } }. This form is valid only inside another repeat. Use an empty field to repeat over the enclosing item itself.',
   );
-  lines.push(
-    `Example: ${JSON.stringify({ type: comp1, props: comp1Props, repeat: { statePath: "/todos", key: "id" }, children: ["todo-item"] })}`,
-  );
+  if (componentNames.length > 0) {
+    lines.push(
+      `Example: ${JSON.stringify({ type: comp1, props: comp1Props, repeat: { statePath: "/todos", key: "id" }, children: ["todo-item"] })}`,
+    );
+  }
   lines.push(
     'Inside children of a repeated element, use { "$item": "field" } to read a field from the current item, and { "$index": true } to get the current array index. For two-way binding to an item field use { "$bindItem": "completed" } on the appropriate prop.',
   );
@@ -1459,7 +1473,11 @@ function buildActionsSection({
   return lines;
 }
 
-function buildEventsSection({ comp1, comp1Props }: PromptBuildInput): string[] {
+function buildEventsSection({
+  componentNames,
+  comp1,
+  comp1Props,
+}: PromptBuildInput): string[] {
   const lines: string[] = [];
   lines.push("EVENTS (the `on` field):");
   lines.push(
@@ -1469,11 +1487,13 @@ function buildEventsSection({ comp1, comp1Props }: PromptBuildInput): string[] {
     'Each key in `on` is an event name (from the component\'s supported events), and the value is an action binding: `{ "action": "<actionName>", "params": { ... } }`.',
   );
   lines.push("");
-  lines.push("Example:");
-  lines.push(
-    `  ${JSON.stringify({ type: comp1, props: comp1Props, on: { press: { action: "setState", params: { statePath: "/saved", value: true } } }, children: [] })}`,
-  );
-  lines.push("");
+  if (componentNames.length > 0) {
+    lines.push("Example:");
+    lines.push(
+      `  ${JSON.stringify({ type: comp1, props: comp1Props, on: { press: { action: "setState", params: { statePath: "/saved", value: true } } }, children: [] })}`,
+    );
+    lines.push("");
+  }
   lines.push(
     'Action params can use dynamic references to read from state: { "$state": "/statePath" }.',
   );
@@ -1485,6 +1505,7 @@ function buildEventsSection({ comp1, comp1Props }: PromptBuildInput): string[] {
 }
 
 function buildVisibilitySection({
+  componentNames,
   comp1,
   comp1Props,
 }: PromptBuildInput): string[] {
@@ -1493,9 +1514,11 @@ function buildVisibilitySection({
   lines.push(
     "Elements can have an optional `visible` field to conditionally show/hide based on state. IMPORTANT: `visible` is a top-level field on the element object (sibling of type/props/children), NOT inside props.",
   );
-  lines.push(
-    `Correct: ${JSON.stringify({ type: comp1, props: comp1Props, visible: { $state: "/activeTab", eq: "home" }, children: ["..."] })}`,
-  );
+  if (componentNames.length > 0) {
+    lines.push(
+      `Correct: ${JSON.stringify({ type: comp1, props: comp1Props, visible: { $state: "/activeTab", eq: "home" }, children: ["..."] })}`,
+    );
+  }
   lines.push(
     '- `{ "$state": "/path" }` - visible when state at path is truthy',
   );
@@ -1538,9 +1561,11 @@ function buildVisibilitySection({
   lines.push(
     "Use a component with on.press bound to setState to update state and drive visibility.",
   );
-  lines.push(
-    `Example: A ${comp1} with on: { "press": { "action": "setState", "params": { "statePath": "/activeTab", "value": "home" } } } sets state, then a container with visible: { "$state": "/activeTab", "eq": "home" } shows only when that tab is active.`,
-  );
+  if (componentNames.length > 0) {
+    lines.push(
+      `Example: A ${comp1} with on: { "press": { "action": "setState", "params": { "statePath": "/activeTab", "value": "home" } } } sets state, then a container with visible: { "$state": "/activeTab", "eq": "home" } shows only when that tab is active.`,
+    );
+  }
   lines.push("");
   lines.push(
     'For tab patterns where the first/default tab should be visible when no tab is selected yet, use $or to handle both cases: visible: { "$or": [{ "$state": "/activeTab", "eq": "home" }, { "$state": "/activeTab", "not": true }] }. This ensures the first tab is visible both when explicitly selected AND when /activeTab is not yet set.',
@@ -1688,33 +1713,46 @@ function buildValidationSection({
   return lines;
 }
 
-function buildStateWatchersSection({ hasActions }: PromptBuildInput): string[] {
-  const lines: string[] = [];
+function buildStateWatchersSection({
+  componentNames,
+  comp1,
+  comp1Props,
+  actions,
+  builtInActions,
+  hasActions,
+}: PromptBuildInput): string[] {
+  if (!hasActions || componentNames.length === 0) return [];
+  const actionName = Object.keys(actions ?? {})[0] ?? builtInActions[0]?.name;
+  if (!actionName) return [];
 
-  if (hasActions) {
-    lines.push("STATE WATCHERS:");
-    lines.push(
-      "Elements can have an optional `watch` field to react to state changes and trigger actions. The `watch` field is a top-level field on the element (sibling of type/props/children), NOT inside props.",
-    );
-    lines.push(
-      "Maps state paths (JSON Pointers) to action bindings. When the value at a watched path changes, the bound actions fire automatically.",
-    );
-    lines.push("");
-    lines.push(
-      "Example (cascading select — country changes trigger city loading):",
-    );
-    lines.push(
-      `  ${JSON.stringify({ type: "Select", props: { value: { $bindState: "/form/country" }, options: ["US", "Canada", "UK"] }, watch: { "/form/country": { action: "loadCities", params: { country: { $state: "/form/country" } } } }, children: [] })}`,
-    );
-    lines.push("");
-    lines.push(
-      "Use `watch` for cascading dependencies where changing one field should trigger side effects (loading data, resetting dependent fields, computing derived values).",
-    );
-    lines.push(
-      "IMPORTANT: `watch` is a top-level field on the element (sibling of type/props/children), NOT inside props. Watchers only fire when the value changes, not on initial render.",
-    );
-    lines.push("");
+  const binding: Record<string, unknown> = { action: actionName };
+  const actionParams = actions?.[actionName]?.params;
+  if (actionParams) {
+    const exampleParams = generateExamplePropsFromZod(actionParams);
+    if (Object.keys(exampleParams).length > 0) binding.params = exampleParams;
   }
+
+  const lines: string[] = [];
+  lines.push("STATE WATCHERS:");
+  lines.push(
+    "Elements can have an optional `watch` field to react to state changes and trigger actions. The `watch` field is a top-level field on the element (sibling of type/props/children), NOT inside props.",
+  );
+  lines.push(
+    "Maps state paths (JSON Pointers) to action bindings. When the value at a watched path changes, the bound actions fire automatically.",
+  );
+  lines.push("");
+  lines.push("Example (a change at /filter triggers an action):");
+  lines.push(
+    `  ${JSON.stringify({ type: comp1, props: comp1Props, watch: { "/filter": binding }, children: [] })}`,
+  );
+  lines.push("");
+  lines.push(
+    "Use `watch` for cascading dependencies where changing one field should trigger side effects (loading data, resetting dependent fields, computing derived values).",
+  );
+  lines.push(
+    "IMPORTANT: `watch` is a top-level field on the element (sibling of type/props/children), NOT inside props. Watchers only fire when the value changes, not on initial render.",
+  );
+  lines.push("");
   return lines;
 }
 
