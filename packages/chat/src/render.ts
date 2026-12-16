@@ -499,11 +499,15 @@ export function toCard(spec: Spec, options: ToCardOptions = {}): CardElement {
     elements,
     missing,
     issues: shapeIssues,
-    overflow,
+    overflowReason,
   } = materialize(spec, maxElements);
-  if (overflow)
+  if (overflowReason === "elements")
     throw new CardSpecError([
       `the spec expands to more than ${maxElements} elements and table rows`,
+    ]);
+  if (overflowReason === "work")
+    throw new CardSpecError([
+      "the spec expands past the work budget; reduce child references or repeat sizes",
     ]);
   let issues = [...shapeIssues, ...validateProps(elements, defs)];
   if (!issues.length)
@@ -539,7 +543,7 @@ export function toPartialCard(
   if (!isElementBudget(maxElements))
     throw new CardSpecError(["maxElements must be a positive safe integer"]);
   // Past the budget the partial card keeps what was expanded so far.
-  const all = materialize(spec, maxElements).elements;
+  const all = materialize(spec, maxElements, { partial: true }).elements;
   const ok: Record<string, Element> = Object.create(null);
   for (const [key, el] of Object.entries(all)) {
     const def = componentDef(defs, el.type);

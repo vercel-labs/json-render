@@ -191,9 +191,9 @@
       "title": "@json-render/chat",
       "metadataTitle": "@json-render/chat API | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/api/chat\")\n\n# @json-render/chat\n",
-      "sourceSha256": "3b58add03cc3ac3253f41724af4039ab732248acce1136d452a677c0d792b18e",
-      "bodySha256": "2eb6d2408a34980ba75078d1a65cac742fa93a12283908415042a55048f9033a",
-      "markdownSha256": "3be044a58686edcf2a53f5ec697544b40d72112da991945771282150fe238a5b",
+      "sourceSha256": "3b8000869145171801530dfdb64f6986aaa9e62b40f113edfd147d5589c0a337",
+      "bodySha256": "6361bd19f7e8b0a10e877a2f0abb8bad009ded1aa6a427da7063b032029f5495",
+      "markdownSha256": "b82937dbcc3dea30428a159f7c89a1a7234d74718145bde522c6cb22c72498d5",
       "headings": [
         {
           "title": "Install",

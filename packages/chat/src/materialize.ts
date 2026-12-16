@@ -44,17 +44,13 @@ const isRecord = (value: unknown): value is Record<string, any> =>
  * A malformed element is a model mistake, not a crash: describe what is wrong
  * so it lands in the issue list like every other validation error.
  */
-function elementProblem(value: unknown): string | undefined {
+function elementShapeProblem(value: unknown): string | undefined {
   if (!isRecord(value)) return "must be an object";
   if (typeof value.type !== "string" || !value.type)
     return 'needs a string "type"';
   if (value.props !== undefined && !isRecord(value.props))
     return '"props" must be an object';
-  if (
-    value.children !== undefined &&
-    (!Array.isArray(value.children) ||
-      value.children.some((child) => typeof child !== "string"))
-  )
+  if (value.children !== undefined && !Array.isArray(value.children))
     return '"children" must be an array of element keys';
   if (value.repeat !== undefined && !isRecord(value.repeat))
     return '"repeat" must be an object';
@@ -145,12 +141,15 @@ export interface Materialized {
   /** Malformed element shapes, reported like any other validation issue. */
   issues: string[];
   overflow: boolean;
+  overflowReason: "elements" | "work" | null;
 }
 
 export function materialize(
   spec: Partial<Spec>,
   maxElements: number,
+  options?: { partial?: boolean },
 ): Materialized {
+  const partial = options?.partial ?? false;
   const source = isRecord(spec.elements)
     ? (spec.elements as Record<string, Partial<UIElement>>)
     : {};
@@ -161,26 +160,26 @@ export function materialize(
   const missing = new Set<string>();
   const issues: string[] = [];
   const seen = new Set<string>();
+  const hidden = new Set<string>();
   const validated = new Map<
     string,
-    (Partial<UIElement> & ElementShape) | undefined
+    (Partial<UIElement> & ElementShape) | null
   >();
   let budget = maxElements;
-  let overflow = false;
-  // Cap validation scans and traversal as well as output size. Duplicate,
-  // missing, or hidden references can do work without producing elements.
-  let work = Math.max(maxElements * 4, 4000);
-  const spend = () => {
-    if (budget <= 0) {
-      overflow = true;
-      return false;
+  let overflowReason: "elements" | "work" | null = null;
+  let work = Math.min(Number.MAX_SAFE_INTEGER, Math.max(maxElements * 4, 4000));
+  const consume = (kind: "elements" | "work", amount = 1): boolean => {
+    if (overflowReason !== null) return false;
+    if (kind === "elements") {
+      if (budget < amount) {
+        overflowReason = kind;
+        return false;
+      }
+      budget -= amount;
+      return true;
     }
-    budget -= 1;
-    return true;
-  };
-  const useWork = (amount = 1) => {
     if (work < amount) {
-      overflow = true;
+      overflowReason = kind;
       return false;
     }
     work -= amount;
@@ -212,37 +211,49 @@ export function materialize(
     outKey: string,
     ctx: PropResolutionContext,
   ): boolean => {
-    if (overflow || seen.has(outKey)) return false;
+    if (overflowReason !== null || seen.has(outKey)) return false;
     if (!Object.hasOwn(source, key)) {
       missing.add(key);
       return false;
     }
     let el = validated.get(key);
-    if (!validated.has(key)) {
+    if (el === undefined) {
       const candidate = source[key];
-      // Reserve the scan before elementProblem walks the array. Validate each
-      // source key only once, even when repeats give it multiple output keys.
-      if (
-        isRecord(candidate) &&
-        Array.isArray(candidate.children) &&
-        !useWork(candidate.children.length)
-      )
-        return false;
-      const problem = elementProblem(candidate);
-      if (problem) issues.push(`${key}: ${problem}`);
-      else el = candidate as Partial<UIElement> & ElementShape;
+      const problem = elementShapeProblem(candidate);
+      if (problem) {
+        issues.push(`${key}: ${problem}`);
+        el = null;
+      } else {
+        const validCandidate = candidate as Partial<UIElement> & ElementShape;
+        if (!partial) {
+          const childKeys = validCandidate.children ?? [];
+          if (!consume("work", childKeys.length)) return false;
+          if (childKeys.some((child) => typeof child !== "string")) {
+            issues.push(`${key}: "children" must be an array of element keys`);
+            el = null;
+          } else {
+            el = validCandidate;
+          }
+        } else {
+          el = validCandidate;
+        }
+      }
       validated.set(key, el);
     }
     if (!el) return false;
+    const hiddenKey = `${key}\0${ctx.repeatBasePath ?? ""}`;
+    if (hidden.has(hiddenKey)) return false;
     // Outside a repeat scope, the $item and $index parts of a repeat
     // container's visible condition filter its items, as in the React renderer.
     const { container, itemFilter } =
       el.repeat && ctx.repeatIndex === undefined
         ? splitRepeatVisibility(el.visible)
         : { container: el.visible, itemFilter: undefined };
-    if (container !== undefined && !evaluateVisibility(container, ctx))
+    if (container !== undefined && !evaluateVisibility(container, ctx)) {
+      hidden.add(hiddenKey);
       return false;
-    if (!spend()) return false;
+    }
+    if (!consume("elements")) return false;
     seen.add(outKey);
 
     const props = el.props ?? {};
@@ -257,16 +268,21 @@ export function materialize(
       // A repeated Table treats its rows as a template, one copy per item.
       const { path, items } = itemsAt(repeat, ctx);
       const rows: unknown[] = [];
-      for (let index = 0; index < items.length && !overflow; index++) {
-        if (!useWork()) break;
-        if (!keep(path, items[index], index)) continue;
-        const itemCtx = itemContext(path, items[index], index);
-        for (const row of props.rows as unknown[]) {
-          if (!useWork()) break;
-          if (!spend()) break;
-          rows.push(resolveElementProps({ row }, itemCtx).row);
+      const templates = props.rows as unknown[];
+      for (let index = 0; index < items.length; index++) {
+        if (!consume("work")) break;
+        const item = items[index];
+        if (!keep(path, item, index)) continue;
+        const itemCtx = itemContext(path, item, index);
+        for (let rowIndex = 0; rowIndex < templates.length; rowIndex++) {
+          if (!consume("work")) break;
+          if (!consume("elements")) break;
+          rows.push(
+            resolveElementProps({ row: templates[rowIndex] }, itemCtx).row,
+          );
         }
       }
+      if (!partial && overflowReason !== null) return false;
       out[outKey] = {
         type: el.type,
         props: { ...resolveElementProps(props, ctx), rows },
@@ -278,32 +294,39 @@ export function materialize(
     if (repeat) {
       const { path, items } = itemsAt(repeat, ctx);
       const scope = outKey === key ? "" : `${outKey}.`;
-      for (let index = 0; index < items.length && !overflow; index++) {
-        if (!useWork()) break;
-        if (!keep(path, items[index], index)) continue;
-        const itemCtx = itemContext(path, items[index], index);
-        for (const child of childKeys) {
-          if (overflow || !useWork()) break;
+      for (let index = 0; index < items.length; index++) {
+        if (!consume("work")) break;
+        const item = items[index];
+        if (!keep(path, item, index)) continue;
+        const itemCtx = itemContext(path, item, index);
+        for (let i = 0; i < childKeys.length; i++) {
+          if (!consume("work")) break;
+          const child: unknown = childKeys[i];
+          if (typeof child !== "string") continue;
           const childOut = `${child}#${scope}${index}`;
           if (visit(child, childOut, itemCtx)) children.push(childOut);
         }
       }
     } else {
       const suffix = outKey.slice(key.length);
-      for (const child of childKeys) {
-        if (overflow || !useWork()) break;
+      for (let i = 0; i < childKeys.length; i++) {
+        if (!consume("work")) break;
+        const child: unknown = childKeys[i];
+        if (typeof child !== "string") continue;
         if (visit(child, child + suffix, ctx)) children.push(child + suffix);
       }
     }
+    if (!partial && overflowReason !== null) return false;
     const resolved = resolveElementProps(props, ctx);
     if (el.type === "Table" && Array.isArray(resolved.rows)) {
       // Literal and state-bound rows cost the same as repeated ones, so a
       // large table cannot slip past the budget.
       const rows = resolved.rows as unknown[];
       let kept = 0;
-      for (; kept < rows.length; kept++) if (!spend()) break;
+      for (; kept < rows.length; kept++) if (!consume("elements")) break;
       if (kept < rows.length) resolved.rows = rows.slice(0, kept);
     }
+    if (!partial && overflowReason !== null) return false;
     out[outKey] = {
       type: el.type,
       props: resolved,
@@ -314,5 +337,11 @@ export function materialize(
 
   if (typeof spec.root === "string")
     visit(spec.root, spec.root, { stateModel });
-  return { elements: out, missing: [...missing], issues, overflow };
+  return {
+    elements: out,
+    missing: [...missing],
+    issues,
+    overflow: overflowReason !== null,
+    overflowReason,
+  };
 }

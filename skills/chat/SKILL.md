@@ -222,9 +222,7 @@ Server messages are escaped before rendering, so they cannot inject links or men
 
 ## State, repeat, and visibility
 
-`$state`, `$item`, `$index`, and `$template` resolve against `spec.state`. `visible` conditions drop elements. `repeat` renders an element's children once per item. A repeated `Table` expands its rows as a template, and object rows map to headers by key name. `$bindState` and `$bindItem` have no effect because posted messages have no inputs. Expansion stops at `maxElements` (default 1000 elements and table rows); `toCard` throws past it.
-
-A separate work budget bounds child-reference validation and traversal, including duplicate, missing, and hidden references. Exhausting it makes `toCard` throw `CardSpecError` and `toModal` throw `ModalSpecError`, even if the spec has few unique elements.
+`$state`, `$item`, `$index`, and `$template` resolve against `spec.state`. `visible` conditions drop elements. `repeat` renders an element's children once per item. A repeated `Table` expands its rows as a template, and object rows map to headers by key name. `$bindState` and `$bindItem` have no effect because posted messages have no inputs. Expansion stops at `maxElements` (default 1000 elements and table rows), and a separate work budget bounds child-reference validation and traversal, including duplicate, missing, and hidden references. `toCard` throws `CardSpecError` and `toModal` throws `ModalSpecError` past either budget, even when the spec has few unique elements.
 
 ## Validation and limits
 

@@ -503,7 +503,7 @@ describe("toModal", () => {
         kpis: {
           type: "Fields",
           props: {},
-          children: Array(10_000).fill("field"),
+          children: ["field"],
         },
         field: {
           type: "Field",
@@ -512,7 +512,9 @@ describe("toModal", () => {
         },
       },
     } as Spec;
-    expect(() => toModal(spec)).toThrow(/more than 1000 elements/);
+    expect(() => toModal(spec)).toThrow(
+      /work budget; reduce child references or repeat sizes/,
+    );
   });
 
   it("stops expanding at the element budget", () => {

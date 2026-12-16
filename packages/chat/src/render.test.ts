@@ -1497,7 +1497,9 @@ describe("maxElements budget", () => {
       },
     } as unknown as Spec;
     const started = Date.now();
-    expect(() => toCard(spec)).toThrow(/more than 1000 elements/);
+    expect(() => toCard(spec)).toThrow(
+      /reduce child references or repeat sizes/,
+    );
     expect(Date.now() - started).toBeLessThan(2000);
   });
 
@@ -1516,7 +1518,9 @@ describe("maxElements budget", () => {
       },
     } as unknown as Spec;
     const started = Date.now();
-    expect(() => toCard(spec)).toThrow(/more than 1000 elements/);
+    expect(() => toCard(spec)).toThrow(
+      /reduce child references or repeat sizes/,
+    );
     expect(Date.now() - started).toBeLessThan(2000);
   });
 });
