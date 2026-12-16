@@ -1461,6 +1461,61 @@ describe("createSpecStreamCompiler path-scoped snapshots", () => {
     ).toThrow(TypeError);
     expect(compiler.getResult()).toBe(before);
   });
+
+  it("moves out of a copied branch without collapsing the copy", () => {
+    const compiler = snapshotCompiler({ a: { x: 1, y: 2 } });
+    compiler.applyPatch({ op: "copy", from: "/state/a", path: "/state/b" });
+    const before = compiler.getResult();
+
+    compiler.applyPatch({ op: "move", from: "/state/a/x", path: "/state/b/z" });
+
+    const next = compiler.getResult();
+    expect(next.state.a).toEqual({ y: 2 });
+    expect(next.state.b).toEqual({ x: 1, y: 2, z: 1 });
+    expect(before.state.a).toEqual({ x: 1, y: 2 });
+    expect(before.state.b).toEqual({ x: 1, y: 2 });
+  });
+
+  it("restores a value taken from an instance it cannot copy", () => {
+    class Named {
+      name: string;
+
+      constructor(name: string) {
+        this.name = name;
+      }
+    }
+
+    const model = new Named("kept");
+    const compiler = snapshotCompiler({ model, items: [] });
+    const before = compiler.getResult();
+
+    compiler.applyPatch({
+      op: "move",
+      from: "/state/model/name",
+      path: "/state/items/1",
+    });
+
+    expect(model.name).toBe("kept");
+    expect(before.state.model).toBe(model);
+    expect(compiler.getResult()).toBe(before);
+  });
+
+  it("refuses to move out of a frozen object", () => {
+    const compiler = snapshotCompiler({
+      locked: Object.freeze({ name: "a" }),
+    });
+    const before = compiler.getResult();
+
+    expect(() =>
+      compiler.applyPatch({
+        op: "move",
+        from: "/state/locked/name",
+        path: "/state/name",
+      }),
+    ).toThrow(TypeError);
+
+    expect(compiler.getResult()).toBe(before);
+  });
 });
 
 describe("applySpecPatchImmutable", () => {

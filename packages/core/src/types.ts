@@ -993,47 +993,45 @@ function copyContainer<T extends Container>(value: T): T {
   return copy as T;
 }
 
-/** How a copy has to be locked so a write to it fails where the original would. */
-function lockOf(value: Container): "freeze" | "seal" | null {
-  if (Object.isFrozen(value)) return "freeze";
-  if (Object.isSealed(value)) return "seal";
-  return null;
+/** A lock a copy still owes once its children are attached. */
+interface PendingLock {
+  target: Container;
+  lock: "freeze" | "seal";
 }
 
 /**
- * The copies made for one patch, and the locks they still owe.
- *
- * Copies stay writable while they are built so a cloned child can be attached
- * to its cloned parent, and remembering each copy lets a move reuse what it
- * already copied for the source.
+ * Copy a container for the caller to mutate, deferring the freeze or seal the
+ * copy owes so a cloned child can still be attached to it.
  */
-interface PatchCopies {
-  bySource: Map<object, Container>;
-  locks: Array<{ target: Container; lock: "freeze" | "seal" }>;
-}
-
-/** The private copy of `value` for this patch, made once and reused after. */
-function copyForPatch<T extends Container>(value: T, copies: PatchCopies): T {
-  const existing = copies.bySource.get(value);
-  if (existing) return existing as T;
-
+function copyWithDeferredLock<T extends Container>(
+  value: T,
+  pending: PendingLock[],
+): T {
   const copy = copyContainer(value);
-  copies.bySource.set(value, copy);
-  copies.bySource.set(copy, copy);
-
-  const lock = lockOf(value);
-  if (lock) copies.locks.push({ target: copy, lock });
-
+  if (Object.isFrozen(value)) pending.push({ target: copy, lock: "freeze" });
+  else if (Object.isSealed(value)) pending.push({ target: copy, lock: "seal" });
   return copy;
 }
 
-/** Copy every container on `path`, starting with `value` itself. */
-function copyPath<T extends Container>(
-  value: T,
+/**
+ * Copy an object along one JSON Pointer path so a patch can mutate the copy
+ * without reaching the snapshot it came from.
+ *
+ * Each plain object and array on the path is shallow-copied, so a nested write
+ * such as `/state/items/-` also gets a fresh `items` array. Everything off the
+ * path keeps its original reference, which keeps the work proportional to the
+ * path depth and leaves values that cannot be cloned untouched.
+ *
+ * Copies stay writable while they are built so a cloned child can be attached,
+ * and the locks they owe are applied deepest first before this returns, so a
+ * write to a copy fails exactly where a write to the original would.
+ */
+export function cloneAlongPath<T extends Record<string, unknown>>(
+  obj: T,
   path: string,
-  copies: PatchCopies,
 ): T {
-  const clone = copyForPatch(value, copies);
+  const pending: PendingLock[] = [];
+  const clone = copyWithDeferredLock(obj, pending);
   let parent: Container = clone;
 
   for (const segment of parseJsonPointer(path)) {
@@ -1047,7 +1045,7 @@ function copyPath<T extends Container>(
 
     if (!isPlainContainer(child)) break;
 
-    const childClone = copyForPatch(child, copies);
+    const childClone = copyWithDeferredLock(child, pending);
 
     if (Array.isArray(parent)) {
       const index = parseArrayIndex(segment);
@@ -1060,34 +1058,12 @@ function copyPath<T extends Container>(
     parent = childClone;
   }
 
-  return clone;
-}
-
-/** Lock the copies that owe a lock, deepest first, once every child is attached. */
-function lockCopies(copies: PatchCopies): void {
-  for (let index = copies.locks.length - 1; index >= 0; index -= 1) {
-    const { target, lock } = copies.locks[index]!;
+  for (let index = pending.length - 1; index >= 0; index -= 1) {
+    const { target, lock } = pending[index]!;
     if (lock === "freeze") Object.freeze(target);
     else Object.seal(target);
   }
-}
 
-/**
- * Copy an object along one JSON Pointer path so a patch can mutate the copy
- * without reaching the snapshot it came from.
- *
- * Each plain object and array on the path is shallow-copied, so a nested write
- * such as `/state/items/-` also gets a fresh `items` array. Everything off the
- * path keeps its original reference, which keeps the work proportional to the
- * path depth and leaves values that cannot be cloned untouched.
- */
-export function cloneAlongPath<T extends Record<string, unknown>>(
-  obj: T,
-  path: string,
-): T {
-  const copies: PatchCopies = { bySource: new Map(), locks: [] };
-  const clone = copyPath(obj, path, copies);
-  lockCopies(copies);
   return clone;
 }
 
@@ -1096,9 +1072,10 @@ export function cloneAlongPath<T extends Record<string, unknown>>(
  * it was derived from.
  *
  * The copy is returned only once the patch applied, so a patch that cannot land
- * leaves the caller's snapshot untouched. A move copies its destination after
- * the source is removed, because removing an array slot shifts the slots after
- * it.
+ * leaves the caller's snapshot untouched. A move removes the source first and
+ * copies its destination after, because removing an array slot shifts the slots
+ * that follow it, and a removal from a locked container has to fail there just
+ * as it would in place.
  */
 function applyPatchToCopy<T extends Record<string, unknown>>(
   source: T,
@@ -1110,23 +1087,27 @@ function applyPatchToCopy<T extends Record<string, unknown>>(
     return source;
   }
 
-  const copies: PatchCopies = { bySource: new Map(), locks: [] };
-
   if (patch.op === "move" && patch.from) {
-    const afterRemove = copyPath(source, patch.from, copies);
+    const afterRemove = cloneAlongPath(source, patch.from);
     const moveValue = getByPath(afterRemove, patch.from);
+    const hadSource = hasPath(afterRemove, patch.from);
     removeByPath(afterRemove, patch.from);
 
-    const next = copyPath(afterRemove, patch.path, copies);
-    lockCopies(copies);
-
-    if (!canAddAtPath(next, patch.path)) return source;
-    addByPath(next, patch.path, moveValue);
-    return next;
+    try {
+      const next = cloneAlongPath(afterRemove, patch.path);
+      if (!canAddAtPath(next, patch.path)) {
+        if (hadSource) restoreMovedValue(afterRemove, patch.from, moveValue);
+        return source;
+      }
+      addByPath(next, patch.path, moveValue);
+      return next;
+    } catch (error) {
+      if (hadSource) restoreMovedValue(afterRemove, patch.from, moveValue);
+      throw error;
+    }
   }
 
-  const next = copyPath(source, patch.path, copies);
-  lockCopies(copies);
+  const next = cloneAlongPath(source, patch.path);
   applySpecStreamPatch(next, patch);
   return next;
 }
