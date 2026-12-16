@@ -160,7 +160,7 @@ export function materialize(
   const missing = new Set<string>();
   const issues: string[] = [];
   const seen = new Set<string>();
-  const hidden = new Set<string>();
+  const hidden = new WeakMap<PropResolutionContext, Set<string>>();
   const validated = new Map<
     string,
     (Partial<UIElement> & ElementShape) | null
@@ -241,8 +241,8 @@ export function materialize(
       validated.set(key, el);
     }
     if (!el) return false;
-    const hiddenKey = `${key}\0${ctx.repeatBasePath ?? ""}`;
-    if (hidden.has(hiddenKey)) return false;
+    const hiddenInScope = hidden.get(ctx);
+    if (hiddenInScope?.has(key)) return false;
     // Outside a repeat scope, the $item and $index parts of a repeat
     // container's visible condition filter its items, as in the React renderer.
     const { container, itemFilter } =
@@ -250,7 +250,11 @@ export function materialize(
         ? splitRepeatVisibility(el.visible)
         : { container: el.visible, itemFilter: undefined };
     if (container !== undefined && !evaluateVisibility(container, ctx)) {
-      hidden.add(hiddenKey);
+      if (hiddenInScope) {
+        hiddenInScope.add(key);
+      } else {
+        hidden.set(ctx, new Set([key]));
+      }
       return false;
     }
     if (!consume("elements")) return false;
