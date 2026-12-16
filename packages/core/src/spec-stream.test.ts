@@ -3,24 +3,38 @@ import {
   addByPath,
   applySpecPatch,
   applySpecStreamPatch,
+  classifySpecStreamLine,
   compileSpecStream,
   createJsonRenderTransform,
   createMixedStreamParser,
   createSpecStreamCompiler,
+  parseSpecStreamLine,
+  pipeJsonRender,
   removeByPath,
   setByPath,
   splitSpecText,
   SPEC_DATA_PART_TYPE,
 } from "./types";
-import type { SpecStreamLine, StreamChunk } from "./types";
-import { splitSpecText as splitSpecTextFromIndex } from "./index";
+import type {
+  JsonRenderTransformOptions,
+  SpecStreamLine,
+  StreamChunk,
+  StreamDiagnostic,
+} from "./types";
+import {
+  classifySpecStreamLine as classifySpecStreamLineFromIndex,
+  splitSpecText as splitSpecTextFromIndex,
+} from "./index";
 
 const PATCH: SpecStreamLine = { op: "add", path: "/root", value: "report" };
 const PATCH_LINE = JSON.stringify(PATCH);
 
 /** Push deltas through the transform inside one text block and collect output. */
-async function transformDeltas(deltas: string[]): Promise<StreamChunk[]> {
-  const transform = createJsonRenderTransform();
+async function transformDeltasWith(
+  options: JsonRenderTransformOptions,
+  deltas: string[],
+): Promise<StreamChunk[]> {
+  const transform = createJsonRenderTransform(options);
   const writer = transform.writable.getWriter();
   const reader = transform.readable.getReader();
 
@@ -42,6 +56,10 @@ async function transformDeltas(deltas: string[]): Promise<StreamChunk[]> {
   await readAll;
 
   return chunks;
+}
+
+async function transformDeltas(deltas: string[]): Promise<StreamChunk[]> {
+  return transformDeltasWith({}, deltas);
 }
 
 function textDeltas(chunks: StreamChunk[]): string[] {
@@ -541,5 +559,354 @@ describe("mixed blank-line stream", () => {
 
     expect(accumulate([input])).toBe(await transformProse(input));
     expect(splitProse(input)).toBe(await transformProse(input));
+  });
+});
+
+const MALFORMED_LINE = '{"op":"add","path":';
+
+const INVALID_PATCHES: unknown[] = [
+  { op: "add", path: null, value: 1 },
+  { op: "add", path: 7, value: 1 },
+  { op: "add", path: { at: "/a" }, value: 1 },
+  { op: "add", path: ["/a"], value: 1 },
+  { op: "add", path: true, value: 1 },
+  { op: "add", value: 1 },
+  { op: "insert", path: "/a", value: 1 },
+  { op: "move", path: "/b", from: null },
+  { op: "move", path: "/b", from: 7 },
+  { op: "copy", path: "/b", from: { at: "/a" } },
+  { op: "copy", path: "/b" },
+];
+
+describe("patch validation", () => {
+  it.each(INVALID_PATCHES)("parseSpecStreamLine rejects %j", (patch) => {
+    expect(parseSpecStreamLine(JSON.stringify(patch))).toBeNull();
+  });
+
+  it.each(INVALID_PATCHES)("classifySpecStreamLine rejects %j", (patch) => {
+    expect(
+      classifySpecStreamLine(JSON.stringify(patch), { inFence: true }),
+    ).toMatchObject({ kind: "invalid_patch", reason: "Invalid patch object" });
+  });
+
+  it.each(INVALID_PATCHES)("applySpecStreamPatch ignores %j", (patch) => {
+    const obj: Record<string, unknown> = { a: 1 };
+
+    expect(() =>
+      applySpecStreamPatch(obj, patch as SpecStreamLine),
+    ).not.toThrow();
+    expect(obj).toEqual({ a: 1 });
+  });
+
+  it.each(INVALID_PATCHES)("applySpecPatch ignores %j", (patch) => {
+    const spec = { root: "main", elements: {} };
+
+    expect(() => applySpecPatch(spec, patch as SpecStreamLine)).not.toThrow();
+    expect(spec).toEqual({ root: "main", elements: {} });
+  });
+
+  it("still accepts a valid move and copy", () => {
+    expect(
+      parseSpecStreamLine('{"op":"move","path":"/b","from":"/a"}'),
+    ).toEqual({ op: "move", path: "/b", from: "/a" });
+    expect(
+      parseSpecStreamLine('{"op":"copy","path":"/b","from":"/a"}'),
+    ).toEqual({ op: "copy", path: "/b", from: "/a" });
+  });
+
+  it("is exported from the package entry point", () => {
+    expect(classifySpecStreamLineFromIndex).toBe(classifySpecStreamLine);
+  });
+});
+
+describe("classifySpecStreamLine", () => {
+  it("reports a non-JSON line inside a fence", () => {
+    expect(classifySpecStreamLine("not a patch", { inFence: true })).toEqual({
+      kind: "invalid_patch",
+      line: "not a patch",
+      reason: "Non-JSON line inside spec fence",
+    });
+  });
+
+  it("reports a JSON object that is not a patch inside a fence", () => {
+    expect(classifySpecStreamLine('{"hello":1}', { inFence: true })).toEqual({
+      kind: "invalid_patch",
+      line: '{"hello":1}',
+      reason: "Invalid patch object",
+    });
+  });
+
+  it("reports malformed JSON that was meant to be a patch", () => {
+    const outcome = classifySpecStreamLine(MALFORMED_LINE);
+
+    expect(outcome).toMatchObject({
+      kind: "invalid_patch",
+      line: MALFORMED_LINE,
+      reason: "Malformed JSON patch",
+    });
+    expect((outcome as { error?: unknown }).error).toBeInstanceOf(SyntaxError);
+  });
+
+  it("leaves ordinary JSON in prose alone", () => {
+    expect(classifySpecStreamLine('{"hello":1}')).toEqual({
+      kind: "prose",
+      line: '{"hello":1}',
+    });
+  });
+
+  it("classifies a patch line as a patch", () => {
+    expect(classifySpecStreamLine(`  ${PATCH_LINE}  `)).toEqual({
+      kind: "patch",
+      line: `  ${PATCH_LINE}  `,
+      patch: PATCH,
+    });
+  });
+});
+
+describe("createMixedStreamParser diagnostics", () => {
+  function parseWith(input: string, dropInvalidPatches = false) {
+    const texts: string[] = [];
+    const diagnostics: StreamDiagnostic[] = [];
+    const parser = createMixedStreamParser(
+      { onText: (text) => texts.push(text), onPatch: () => {} },
+      {
+        dropInvalidPatches,
+        onDiagnostic: (diagnostic) => diagnostics.push(diagnostic),
+      },
+    );
+
+    parser.push(input);
+    parser.flush();
+
+    return { text: texts.join(""), diagnostics };
+  }
+
+  it("reports a fenced line and keeps it out of the prose", () => {
+    const { text, diagnostics } = parseWith("Intro\n```spec\nnot a patch\n```\n");
+
+    expect(text).toBe("Intro\n");
+    expect(diagnostics).toEqual([
+      {
+        kind: "invalid_patch",
+        line: "not a patch",
+        reason: "Non-JSON line inside spec fence",
+      },
+    ]);
+  });
+
+  it("reports a malformed patch line and keeps it as prose by default", () => {
+    const input = `Intro\n${MALFORMED_LINE}\nDone\n`;
+    const { text, diagnostics } = parseWith(input);
+
+    expect(text).toBe(input);
+    expect(diagnostics).toHaveLength(1);
+    expect(diagnostics[0]).toMatchObject({
+      kind: "invalid_patch",
+      line: MALFORMED_LINE,
+      reason: "Malformed JSON patch",
+    });
+  });
+
+  it("drops a malformed patch line when dropInvalidPatches is set", () => {
+    const { text, diagnostics } = parseWith(
+      `Intro\n${MALFORMED_LINE}\nDone\n`,
+      true,
+    );
+
+    expect(text).toBe("Intro\nDone\n");
+    expect(diagnostics).toHaveLength(1);
+  });
+
+  it("says nothing about JSON that was never a patch", () => {
+    expect(parseWith('{"hello":1}\n')).toEqual({
+      text: '{"hello":1}\n',
+      diagnostics: [],
+    });
+  });
+});
+
+describe("createJsonRenderTransform diagnostics", () => {
+  it("reports a fenced line and emits no prose for it", async () => {
+    const diagnostics: StreamDiagnostic[] = [];
+    const chunks = await transformDeltasWith(
+      { onDiagnostic: (diagnostic) => diagnostics.push(diagnostic) },
+      ["Intro\n```spec\nnot a patch\n```\n"],
+    );
+
+    expect(prose(chunks)).toBe("Intro\n");
+    expect(diagnostics).toEqual([
+      {
+        kind: "invalid_patch",
+        line: "not a patch",
+        reason: "Non-JSON line inside spec fence",
+      },
+    ]);
+  });
+
+  it("keeps a malformed patch line as prose by default and reports it", async () => {
+    const input = `Intro\n${MALFORMED_LINE}\n`;
+    const diagnostics: StreamDiagnostic[] = [];
+    const chunks = await transformDeltasWith(
+      { onDiagnostic: (diagnostic) => diagnostics.push(diagnostic) },
+      [input],
+    );
+
+    expect(prose(chunks)).toBe(input);
+    expect(diagnostics).toHaveLength(1);
+  });
+
+  it("drops a malformed patch line when dropInvalidPatches is set", async () => {
+    const chunks = await transformDeltasWith({ dropInvalidPatches: true }, [
+      `Intro\n${MALFORMED_LINE}\nDone\n`,
+    ]);
+
+    expect(prose(chunks)).toBe("Intro\nDone\n");
+    expect(patches(chunks)).toEqual([]);
+  });
+});
+
+describe("pipeJsonRender diagnostics", () => {
+  it("forwards the options to the transform", async () => {
+    const diagnostics: StreamDiagnostic[] = [];
+    const input = new ReadableStream<StreamChunk>({
+      start(controller) {
+        controller.enqueue({ type: "text-start", id: "t1" });
+        controller.enqueue({
+          type: "text-delta",
+          id: "t1",
+          delta: `Intro\n${MALFORMED_LINE}\n`,
+        });
+        controller.enqueue({ type: "text-end", id: "t1" });
+        controller.close();
+      },
+    });
+
+    const reader = pipeJsonRender(input, {
+      dropInvalidPatches: true,
+      onDiagnostic: (diagnostic) => diagnostics.push(diagnostic),
+    }).getReader();
+
+    const chunks: StreamChunk[] = [];
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+    }
+
+    expect(prose(chunks)).toBe("Intro\n");
+    expect(diagnostics).toHaveLength(1);
+  });
+});
+
+describe("splitSpecText diagnostics", () => {
+  it("reports every rejected line and keeps the fenced ones in invalid", () => {
+    const diagnostics: StreamDiagnostic[] = [];
+    const input = `Intro\n\`\`\`spec\nnot a patch\n${PATCH_LINE}\n\`\`\`\n${MALFORMED_LINE}\n`;
+
+    const { segments, invalid } = splitSpecText(input, {
+      onDiagnostic: (diagnostic) => diagnostics.push(diagnostic),
+    });
+
+    expect(invalid).toEqual(["not a patch"]);
+    expect(diagnostics.map((diagnostic) => diagnostic.line)).toEqual([
+      "not a patch",
+      MALFORMED_LINE,
+    ]);
+    expect(segments).toEqual([
+      { type: "text", text: "Intro\n" },
+      { type: "patch", patch: PATCH },
+      { type: "text", text: `${MALFORMED_LINE}\n` },
+    ]);
+  });
+
+  it("drops a malformed patch line when dropInvalidPatches is set", () => {
+    const { segments, invalid } = splitSpecText(
+      `Intro\n${MALFORMED_LINE}\nDone\n`,
+      { dropInvalidPatches: true },
+    );
+
+    expect(segments).toEqual([{ type: "text", text: "Intro\nDone\n" }]);
+    expect(invalid).toEqual([]);
+  });
+});
+
+describe("createSpecStreamCompiler diagnostics", () => {
+  it("keeps the positional initial value", () => {
+    const compiler = createSpecStreamCompiler<Record<string, unknown>>({
+      kept: true,
+    });
+
+    compiler.push('{"op":"add","path":"/added","value":1}\n');
+
+    expect(compiler.getResult()).toEqual({ kept: true, added: 1 });
+  });
+
+  it("reports a failed test op instead of throwing when a handler is given", () => {
+    const diagnostics: StreamDiagnostic[] = [];
+    const compiler = createSpecStreamCompiler(
+      {},
+      { onDiagnostic: (diagnostic) => diagnostics.push(diagnostic) },
+    );
+
+    compiler.push('{"op":"add","path":"/name","value":"Alice"}\n');
+    compiler.push('{"op":"test","path":"/name","value":"Bob"}\n');
+
+    expect(compiler.getResult()).toEqual({ name: "Alice" });
+    expect(compiler.getPatches()).toEqual([
+      { op: "add", path: "/name", value: "Alice" },
+    ]);
+    expect(diagnostics).toHaveLength(1);
+    expect(diagnostics[0]).toMatchObject({
+      kind: "invalid_patch",
+      line: '{"op":"test","path":"/name","value":"Bob"}',
+      reason: 'Test operation failed: value at "/name" does not match',
+    });
+  });
+
+  it("still throws a failed test op without a handler", () => {
+    const compiler = createSpecStreamCompiler();
+
+    compiler.push('{"op":"add","path":"/name","value":"Alice"}\n');
+
+    expect(() =>
+      compiler.push('{"op":"test","path":"/name","value":"Bob"}\n'),
+    ).toThrow('Test operation failed: value at "/name" does not match');
+  });
+
+  it("reports a rejected line and keeps compiling", () => {
+    const diagnostics: StreamDiagnostic[] = [];
+    const compiler = createSpecStreamCompiler(
+      {},
+      { onDiagnostic: (diagnostic) => diagnostics.push(diagnostic) },
+    );
+
+    const { newPatches } = compiler.push(`not json\n${PATCH_LINE}\n`);
+
+    expect(newPatches).toEqual([PATCH]);
+    expect(diagnostics).toEqual([
+      {
+        kind: "invalid_patch",
+        line: "not json",
+        reason: "Non-JSON line inside spec fence",
+      },
+    ]);
+  });
+
+  it("reports an incomplete trailing line on getResult", () => {
+    const diagnostics: StreamDiagnostic[] = [];
+    const compiler = createSpecStreamCompiler(
+      {},
+      { onDiagnostic: (diagnostic) => diagnostics.push(diagnostic) },
+    );
+
+    compiler.push(MALFORMED_LINE);
+
+    expect(compiler.getResult()).toEqual({});
+    expect(diagnostics).toHaveLength(1);
+    expect(diagnostics[0]).toMatchObject({
+      kind: "invalid_patch",
+      line: MALFORMED_LINE,
+      reason: "Malformed JSON patch",
+    });
   });
 });

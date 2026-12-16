@@ -499,6 +499,113 @@ export function findFormValue(
  */
 export type SpecStreamLine = JsonPatch;
 
+/** The operations an RFC 6902 patch may carry. */
+const VALID_PATCH_OPS: ReadonlySet<string> = new Set<PatchOp>([
+  "add",
+  "replace",
+  "remove",
+  "move",
+  "copy",
+  "test",
+]);
+
+/**
+ * Whether a parsed value is a patch that can be applied: a plain object with a
+ * known `op` and a string `path`, plus a string `from` for `move` and `copy`.
+ *
+ * Anything else is rejected instead of reaching a path helper with a
+ * non-string path.
+ */
+function isValidSpecPatch(value: unknown): value is SpecStreamLine {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const patch = value as Record<string, unknown>;
+  if (typeof patch.op !== "string" || !VALID_PATCH_OPS.has(patch.op)) {
+    return false;
+  }
+  if (typeof patch.path !== "string") return false;
+  if (patch.op === "move" || patch.op === "copy") {
+    return typeof patch.from === "string";
+  }
+  return true;
+}
+
+/**
+ * What one line of a mixed stream turned out to be.
+ *
+ * `repaired_patch` is reserved for a line that needed a fix before it parsed;
+ * nothing produces it yet, but every consumer already handles it.
+ */
+export type StreamLineOutcome =
+  | { kind: "prose"; line: string }
+  | { kind: "patch"; line: string; patch: SpecStreamLine }
+  | {
+      kind: "repaired_patch";
+      line: string;
+      patch: SpecStreamLine;
+      repair: string;
+    }
+  | { kind: "invalid_patch"; line: string; reason: string; error?: unknown };
+
+/** A line worth telling the caller about: it was repaired, or rejected. */
+export type StreamDiagnostic = Extract<
+  StreamLineOutcome,
+  { kind: "repaired_patch" | "invalid_patch" }
+>;
+
+/**
+ * Classify one line of a mixed stream.
+ *
+ * Inside a ```spec fence every line is meant to be a patch, so anything else is
+ * an `invalid_patch`. Outside a fence only a line that was clearly meant to be
+ * a patch is reported that way; other JSON is prose.
+ */
+export function classifySpecStreamLine(
+  line: string,
+  options: { inFence?: boolean } = {},
+): StreamLineOutcome {
+  const inFence = options.inFence ?? false;
+  const trimmed = line.trim();
+
+  if (!trimmed || !trimmed.startsWith("{")) {
+    if (inFence && trimmed) {
+      return {
+        kind: "invalid_patch",
+        line,
+        reason: "Non-JSON line inside spec fence",
+      };
+    }
+    return { kind: "prose", line };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch (error) {
+    if (inFence || /"op"\s*:/.test(trimmed)) {
+      return {
+        kind: "invalid_patch",
+        line,
+        reason: "Malformed JSON patch",
+        error,
+      };
+    }
+    return { kind: "prose", line };
+  }
+
+  if (isValidSpecPatch(parsed)) {
+    return { kind: "patch", line, patch: parsed };
+  }
+  if (inFence) {
+    return { kind: "invalid_patch", line, reason: "Invalid patch object" };
+  }
+  if (typeof parsed === "object" && parsed !== null && "op" in parsed) {
+    return { kind: "invalid_patch", line, reason: "Invalid patch object" };
+  }
+  return { kind: "prose", line };
+}
+
 /**
  * Parse a single SpecStream line into a patch operation.
  * Returns null if the line is invalid or empty.
@@ -507,18 +614,10 @@ export type SpecStreamLine = JsonPatch;
  * operation that progressively builds up the final spec.
  */
 export function parseSpecStreamLine(line: string): SpecStreamLine | null {
-  const trimmed = line.trim();
-  if (!trimmed || !trimmed.startsWith("{")) return null;
-
-  try {
-    const patch = JSON.parse(trimmed) as SpecStreamLine;
-    if (patch.op && patch.path !== undefined) {
-      return patch;
-    }
-    return null;
-  } catch {
-    return null;
-  }
+  const outcome = classifySpecStreamLine(line);
+  return outcome.kind === "patch" || outcome.kind === "repaired_patch"
+    ? outcome.patch
+    : null;
 }
 
 /**
@@ -526,6 +625,7 @@ export function parseSpecStreamLine(line: string): SpecStreamLine | null {
  * Mutates the object in place.
  *
  * Supports all six RFC 6902 operations: add, remove, replace, move, copy, test.
+ * A patch that is not a valid operation is ignored, so the object is unchanged.
  *
  * @throws {Error} If a "test" operation fails (value mismatch).
  */
@@ -533,6 +633,8 @@ export function applySpecStreamPatch<T extends Record<string, unknown>>(
   obj: T,
   patch: SpecStreamLine,
 ): T {
+  if (!isValidSpecPatch(patch)) return obj;
+
   switch (patch.op) {
     case "add":
       addByPath(obj, patch.path, patch.value);
@@ -764,6 +866,16 @@ export interface SpecStreamCompiler<T> {
   reset(initial?: Partial<T>): void;
 }
 
+/** How {@link createSpecStreamCompiler} reports the lines it cannot apply. */
+export interface SpecStreamCompilerOptions {
+  /**
+   * Called for every repaired or rejected patch line. When it is supplied, a
+   * patch that fails to apply (a mismatched `test`, for example) is reported
+   * here instead of being thrown.
+   */
+  onDiagnostic?: (diagnostic: StreamDiagnostic) => void;
+}
+
 /**
  * Create a streaming SpecStream compiler.
  *
@@ -787,10 +899,41 @@ export interface SpecStreamCompiler<T> {
  */
 export function createSpecStreamCompiler<T = Record<string, unknown>>(
   initial: Partial<T> = {},
+  options: SpecStreamCompilerOptions = {},
 ): SpecStreamCompiler<T> {
   let result = { ...initial } as T;
   let buffer = "";
   const appliedPatches: SpecStreamLine[] = [];
+
+  /**
+   * Apply one completed line, returning the patch when it was applied.
+   *
+   * With an `onDiagnostic` handler a patch that fails to apply is reported
+   * instead of thrown; without one, the error propagates as before.
+   */
+  function applyLine(trimmed: string): SpecStreamLine | null {
+    const outcome = classifySpecStreamLine(trimmed, { inFence: true });
+    if (outcome.kind === "invalid_patch") {
+      options.onDiagnostic?.(outcome);
+      return null;
+    }
+    if (outcome.kind === "prose") return null;
+    if (outcome.kind === "repaired_patch") options.onDiagnostic?.(outcome);
+
+    try {
+      applySpecStreamPatch(result as Record<string, unknown>, outcome.patch);
+    } catch (error) {
+      if (!options.onDiagnostic) throw error;
+      options.onDiagnostic({
+        kind: "invalid_patch",
+        line: trimmed,
+        reason: error instanceof Error ? error.message : String(error),
+        error,
+      });
+      return null;
+    }
+    return outcome.patch;
+  }
 
   return {
     push(chunk: string): { result: T; newPatches: SpecStreamLine[] } {
@@ -805,9 +948,8 @@ export function createSpecStreamCompiler<T = Record<string, unknown>>(
         const trimmed = line.trim();
         if (!trimmed) continue;
 
-        const patch = parseSpecStreamLine(trimmed);
+        const patch = applyLine(trimmed);
         if (patch) {
-          applySpecStreamPatch(result as Record<string, unknown>, patch);
           appliedPatches.push(patch);
           newPatches.push(patch);
         }
@@ -823,10 +965,10 @@ export function createSpecStreamCompiler<T = Record<string, unknown>>(
 
     getResult(): T {
       // Process any remaining buffer
-      if (buffer.trim()) {
-        const patch = parseSpecStreamLine(buffer);
+      const trimmed = buffer.trim();
+      if (trimmed) {
+        const patch = applyLine(trimmed);
         if (patch) {
-          applySpecStreamPatch(result as Record<string, unknown>, patch);
           appliedPatches.push(patch);
           result = { ...result };
         }
@@ -862,8 +1004,13 @@ interface StreamScannerHandlers {
   onText: (text: string) => void;
   /** A line that parsed as a JSON patch. */
   onPatch: (patch: SpecStreamLine) => void;
-  /** A non-empty line inside a spec fence that is not a patch. */
-  onInvalidLine?: (line: string) => void;
+  /** A repaired or rejected patch line, with whether a fence produced it. */
+  onDiagnostic?: (
+    diagnostic: StreamDiagnostic,
+    context: { inFence: boolean },
+  ) => void;
+  /** Drop a malformed patch line outside a fence instead of streaming it. */
+  dropInvalidPatches?: boolean;
 }
 
 /**
@@ -925,22 +1072,33 @@ function createStreamScanner(handlers: StreamScannerHandlers): StreamScanner {
 
     if (inSpecFence) {
       if (!trimmed) return;
-      const patch = parseSpecStreamLine(trimmed);
-      if (patch) {
+      const outcome = classifySpecStreamLine(raw, { inFence: true });
+      if (outcome.kind === "invalid_patch") {
+        handlers.onDiagnostic?.(outcome, { inFence: true });
+        return;
+      }
+      if (outcome.kind === "patch" || outcome.kind === "repaired_patch") {
         emitPending();
-        handlers.onPatch(patch);
-      } else {
-        handlers.onInvalidLine?.(raw);
+        handlers.onPatch(outcome.patch);
+        if (outcome.kind === "repaired_patch") {
+          handlers.onDiagnostic?.(outcome, { inFence: true });
+        }
       }
       return;
     }
 
     if (trimmed) {
-      const patch = parseSpecStreamLine(trimmed);
-      if (patch) {
+      const outcome = classifySpecStreamLine(raw);
+      if (outcome.kind === "invalid_patch") {
+        handlers.onDiagnostic?.(outcome, { inFence: false });
+        if (handlers.dropInvalidPatches) return;
+      } else if (outcome.kind === "patch" || outcome.kind === "repaired_patch") {
         // Prose that came before the patch goes out first.
         emitPending();
-        handlers.onPatch(patch);
+        handlers.onPatch(outcome.patch);
+        if (outcome.kind === "repaired_patch") {
+          handlers.onDiagnostic?.(outcome, { inFence: false });
+        }
         return;
       }
     }
@@ -1021,6 +1179,17 @@ export interface MixedStreamCallbacks {
   onText: (text: string) => void;
 }
 
+/** How the mixed stream parser treats the lines it cannot apply. */
+export interface MixedStreamParserOptions {
+  /** Called for every repaired or rejected patch line, in document order. */
+  onDiagnostic?: (diagnostic: StreamDiagnostic) => void;
+  /**
+   * Drop a malformed patch line that sits outside a fence instead of streaming
+   * it as prose. Off by default, so existing parsers keep their output.
+   */
+  dropInvalidPatches?: boolean;
+}
+
 /**
  * A stateful parser for mixed streams that contain both text and JSONL patches.
  * Used in chat + GenUI scenarios where an LLM responds with conversational text
@@ -1061,6 +1230,7 @@ export interface MixedStreamParser {
  */
 export function createMixedStreamParser(
   callbacks: MixedStreamCallbacks,
+  options: MixedStreamParserOptions = {},
 ): MixedStreamParser {
   let pendingText = "";
 
@@ -1082,6 +1252,8 @@ export function createMixedStreamParser(
     onPatch(patch) {
       callbacks.onPatch(patch);
     },
+    onDiagnostic: options.onDiagnostic,
+    dropInvalidPatches: options.dropInvalidPatches,
   });
 
   return {
@@ -1130,6 +1302,17 @@ export interface SplitSpecTextResult {
   invalid: string[];
 }
 
+/** How {@link splitSpecText} treats the lines it cannot apply. */
+export interface SplitSpecTextOptions {
+  /** Called for every repaired or rejected patch line, in document order. */
+  onDiagnostic?: (diagnostic: StreamDiagnostic) => void;
+  /**
+   * Drop a malformed patch line that sits outside a fence instead of keeping it
+   * as prose. Off by default, so the prose matches what the transform streams.
+   */
+  dropInvalidPatches?: boolean;
+}
+
 /**
  * Split a complete text into the prose and patch segments that
  * {@link createJsonRenderTransform} would stream for it.
@@ -1157,6 +1340,7 @@ export interface SplitSpecTextResult {
  */
 export function splitSpecText(
   text: string | readonly string[],
+  options: SplitSpecTextOptions = {},
 ): SplitSpecTextResult {
   const segments: SpecSegment[] = [];
   const invalid: string[] = [];
@@ -1173,9 +1357,13 @@ export function splitSpecText(
     onPatch(patch) {
       segments.push({ type: "patch", patch });
     },
-    onInvalidLine(line) {
-      invalid.push(line);
+    onDiagnostic(diagnostic, context) {
+      if (context.inFence && diagnostic.kind === "invalid_patch") {
+        invalid.push(diagnostic.line);
+      }
+      options.onDiagnostic?.(diagnostic);
     },
+    dropInvalidPatches: options.dropInvalidPatches,
   });
 
   const blocks = typeof text === "string" ? [text] : text;
@@ -1205,6 +1393,17 @@ export type StreamChunk =
   | { type: "text-delta"; id: string; delta: string; [k: string]: unknown }
   | { type: "text-end"; id: string; [k: string]: unknown }
   | { type: string; [k: string]: unknown };
+
+/** How {@link createJsonRenderTransform} treats the lines it cannot apply. */
+export interface JsonRenderTransformOptions {
+  /** Called for every repaired or rejected patch line, in document order. */
+  onDiagnostic?: (diagnostic: StreamDiagnostic) => void;
+  /**
+   * Drop a malformed patch line that sits outside a fence instead of emitting it
+   * as prose. Off by default, so the prose keeps matching what the model wrote.
+   */
+  dropInvalidPatches?: boolean;
+}
 
 /**
  * Creates a `TransformStream` that intercepts AI SDK UI message stream chunks
@@ -1242,10 +1441,9 @@ export type StreamChunk =
  * return createUIMessageStreamResponse({ stream });
  * ```
  */
-export function createJsonRenderTransform(): TransformStream<
-  StreamChunk,
-  StreamChunk
-> {
+export function createJsonRenderTransform(
+  options: JsonRenderTransformOptions = {},
+): TransformStream<StreamChunk, StreamChunk> {
   let currentTextId = "";
   // Whether we are currently inside a text block (between text-start/text-end).
   // Used to split text blocks around spec data so the AI SDK creates separate
@@ -1263,6 +1461,8 @@ export function createJsonRenderTransform(): TransformStream<
     onPatch(patch) {
       classified.push({ type: "patch", patch });
     },
+    onDiagnostic: options.onDiagnostic,
+    dropInvalidPatches: options.dropInvalidPatches,
   });
 
   /** Close the current text block if one is open. */
@@ -1437,8 +1637,9 @@ export type SpecDataPart =
  */
 export function pipeJsonRender<T = StreamChunk>(
   stream: ReadableStream<T>,
+  options: JsonRenderTransformOptions = {},
 ): ReadableStream<T> {
   return stream.pipeThrough(
-    createJsonRenderTransform() as unknown as TransformStream<T, T>,
+    createJsonRenderTransform(options) as unknown as TransformStream<T, T>,
   );
 }
