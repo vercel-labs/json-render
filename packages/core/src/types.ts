@@ -1,6 +1,14 @@
 import { z } from "zod";
 import type { ActionBinding } from "./actions";
-import { addByPath, getByPath, removeByPath, setByPath } from "./pointer";
+import {
+  addByPath,
+  getByPath,
+  hasNonFinalAppendToken,
+  parseArrayIndex,
+  parseJsonPointer,
+  removeByPath,
+  setByPath,
+} from "./pointer";
 import { VisibilityConditionStrictSchema } from "./visibility";
 
 /**
@@ -537,32 +545,34 @@ function isValidSpecPatch(value: unknown): value is SpecStreamLine {
 
 /**
  * Whether a parsed value was clearly meant to be a patch, even though it failed
- * {@link isValidSpecPatch}: it names a known operation, or it carries both an
- * `op` and a `path`. JSON such as `{"op":"AND","operands":[...]}` is not.
+ * {@link isValidSpecPatch}: it carries an `op` with the `path` or `from` that a
+ * patch addresses. JSON such as `{"op":"AND","operands":[...]}` or
+ * `{"op":"test","suite":"smoke"}` is not a patch and stays prose.
  */
 function isPatchShaped(value: unknown): boolean {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return false;
   }
   const candidate = value as Record<string, unknown>;
-  if (typeof candidate.op === "string" && VALID_PATCH_OPS.has(candidate.op)) {
-    return true;
-  }
-  return "op" in candidate && "path" in candidate;
+  return "op" in candidate && ("path" in candidate || "from" in candidate);
 }
 
+const PATCH_FIRST_FIELD = /^\{\s*"(?:op|path|from|value)"\s*:/;
 const PATCH_OP_FIELD = /"op"\s*:/;
 const PATCH_PATH_FIELD = /"path"\s*:/;
-const KNOWN_PATCH_OP_FIELD =
-  /"op"\s*:\s*"(?:add|replace|remove|move|copy|test)"/;
+const PATCH_FROM_FIELD = /"from"\s*:/;
 
 /**
- * Whether text that does not parse was clearly meant to be a patch: it names a
- * known operation, or it carries both an `op` and a `path` field.
+ * Whether text that does not parse was clearly meant to be a patch: it opens
+ * with a patch field and carries an `op` plus a `path` or a `from`.
+ *
+ * A prose sentence that only wraps a JSON example, such as
+ * `{"example":{"op":"add","path":"/a"}} is a wrapper.`, is not one.
  */
 function isBrokenPatchShaped(trimmed: string): boolean {
-  if (KNOWN_PATCH_OP_FIELD.test(trimmed)) return true;
-  return PATCH_OP_FIELD.test(trimmed) && PATCH_PATH_FIELD.test(trimmed);
+  if (!PATCH_FIRST_FIELD.test(trimmed)) return false;
+  if (!PATCH_OP_FIELD.test(trimmed)) return false;
+  return PATCH_PATH_FIELD.test(trimmed) || PATCH_FROM_FIELD.test(trimmed);
 }
 
 /**
@@ -652,6 +662,91 @@ export function parseSpecStreamLine(line: string): SpecStreamLine | null {
 }
 
 /**
+ * Whether a path addresses an own value that is present, including a key whose
+ * value is `undefined`. Walks the document the way {@link getByPath} does.
+ */
+function hasPath(obj: unknown, path: string): boolean {
+  if (!path || path === "/") return true;
+
+  let current: unknown = obj;
+
+  for (const segment of parseJsonPointer(path)) {
+    if (Array.isArray(current)) {
+      const index = parseArrayIndex(segment);
+      if (index === undefined || index >= current.length) return false;
+      current = current[index];
+      continue;
+    }
+    if (
+      typeof current !== "object" ||
+      current === null ||
+      !Object.hasOwn(current, segment)
+    ) {
+      return false;
+    }
+    current = (current as Record<string, unknown>)[segment];
+  }
+
+  return true;
+}
+
+/**
+ * The container {@link addByPath} creates for a missing member, given the
+ * segment that follows it.
+ */
+function createdContainerFor(segments: string[], index: number): unknown {
+  const nextSegment = segments[index];
+  const nextIsArraySlot =
+    nextSegment !== undefined &&
+    (parseArrayIndex(nextSegment) !== undefined ||
+      (nextSegment === "-" && index === segments.length - 1));
+  return nextIsArraySlot ? [] : {};
+}
+
+/**
+ * Whether {@link addByPath} would write at `path` instead of returning early.
+ *
+ * A path that is malformed, or that names an array slot past the end of the
+ * array it walks, makes the write a silent no-op. A write that fails because a
+ * container is frozen is not decided here; that one throws.
+ */
+function canAddAtPath(obj: unknown, path: string): boolean {
+  const segments = parseJsonPointer(path);
+  if (segments.length === 0 || segments.includes("__proto__")) return false;
+  if (hasNonFinalAppendToken(obj, segments)) return false;
+
+  let current: unknown = obj;
+
+  for (let i = 0; i < segments.length; i++) {
+    const segment = segments[i]!;
+    const isLast = i === segments.length - 1;
+
+    if (Array.isArray(current)) {
+      if (isLast && segment === "-") return true;
+      const index = parseArrayIndex(segment);
+      if (index === undefined || index > current.length) return false;
+      if (isLast) return true;
+      const member = index < current.length ? current[index] : undefined;
+      current =
+        typeof member === "object" && member !== null
+          ? member
+          : createdContainerFor(segments, i + 1);
+      continue;
+    }
+
+    if (typeof current !== "object" || current === null) return false;
+    if (isLast) return true;
+    const member = (current as Record<string, unknown>)[segment];
+    current =
+      typeof member === "object" && member !== null
+        ? member
+        : createdContainerFor(segments, i + 1);
+  }
+
+  return true;
+}
+
+/**
  * Put a moved value back at its source path after a move that failed half way.
  *
  * Returns false when the restore itself fails; the caller rethrows the original
@@ -676,7 +771,7 @@ function restoreMovedValue(
  *
  * Supports all six RFC 6902 operations: add, remove, replace, move, copy, test.
  * A patch that is not a valid operation is ignored, so the object is unchanged.
- * A move that cannot reach its destination leaves the source in place.
+ * A move whose destination cannot accept the write leaves the source intact.
  *
  * @throws {Error} If a "test" operation fails (value mismatch).
  */
@@ -701,8 +796,12 @@ export function applySpecStreamPatch<T extends Record<string, unknown>>(
       const from = patch.from;
       if (!from) break;
       const moveValue = getByPath(obj, from);
-      const hadSource = moveValue !== undefined;
+      const hadSource = hasPath(obj, from);
       removeByPath(obj, from);
+      if (!canAddAtPath(obj, patch.path)) {
+        if (hadSource) restoreMovedValue(obj, from, moveValue);
+        break;
+      }
       try {
         addByPath(obj, patch.path, moveValue);
       } catch (error) {

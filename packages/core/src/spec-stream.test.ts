@@ -661,6 +661,18 @@ describe("classifySpecStreamLine outside a fence", () => {
     expect(classifySpecStreamLine(line)).toEqual({ kind: "prose", line });
   });
 
+  it("keeps an op key without a target as prose", () => {
+    const line = '{"op":"test","suite":"smoke"}';
+
+    expect(classifySpecStreamLine(line)).toEqual({ kind: "prose", line });
+  });
+
+  it("keeps prose that wraps a JSON example as prose", () => {
+    const line = '{"example":{"op":"add","path":"/a"}} is a wrapper.';
+
+    expect(classifySpecStreamLine(line)).toEqual({ kind: "prose", line });
+  });
+
   it("still rejects JSON that was meant to be a patch", () => {
     expect(
       classifySpecStreamLine('{"op":"insert","path":"/a","value":1}'),
@@ -688,7 +700,13 @@ describe("classifySpecStreamLine outside a fence", () => {
   });
 
   it("does not let dropInvalidPatches swallow non-patch JSON", () => {
-    const input = '{"op":"AND","operands":[true,false]}\nDone\n';
+    const input = [
+      '{"op":"AND","operands":[true,false]}',
+      '{"op":"test","suite":"smoke"}',
+      '{"example":{"op":"add","path":"/a"}} is a wrapper.',
+      "Done.",
+      "",
+    ].join("\n");
     const texts: string[] = [];
     const parser = createMixedStreamParser(
       { onText: (text) => texts.push(text), onPatch: () => {} },
@@ -734,6 +752,37 @@ describe("applySpecStreamPatch failed move", () => {
       }),
     ).toThrow();
     expect("missing" in obj).toBe(false);
+  });
+
+  it("restores a source whose value is undefined", () => {
+    const obj: Record<string, unknown> = {
+      source: undefined,
+      locked: Object.freeze([]),
+    };
+
+    expect(() =>
+      applySpecStreamPatch(obj, {
+        op: "move",
+        from: "/source",
+        path: "/locked/0",
+      }),
+    ).toThrow();
+    expect("source" in obj).toBe(true);
+    expect(obj.source).toBeUndefined();
+  });
+
+  it("keeps the source when the destination cannot take the value", () => {
+    const obj: Record<string, unknown> = { source: 1, items: [] };
+
+    expect(() =>
+      applySpecStreamPatch(obj, {
+        op: "move",
+        from: "/source",
+        path: "/items/1",
+      }),
+    ).not.toThrow();
+    expect(obj.source).toBe(1);
+    expect(obj.items).toEqual([]);
   });
 
   it("reports the failed move and keeps the source", () => {
