@@ -95,6 +95,57 @@ export function wrapTextLines(
     return wrapped.length > 0 ? wrapped : [""];
   });
 }
+/**
+ * Return the theme style a tone names, or `undefined` when the tone names none.
+ *
+ * A switch keeps the lookup off a string index, which a native `scriptc` build cannot lower.
+ */
+function resolveThemeTone(theme: Theme, tone: string): StyleInput | undefined {
+  switch (tone) {
+    case "primary":
+      return theme.primary;
+    case "success":
+      return theme.success;
+    case "destructive":
+      return theme.destructive;
+    case "muted":
+      return theme.muted;
+    case "highlight":
+      return theme.highlight;
+    case "selected":
+      return theme.selected;
+    case "code":
+      return theme.code;
+    case "link":
+      return theme.link;
+    case "heading":
+      return theme.heading;
+    case "border":
+      return theme.border;
+    case "match":
+      return theme.match;
+    case "disabled":
+      return theme.disabled;
+    case "hover":
+      return theme.hover;
+    case "active":
+      return theme.active;
+    case "warning":
+      return theme.warning;
+    case "info":
+      return theme.info;
+    case "selection":
+      return theme.selection;
+    case "focusBorder":
+      return theme.focusBorder;
+    case "surface":
+      return typeof theme.surface === "object" && theme.surface !== null
+        ? theme.surface
+        : undefined;
+    default:
+      return undefined;
+  }
+}
 /** Resolve a style input from component props and an optional theme tone. */
 export function resolveStyle(
   frame: Frame,
@@ -113,9 +164,7 @@ export function resolveStyle(
     style.strikethrough = props.strikethrough;
   if (typeof props.link === "string") style.link = props.link;
   const tone = typeof props.tone === "string" ? props.tone : undefined;
-  const toneStyle = tone
-    ? (frame.theme as unknown as Record<string, StyleInput>)[tone]
-    : undefined;
+  const toneStyle = tone ? resolveThemeTone(frame.theme, tone) : undefined;
   return toneStyle ? mergeStyles(toneStyle, style) : style;
 }
 const markdownCache = new WeakMap<

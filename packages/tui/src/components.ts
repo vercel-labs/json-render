@@ -25,7 +25,6 @@ import {
   text,
   widthOf,
   type CanvasMode,
-  type ChangeDetails,
   type Frame,
   type Key,
   type Part,
@@ -272,24 +271,6 @@ interface DialogTracking {
 const dialogTracking = new WeakMap<TuiSession, Map<string, DialogTracking>>();
 const uncontrolledDialogs = new WeakMap<TuiSession, Map<string, boolean>>();
 const activeTabValues = new WeakMap<TuiSession, Map<string, string>>();
-const pendingSecretChanges = new WeakMap<TuiSession, Map<string, number>>();
-/** Track secret component agent edits whose target may disappear before redaction. */
-export function secretChangesFor(session: TuiSession): Map<string, number> {
-  let map = pendingSecretChanges.get(session);
-  if (!map) {
-    map = new Map<string, number>();
-    pendingSecretChanges.set(session, map);
-  }
-  return map;
-}
-function noteSecretAgentChange(
-  ctx: ComponentRenderContext,
-  details: ChangeDetails,
-): void {
-  if (details.source !== "agent" || ctx.node.props.agent !== "secret") return;
-  const map = secretChangesFor(ctx.session);
-  map.set(ctx.node.id, (map.get(ctx.node.id) ?? 0) + 1);
-}
 function tabValuesFor(session: TuiSession): Map<string, string> {
   let map = activeTabValues.get(session);
   if (!map) {
@@ -719,16 +700,14 @@ function selectionRootProps<T extends string | readonly string[]>(
     highlighted: highlighted.controlled,
     defaultHighlighted: highlighted.initial,
     loop: asBoolean(props.loop),
-    onValueChange: (next: T, details: ChangeDetails) => {
+    onValueChange: (next: T) => {
       ctx.writeBinding("value", next);
       ctx.emit("change");
       ctx.emit("select");
-      noteSecretAgentChange(ctx, details);
     },
-    onHighlight: (next: string, details: ChangeDetails) => {
+    onHighlight: (next: string) => {
       ctx.writeBinding("highlighted", next);
       ctx.emit("highlight");
-      noteSecretAgentChange(ctx, details);
     },
   };
 }
@@ -832,10 +811,9 @@ export const standardComponents = {
         value: value.controlled,
         defaultValue: value.initial,
         placeholder: asString(props.placeholder),
-        onValueChange: (next, details) => {
+        onValueChange: (next) => {
           ctx.writeBinding("value", next);
           ctx.emit("change");
-          noteSecretAgentChange(ctx, details);
         },
         onSubmit: () => ctx.emit("submit"),
       },
@@ -860,10 +838,9 @@ export const standardComponents = {
           props.submitShortcut === "enter"
             ? props.submitShortcut
             : undefined,
-        onValueChange: (next, details) => {
+        onValueChange: (next) => {
           ctx.writeBinding("value", next);
           ctx.emit("change");
-          noteSecretAgentChange(ctx, details);
         },
         onSubmit: () => ctx.emit("submit"),
       },
@@ -900,10 +877,9 @@ export const standardComponents = {
         value: value.controlled,
         defaultValue: value.initial,
         loop: asBoolean(props.loop),
-        onValueChange: (next, details) => {
+        onValueChange: (next) => {
           ctx.writeBinding("value", next);
           ctx.emit("change");
-          noteSecretAgentChange(ctx, details);
         },
       },
       (root) => {
@@ -937,9 +913,8 @@ export const standardComponents = {
           props.stickToEnd === undefined
             ? undefined
             : Boolean(props.stickToEnd),
-        onOffsetChange: (next, details) => {
+        onOffsetChange: (next) => {
           ctx.writeBinding("offset", next);
-          noteSecretAgentChange(ctx, details);
         },
       },
       (root) =>
@@ -1140,7 +1115,7 @@ export function renderDialogOverlay(
         props.dismissible === undefined
           ? undefined
           : Boolean(props.dismissible),
-      onOpenChange: (next, details) => {
+      onOpenChange: (next) => {
         if (isUncontrolledDialog(node)) {
           uncontrolledFor(session).set(node.id, next);
           frame.redraw();
@@ -1157,7 +1132,6 @@ export function renderDialogOverlay(
         }
         ctx.writeBinding("open", next);
         ctx.emit(next ? "open" : "close");
-        noteSecretAgentChange(ctx, details);
       },
     },
     (root) => {
