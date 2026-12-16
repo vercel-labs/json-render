@@ -1386,6 +1386,81 @@ describe("createSpecStreamCompiler path-scoped snapshots", () => {
     expect(moved.state.items).toEqual(["b", "a"]);
     expect(compiler.getResult().state.items).toEqual(["b"]);
   });
+
+  it("moves into a destination that shifts when the source is removed", () => {
+    const compiler = snapshotCompiler({
+      items: [
+        { id: 0, children: [] },
+        { id: 1, children: [] },
+        { id: 2, children: [] },
+      ],
+    });
+    const before = compiler.getResult();
+
+    const { result } = compiler.push(
+      '{"op":"move","from":"/state/items/0","path":"/state/items/1/children/-"}\n',
+    );
+
+    const beforeItems = before.state.items as Array<{
+      id: number;
+      children: unknown[];
+    }>;
+    const items = result.state.items as Array<{
+      id: number;
+      children: unknown[];
+    }>;
+
+    expect(beforeItems[2]?.children).toEqual([]);
+    expect(beforeItems[0]?.children).toEqual([]);
+    expect(items).toHaveLength(2);
+    expect(items[0]?.id).toBe(1);
+    expect(items[1]?.id).toBe(2);
+    expect(items[1]?.children).toEqual([{ id: 0, children: [] }]);
+  });
+
+  it("keeps a prototype-less dict prototype-less", () => {
+    const dict: Record<string, unknown> = Object.assign(Object.create(null), {
+      kept: true,
+    });
+    const compiler = snapshotCompiler({ dict });
+
+    const { result } = compiler.push(
+      '{"op":"add","path":"/state/dict/added","value":1}\n',
+    );
+
+    const next = result.state.dict as Record<string, unknown>;
+    expect(Object.getPrototypeOf(next)).toBeNull();
+    expect(next.kept).toBe(true);
+    expect(next.added).toBe(1);
+    expect("toString" in next).toBe(false);
+  });
+
+  it("appends through a frozen ancestor whose array is mutable", () => {
+    const compiler = snapshotCompiler(
+      Object.freeze({ items: [] }) as Record<string, unknown>,
+    );
+    const before = compiler.getResult();
+
+    const { result } = compiler.push(
+      '{"op":"add","path":"/state/items/-","value":"first"}\n',
+    );
+
+    expect(Object.isFrozen(result.state)).toBe(true);
+    expect(result.state.items).toEqual(["first"]);
+    expect(before.state.items).toEqual([]);
+  });
+
+  it("still refuses to append to a frozen array", () => {
+    const compiler = snapshotCompiler({
+      items: Object.freeze([]) as unknown[],
+    });
+    const before = compiler.getResult();
+
+    expect(() =>
+      compiler.push('{"op":"add","path":"/state/items/-","value":"first"}\n'),
+    ).toThrow(TypeError);
+    expect(compiler.getResult()).toBe(before);
+  });
 });
 
 describe("applySpecPatchImmutable", () => {
