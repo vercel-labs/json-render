@@ -170,7 +170,6 @@ export class ElicitationError extends Error {
   }
 }
 
-// Bound validation before modal limits run, including on submission.
 const MAX_SCHEMA_PROPERTIES = 100;
 const MAX_PROPERTY_NAME_LENGTH = 256;
 const MAX_SCHEMA_OPTIONS = 100;
@@ -180,6 +179,7 @@ const MAX_DIAGNOSTICS = 32;
 const MAX_DIAGNOSTIC_BYTES = 8192;
 const DIAGNOSTIC_LIMIT =
   "Schema validation stopped: diagnostic budget exhausted";
+const UTF8_ENCODER = new TextEncoder();
 
 function diagnosticValue(value: unknown): string {
   if (typeof value === "string") {
@@ -189,7 +189,6 @@ function diagnosticValue(value: unknown): string {
         : value;
     return JSON.stringify(preview);
   }
-  // Never stringify server-controlled objects or arrays recursively.
   if (typeof value === "object" && value !== null)
     return Array.isArray(value) ? "[array]" : "[object]";
   return String(value);
@@ -204,8 +203,7 @@ class SchemaDiagnostics {
       issue.length > MAX_DIAGNOSTIC_LENGTH
         ? `${issue.slice(0, MAX_DIAGNOSTIC_LENGTH - 3)}...`
         : issue;
-    const bytes = new TextEncoder().encode(bounded).length + 1;
-    // Reserve room for the final diagnostic and stop work, not just reporting.
+    const bytes = UTF8_ENCODER.encode(bounded).length + 1;
     if (
       this.values.length >= MAX_DIAGNOSTICS - 1 ||
       this.bytes + bytes + DIAGNOSTIC_LIMIT.length > MAX_DIAGNOSTIC_BYTES
@@ -450,27 +448,34 @@ function enumOptions(
 }
 
 function validateOptions(
-  options: string[],
+  options: unknown[],
   at: string,
   issues: SchemaDiagnostics,
-): boolean {
+): void {
   if (options.length === 0) {
     issues.push(`${at}: needs at least one option`);
-    return false;
+    return;
   }
   const seen = new Set<string>();
   for (const option of options) {
-    if (typeof option !== "string" || option.trim().length === 0)
+    if (typeof option !== "string") {
       issues.push(`${at}: option values must be non-empty strings`);
-    else if (option.length > OPTION_VALUE_MAX)
+      continue;
+    }
+    if (option.length > OPTION_VALUE_MAX) {
       issues.push(
         `${at}: option value is ${option.length} characters; at most ${OPTION_VALUE_MAX} are allowed`,
       );
-    else if (seen.has(option))
+      continue;
+    }
+    if (option.trim().length === 0) {
+      issues.push(`${at}: option values must be non-empty strings`);
+    } else if (seen.has(option)) {
       issues.push(`${at}: duplicate option value ${JSON.stringify(option)}`);
-    seen.add(option);
+    } else {
+      seen.add(option);
+    }
   }
-  return true;
 }
 
 /**
@@ -494,11 +499,15 @@ export function validateFlatElicitationSchema(
       "requestedSchema.properties must be an object",
     ]);
   }
-  const entries = Object.entries(properties);
-  if (entries.length > MAX_SCHEMA_PROPERTIES)
-    throw new ElicitationError([
-      `requestedSchema.properties allows at most ${MAX_SCHEMA_PROPERTIES} properties`,
-    ]);
+  const entries: Array<[string, unknown]> = [];
+  for (const key in properties) {
+    if (!Object.hasOwn(properties, key)) continue;
+    if (entries.length >= MAX_SCHEMA_PROPERTIES)
+      throw new ElicitationError([
+        `requestedSchema.properties allows at most ${MAX_SCHEMA_PROPERTIES} properties`,
+      ]);
+    entries.push([key, properties[key]]);
+  }
   if (entries.length === 0)
     issues.push("requestedSchema.properties is empty; a form needs an input");
 
@@ -514,11 +523,16 @@ export function validateFlatElicitationSchema(
     )
       issues.push("requestedSchema.required must be an array of strings");
     else
-      for (const name of required)
-        if (!Object.hasOwn(properties, name))
+      for (const name of required) {
+        if (typeof name === "string" && name.length > MAX_PROPERTY_NAME_LENGTH)
+          issues.push(
+            `requestedSchema.required names allow at most ${MAX_PROPERTY_NAME_LENGTH} characters`,
+          );
+        else if (!Object.hasOwn(properties, name))
           issues.push(
             `requestedSchema.required references unknown property ${diagnosticValue(name)}`,
           );
+      }
   }
 
   for (const [property, raw] of entries) {
@@ -583,8 +597,8 @@ export function validateFlatElicitationSchema(
         if (!Array.isArray(raw.enum))
           issues.push(`${at}.enum must be an array of strings`);
         else {
-          validateOptions(raw.enum as string[], `${at}.enum`, issues);
-          allowed = raw.enum as string[];
+          validateOptions(raw.enum, `${at}.enum`, issues);
+          allowed = raw.enum;
         }
         if (
           raw.enumNames !== undefined &&
@@ -691,9 +705,16 @@ function compileUrlElicitation(
   request: McpElicitationUrlRequest,
   options: ElicitationToModalOptions,
 ): ElicitationCompiled {
+  const rawUrl: unknown = request.url;
+  if (typeof rawUrl !== "string")
+    throw new ElicitationError(["url must be a string"]);
+  if (rawUrl.length > MAX_URL_LENGTH)
+    throw new ElicitationError([
+      `url is too long; at most ${MAX_URL_LENGTH} characters are allowed`,
+    ]);
   let parsed: URL;
   try {
-    parsed = new URL(request.url);
+    parsed = new URL(rawUrl);
   } catch {
     throw new ElicitationError(["url is not a valid absolute URL"]);
   }
@@ -704,7 +725,7 @@ function compileUrlElicitation(
     !(options.allowHttpUrl === true && parsed.protocol === "http:")
   )
     throw new ElicitationError([
-      `url must use https:${options.allowHttpUrl === true ? " or http:" : ""}, got ${parsed.protocol}`,
+      `url must use https:${options.allowHttpUrl === true ? " or http:" : ""}, got ${diagnosticValue(parsed.protocol)}`,
     ]);
 
   const normalizedUrl = parsed.toString();
@@ -906,7 +927,7 @@ export function elicitationToModal(
   if (request.mode === "url") return compileUrlElicitation(request, options);
   if (request.mode !== undefined && request.mode !== "form")
     throw new ElicitationError([
-      `unsupported elicitation mode ${JSON.stringify(request.mode)}`,
+      `unsupported elicitation mode ${diagnosticValue(request.mode)}`,
     ]);
 
   const form = request as McpElicitationFormRequest;

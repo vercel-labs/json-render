@@ -204,7 +204,7 @@ Server messages are escaped before rendering, so they cannot inject links or men
 
 `elicitationToModal` throws `ElicitationError` for a schema a chat form cannot collect: nested objects, arrays, unknown types, reserved property names, invalid ranges, invalid defaults, and bad enum options. `ModalSpecError` and `CardSpecError` still propagate when a platform limit fails.
 
-Form schema validation, including submission validation, allows at most 100 properties, 100 required names, 256 UTF-16 code units per property name, and 100 entries in each `enum`, `oneOf`, or `enumNames` array. Oversized schemas throw `ElicitationError` before option validation. Diagnostic paths and values are truncated, and validation stops when its diagnostic budget is exhausted. Schema errors contain at most 32 diagnostics and an 8-KiB UTF-8 message. Platform modal limits still apply.
+Form schema validation, including submission validation, allows at most 100 properties, 100 required names, 256 characters per property name, and 100 entries in each `enum`, `oneOf`, or `enumNames` array. Schemas past those limits throw `ElicitationError`, and schema errors are truncated and bounded. Platform modal limits still apply.
 
 ## State and repeat
 

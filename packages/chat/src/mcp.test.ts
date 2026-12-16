@@ -371,6 +371,24 @@ describe("elicitationToModal form mode", () => {
     expect(error.issues.join(" ")).toMatch(/3000/);
   });
 
+  it("bounds unsupported mode diagnostics", () => {
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    for (const [mode, expected] of [
+      [7, "7"],
+      [circular, "[object]"],
+    ] as const) {
+      const error = expectElicitationError(() =>
+        elicitationToModal(
+          { message: "", mode } as unknown as McpElicitationRequest,
+          { callbackId: "mcp_elicit" },
+        ),
+      );
+      expect(error.message).toContain(expected);
+      expect(error.message.length).toBeLessThan(200);
+    }
+  });
+
   it("enforces platform limits through toModal", () => {
     expect(() =>
       compileModal(transferRequest(), { limits: { title: 4 } }),
@@ -568,12 +586,34 @@ describe("elicitationToModal url mode", () => {
   it("rejects overlong normalized urls", () => {
     const error = expectElicitationError(() =>
       elicitationToModal(
-        urlRequest({ url: `https://example.com/${"a".repeat(3000)}` }),
+        urlRequest({ url: `https://example.com/${"😀".repeat(250)}` }),
         { callbackId: "mcp_elicit_url" },
       ),
     );
     expect(error.issues.join(" ")).toMatch(/too long/i);
-    expect(error.issues.join(" ")).not.toContain("aaaa");
+    expect(error.message.length).toBeLessThan(200);
+  });
+
+  it("rejects an oversized raw url before parsing", () => {
+    const error = expectElicitationError(() =>
+      elicitationToModal(urlRequest({ url: "x".repeat(100_000) }), {
+        callbackId: "mcp_elicit_url",
+      }),
+    );
+    expect(error.message).toMatch(/too long/i);
+    expect(error.message.length).toBeLessThan(200);
+  });
+
+  it("truncates an oversized unsupported scheme", () => {
+    const scheme = "a".repeat(2000);
+    const error = expectElicitationError(() =>
+      elicitationToModal(urlRequest({ url: `${scheme}://example.com` }), {
+        callbackId: "mcp_elicit_url",
+      }),
+    );
+    expect(error.message).toContain("...");
+    expect(error.message).not.toContain(scheme);
+    expect(error.message.length).toBeLessThan(300);
   });
 
   it("rejects Teams-reserved and empty decline action ids", () => {
@@ -1113,17 +1153,23 @@ describe("validateFlatElicitationSchema", () => {
       message: "",
     }) as McpElicitationFormRequest;
 
-  it("bounds diagnostics at every schema entry point", () => {
-    const request = requestWith({
-      ["x".repeat(512)]: { type: "string", enum: Array(256).fill("") },
-    });
+  it("exhausts the diagnostic budget at every schema entry point", () => {
+    const request = requestWith(
+      Object.fromEntries(
+        Array.from({ length: 40 }, (_, i) => [
+          `p${i}`,
+          { type: "string", enum: ["", ""] },
+        ]),
+      ),
+    );
     for (const run of [
       () => validateFlatElicitationSchema(request),
       () => elicitationToModal(request, { callbackId: "mcp_elicit" }),
       () => validateElicitationSubmission(request, {}),
     ]) {
       const error = expectElicitationError(run);
-      expect(error.issues.length).toBeLessThanOrEqual(32);
+      expect(error.issues).toHaveLength(32);
+      expect(error.message).toContain("diagnostic budget exhausted");
       expect(
         new TextEncoder().encode(error.message).length,
       ).toBeLessThanOrEqual(8192);
@@ -1131,13 +1177,13 @@ describe("validateFlatElicitationSchema", () => {
   });
 
   it("rejects oversized property names with bounded diagnostics", () => {
-    const request = requestWith({
-      ["x".repeat(32 * 1024)]: { type: "string", enum: Array(8192).fill("") },
-    });
     const error = expectElicitationError(() =>
-      validateFlatElicitationSchema(request),
+      validateFlatElicitationSchema(
+        requestWith({ ["x".repeat(32 * 1024)]: { type: "string" } }),
+      ),
     );
     expect(error.issues).toHaveLength(1);
+    expect(error.message).toContain("256");
     expect(error.message.length).toBeLessThan(200);
   });
 
@@ -1164,12 +1210,22 @@ describe("validateFlatElicitationSchema", () => {
   );
 
   it("bounds property and required-name counts", () => {
-    const properties = Object.fromEntries(
-      Array.from({ length: 101 }, (_, i) => [`p${i}`, { type: "boolean" }]),
-    );
-    expectElicitationError(() =>
+    let reads = 0;
+    const properties: Record<string, unknown> = {};
+    for (let i = 0; i < 200; i += 1) {
+      Object.defineProperty(properties, `p${i}`, {
+        enumerable: true,
+        get() {
+          reads += 1;
+          return { type: "boolean" };
+        },
+      });
+    }
+    const error = expectElicitationError(() =>
       validateFlatElicitationSchema(requestWith(properties)),
     );
+    expect(error.message).toContain("at most 100");
+    expect(reads).toBeLessThanOrEqual(101);
     expectElicitationError(() =>
       validateFlatElicitationSchema(
         requestWith({ note: { type: "string" } }, Array(101).fill("note")),
@@ -1206,7 +1262,6 @@ describe("validateFlatElicitationSchema", () => {
           { type: "string", enum: ["", ""] },
         ]),
       );
-      // Exhausting the budget must stop before reaching later properties.
       Object.defineProperty(properties[Object.keys(properties)[99]!]!, "type", {
         get() {
           throw new Error("validation continued after exhausting its budget");
@@ -1224,7 +1279,7 @@ describe("validateFlatElicitationSchema", () => {
     },
   );
 
-  it("truncates required names and unsupported types in diagnostics", () => {
+  it("bounds oversized required names and truncates unsupported types", () => {
     const request = requestWith(
       { ["p".repeat(256)]: { type: "t".repeat(100_000) } },
       ["r".repeat(100_000)],
@@ -1235,6 +1290,7 @@ describe("validateFlatElicitationSchema", () => {
     expect(error.issues).toHaveLength(2);
     expect(error.message.length).toBeLessThan(1024);
     expect(error.message).toContain("...");
+    expect(error.message).toContain("at most 256");
   });
 
   it("rejects a missing or non-object requestedSchema", () => {
