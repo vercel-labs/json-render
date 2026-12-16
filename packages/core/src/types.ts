@@ -698,18 +698,32 @@ export function parseSpecStreamLine(line: string): SpecStreamLine | null {
 }
 
 /**
- * Whether a path addresses an own value that is present, including a key whose
- * value is `undefined`. Walks the document the way {@link getByPath} does.
+ * Read the own member that {@link removeByPath} would remove at `path`, so a
+ * `move` reads, removes, and rolls back with one consistent path semantics.
+ *
+ * Unlike {@link getByPath}, `"/"` is not treated as the document root here:
+ * `parseJsonPointer("/")` addresses the empty-string key `""`, matching
+ * {@link removeByPath} and {@link addByPath}.
  */
-function hasPath(obj: unknown, path: string): boolean {
-  if (!path || path === "/") return true;
+function readMoveSource(
+  obj: unknown,
+  path: string,
+): { found: boolean; value: unknown } {
+  if (!path) return { found: false, value: undefined };
+
+  const segments = parseJsonPointer(path);
+  if (segments.length === 0 || segments.includes("__proto__")) {
+    return { found: false, value: undefined };
+  }
 
   let current: unknown = obj;
 
-  for (const segment of parseJsonPointer(path)) {
+  for (const segment of segments) {
     if (Array.isArray(current)) {
       const index = parseArrayIndex(segment);
-      if (index === undefined || index >= current.length) return false;
+      if (index === undefined || index >= current.length) {
+        return { found: false, value: undefined };
+      }
       current = current[index];
       continue;
     }
@@ -718,12 +732,12 @@ function hasPath(obj: unknown, path: string): boolean {
       current === null ||
       !Object.hasOwn(current, segment)
     ) {
-      return false;
+      return { found: false, value: undefined };
     }
     current = (current as Record<string, unknown>)[segment];
   }
 
-  return true;
+  return { found: true, value: current };
 }
 
 /**
@@ -831,17 +845,16 @@ export function applySpecStreamPatch<T extends Record<string, unknown>>(
     case "move": {
       const from = patch.from;
       if (!from) break;
-      const moveValue = getByPath(obj, from);
-      const hadSource = hasPath(obj, from);
-      removeByPath(obj, from);
+      const source = readMoveSource(obj, from);
+      if (source.found) removeByPath(obj, from);
       try {
         if (!canAddAtPath(obj, patch.path)) {
-          if (hadSource) restoreMovedValue(obj, from, moveValue);
+          if (source.found) restoreMovedValue(obj, from, source.value);
           break;
         }
-        addByPath(obj, patch.path, moveValue);
+        addByPath(obj, patch.path, source.value);
       } catch (error) {
-        if (hadSource) restoreMovedValue(obj, from, moveValue);
+        if (source.found) restoreMovedValue(obj, from, source.value);
         throw error;
       }
       break;
