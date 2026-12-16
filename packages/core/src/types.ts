@@ -966,6 +966,115 @@ export function applySpecPatch(spec: Spec, patch: SpecStreamLine): Spec {
   return spec;
 }
 
+/**
+ * True for a plain object or an array: the containers {@link cloneAlongPath} can
+ * shallow-copy without changing what the value is.
+ */
+function isPlainContainer(
+  value: unknown,
+): value is Record<string, unknown> | unknown[] {
+  if (Array.isArray(value)) return true;
+  if (typeof value !== "object" || value === null) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+/**
+ * Shallow-copy a plain object or array, keeping the copy as locked as the
+ * original so a destination that cannot be written still fails.
+ */
+function copyContainer<T extends Record<string, unknown> | unknown[]>(
+  value: T,
+): T {
+  const copy = (Array.isArray(value) ? [...value] : { ...value }) as T;
+  if (Object.isFrozen(value)) return Object.freeze(copy);
+  if (Object.isSealed(value)) return Object.seal(copy);
+  return copy;
+}
+
+/**
+ * Copy an object along one JSON Pointer path so a patch can mutate the copy
+ * without reaching the snapshot it came from.
+ *
+ * Each plain object and array on the path is shallow-copied, so a nested write
+ * such as `/state/items/-` also gets a fresh `items` array. Everything off the
+ * path keeps its original reference, which keeps the work proportional to the
+ * path depth and leaves values that cannot be cloned untouched.
+ */
+export function cloneAlongPath<T extends Record<string, unknown>>(
+  obj: T,
+  path: string,
+): T {
+  const clone = copyContainer(obj);
+  let parent: Record<string, unknown> | unknown[] = clone;
+
+  for (const segment of parseJsonPointer(path)) {
+    if (segment === "__proto__") break;
+
+    const child: unknown = Array.isArray(parent)
+      ? parent[parseArrayIndex(segment) ?? -1]
+      : Object.hasOwn(parent, segment)
+        ? parent[segment]
+        : undefined;
+
+    if (!isPlainContainer(child)) break;
+
+    const childClone = copyContainer(child);
+
+    if (Array.isArray(parent)) {
+      const index = parseArrayIndex(segment);
+      if (index === undefined || index >= parent.length) break;
+      parent[index] = childClone;
+    } else {
+      parent[segment] = childClone;
+    }
+
+    parent = childClone;
+  }
+
+  return clone;
+}
+
+/**
+ * Apply one patch to a copy of `source` made along the patched path, so the
+ * patch cannot reach the snapshot it was derived from.
+ *
+ * The copy is returned only once the patch applied, so a patch that throws
+ * leaves the caller's snapshot unused and untouched.
+ */
+function applyPatchToCopy<T extends Record<string, unknown>>(
+  source: T,
+  patch: SpecStreamLine,
+): T {
+  if (!isValidSpecPatch(patch)) return source;
+  if (patch.op === "test") {
+    applySpecStreamPatch(source, patch);
+    return source;
+  }
+  let next = cloneAlongPath(source, patch.path);
+  if (patch.op === "move" && patch.from) {
+    next = cloneAlongPath(next, patch.from);
+  }
+  applySpecStreamPatch(next, patch);
+  return next;
+}
+
+/**
+ * Apply a single RFC 6902 JSON Patch operation to a Spec without mutating it.
+ *
+ * Only the containers on the patched path are copied, so untouched branches of
+ * the previous spec keep their references and cannot be corrupted by the patch.
+ */
+export function applySpecPatchImmutable(
+  spec: Spec,
+  patch: SpecStreamLine,
+): Spec {
+  return applyPatchToCopy(
+    spec as unknown as Record<string, unknown>,
+    patch,
+  ) as unknown as Spec;
+}
+
 // =============================================================================
 // Nested-to-Flat Conversion
 // =============================================================================
@@ -1133,6 +1242,13 @@ export function compileSpecStream<
 export interface SpecStreamCompiler<T> {
   /** Push a chunk of text. Returns the current result and any new patches applied. */
   push(chunk: string): { result: T; newPatches: SpecStreamLine[] };
+  /**
+   * Apply one already-parsed patch and return the resulting snapshot.
+   *
+   * The previous snapshot is left untouched. Throws when the patch cannot
+   * apply, unless {@link SpecStreamCompilerOptions.onDiagnostic} is supplied.
+   */
+  applyPatch(patch: SpecStreamLine): T;
   /** Get the current compiled result */
   getResult(): T;
   /** Get all patches that have been applied */
@@ -1196,7 +1312,10 @@ export function createSpecStreamCompiler<T = Record<string, unknown>>(
     if (outcome.kind === "repaired_patch") options.onDiagnostic?.(outcome);
 
     try {
-      applySpecStreamPatch(result as Record<string, unknown>, outcome.patch);
+      result = applyPatchToCopy(
+        result as Record<string, unknown>,
+        outcome.patch,
+      ) as T;
     } catch (error) {
       if (!options.onDiagnostic) throw error;
       options.onDiagnostic({
@@ -1230,12 +1349,35 @@ export function createSpecStreamCompiler<T = Record<string, unknown>>(
         }
       }
 
-      // Return a shallow copy to trigger re-renders
-      if (newPatches.length > 0) {
-        result = { ...result };
-      }
-
       return { result, newPatches };
+    },
+
+    applyPatch(patch: SpecStreamLine): T {
+      if (!isValidSpecPatch(patch)) {
+        options.onDiagnostic?.({
+          kind: "invalid_patch",
+          line: JSON.stringify(patch),
+          reason: "Invalid patch object",
+        });
+        return result;
+      }
+      try {
+        result = applyPatchToCopy(
+          result as Record<string, unknown>,
+          patch,
+        ) as T;
+      } catch (error) {
+        if (!options.onDiagnostic) throw error;
+        options.onDiagnostic({
+          kind: "invalid_patch",
+          line: JSON.stringify(patch),
+          reason: error instanceof Error ? error.message : String(error),
+          error,
+        });
+        return result;
+      }
+      appliedPatches.push(patch);
+      return result;
     },
 
     getResult(): T {
@@ -1245,7 +1387,6 @@ export function createSpecStreamCompiler<T = Record<string, unknown>>(
         const patch = applyLine(trimmed);
         if (patch) {
           appliedPatches.push(patch);
-          result = { ...result };
         }
         buffer = "";
       }

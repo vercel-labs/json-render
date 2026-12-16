@@ -1,5 +1,11 @@
-import { describe, it, expect } from "vitest";
-import { flatToTree, buildSpecFromParts, getTextFromParts } from "./hooks";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { createRoot } from "solid-js";
+import {
+  flatToTree,
+  buildSpecFromParts,
+  getTextFromParts,
+  useUIStream,
+} from "./hooks";
 
 describe("flatToTree", () => {
   it("converts array of elements to tree structure", () => {
@@ -454,5 +460,90 @@ describe("buildSpecFromParts replay", () => {
     expect(second).toEqual(first);
     expect(second?.state?.posts).toEqual([{ id: "1" }, { id: "2" }]);
     expect(second?.elements.main?.children).toEqual(["child"]);
+  });
+});
+
+/** A stream the test writes to, so snapshots can be read between chunks. */
+function controlledStream() {
+  const encoder = new TextEncoder();
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const stream = new ReadableStream<Uint8Array>({
+    start(streamController) {
+      controller = streamController;
+    },
+  });
+  return {
+    stream,
+    write: (text: string) => controller.enqueue(encoder.encode(text)),
+    close: () => controller.close(),
+  };
+}
+
+/** Poll until `predicate` holds, so a chunk's async processing can finish. */
+async function until(predicate: () => boolean): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  throw new Error("condition was not met");
+}
+
+function itemsOf(spec: { state?: Record<string, unknown> } | null): unknown[] {
+  const items = spec?.state?.items;
+  return Array.isArray(items) ? items : [];
+}
+
+const LIST_HEAD = [
+  {
+    op: "add",
+    path: "/elements/list",
+    value: { type: "Stack", props: {}, children: [] },
+  },
+  { op: "add", path: "/state/items", value: [] },
+  { op: "replace", path: "/root", value: "list" },
+]
+  .map((patch) => JSON.stringify(patch))
+  .join("\n");
+
+describe("useUIStream path-scoped snapshots", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps the previous snapshot when appending to /state/items", async () => {
+    const link = controlledStream();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({ ok: true, body: link.stream }),
+    );
+
+    const stream = createRoot(() => useUIStream({ api: "/api/ui" }));
+
+    const sending = stream.send("build a list");
+    link.write(`${LIST_HEAD}\n`);
+    await until(() => stream.spec?.state !== undefined);
+    const before = stream.spec!;
+
+    link.write(
+      `${JSON.stringify({ op: "add", path: "/state/items/-", value: "First" })}\n`,
+    );
+    await until(() => itemsOf(stream.spec).length === 1);
+    const after = stream.spec!;
+
+    expect(before.state?.items).toEqual([]);
+    expect(after.state?.items).toEqual(["First"]);
+    expect(after.state?.items).not.toBe(before.state?.items);
+    expect(after.elements).toBe(before.elements);
+
+    link.write(
+      `${JSON.stringify({ op: "add", path: "/state/items/-", value: "Second" })}\n`,
+    );
+    await until(() => itemsOf(stream.spec).length === 2);
+
+    expect(stream.spec?.state?.items).toEqual(["First", "Second"]);
+    expect(after.state?.items).toEqual(["First"]);
+
+    link.close();
+    await sending;
   });
 });
