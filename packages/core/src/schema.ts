@@ -1261,7 +1261,12 @@ const PROMPT_BLOCKS: PromptBlock[] = [
   { section: "rules", build: buildRulesSection },
 ];
 
-function buildFormatSection({ mode }: PromptBuildInput): string[] {
+function buildFormatSection({
+  mode,
+  componentNames,
+  comp1,
+  comp1Props,
+}: PromptBuildInput): string[] {
   const lines: string[] = [];
   if (mode === "inline") {
     lines.push("OUTPUT FORMAT (text + JSONL, RFC 6902 JSON Patch):");
@@ -1273,9 +1278,15 @@ function buildFormatSection({ mode }: PromptBuildInput): string[] {
     );
     lines.push("  ```spec");
     lines.push('  {"op":"add","path":"/root","value":"main"}');
-    lines.push(
-      '  {"op":"add","path":"/elements/main","value":{"type":"Card","props":{"title":"Hello"},"children":[]}}',
-    );
+    if (componentNames.length > 0) {
+      lines.push(
+        `  ${JSON.stringify({
+          op: "add",
+          path: "/elements/main",
+          value: { type: comp1, props: comp1Props, children: [] },
+        })}`,
+      );
+    }
     lines.push("  ```");
     lines.push(
       "If the user's message does not require a UI (e.g. a greeting or clarifying question), respond with text only — no JSONL.",
