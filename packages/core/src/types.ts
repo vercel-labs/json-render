@@ -1090,11 +1090,14 @@ function applyPatchToCopy<T extends Record<string, unknown>>(
   if (patch.op === "move" && patch.from) {
     const fromSegments = parseJsonPointer(patch.from);
     const pathSegments = parseJsonPointer(patch.path);
-    const fromIsPrefixOfPath =
+    const fromParentLength = fromSegments.length - 1;
+    const fromCanAffectPath =
       fromSegments.length > 0 &&
-      fromSegments.length < pathSegments.length &&
-      fromSegments.every((seg, index) => seg === pathSegments[index]);
-    if (!fromIsPrefixOfPath && !canAddAtPath(source, patch.path)) {
+      fromParentLength < pathSegments.length &&
+      fromSegments
+        .slice(0, fromParentLength)
+        .every((seg, index) => seg === pathSegments[index]);
+    if (!fromCanAffectPath && !canAddAtPath(source, patch.path)) {
       return source;
     }
 

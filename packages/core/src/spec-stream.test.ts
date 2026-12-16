@@ -1508,6 +1508,32 @@ describe("createSpecStreamCompiler path-scoped snapshots", () => {
     expect(compiler.getResult()).toBe(before);
   });
 
+  it("allows a move whose destination index becomes valid after array shift", () => {
+    const compiler = snapshotCompiler({
+      items: [
+        { id: 0, children: [] as unknown[] },
+        { id: 1, children: [] as unknown[] },
+        { id: 2, children: ["a", "b"] as unknown[] },
+      ],
+    });
+    const before = compiler.getResult();
+
+    const after = compiler.applyPatch({
+      op: "move",
+      from: "/state/items/0",
+      path: "/state/items/1/children/2",
+    });
+
+    expect(after.state.items).toHaveLength(2);
+    expect((after.state.items as Array<{ id: number; children: unknown[] }>)[1]?.id).toBe(2);
+    expect(
+      (after.state.items as Array<{ id: number; children: unknown[] }>)[1]?.children,
+    ).toEqual(["a", "b", { id: 0, children: [] }]);
+    expect(
+      (before.state.items as Array<{ id: number; children: unknown[] }>)[2]?.children,
+    ).toEqual(["a", "b"]);
+  });
+
   it("refuses to move out of a frozen object", () => {
     const compiler = snapshotCompiler({
       locked: Object.freeze({ name: "a" }),
