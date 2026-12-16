@@ -42,7 +42,7 @@
     "prettier": "^3.7.4",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
-    "satori": "0.25.0",
+    "satori": "0.65.0",
     "solid-js": "^1.9.11",
     "svelte": "^5.0.0",
     "turbo": "^2.9.7",
