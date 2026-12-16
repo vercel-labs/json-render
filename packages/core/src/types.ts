@@ -1088,6 +1088,16 @@ function applyPatchToCopy<T extends Record<string, unknown>>(
   }
 
   if (patch.op === "move" && patch.from) {
+    const fromSegments = parseJsonPointer(patch.from);
+    const pathSegments = parseJsonPointer(patch.path);
+    const fromIsPrefixOfPath =
+      fromSegments.length > 0 &&
+      fromSegments.length < pathSegments.length &&
+      fromSegments.every((seg, index) => seg === pathSegments[index]);
+    if (!fromIsPrefixOfPath && !canAddAtPath(source, patch.path)) {
+      return source;
+    }
+
     const afterRemove = cloneAlongPath(source, patch.from);
     const moveValue = getByPath(afterRemove, patch.from);
     const hadSource = hasPath(afterRemove, patch.from);

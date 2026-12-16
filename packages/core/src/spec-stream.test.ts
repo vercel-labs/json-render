@@ -1486,7 +1486,8 @@ describe("createSpecStreamCompiler path-scoped snapshots", () => {
     }
 
     const model = new Named("kept");
-    const compiler = snapshotCompiler({ model, items: [] });
+    const nonExtensible = Object.preventExtensions(new Named("locked"));
+    const compiler = snapshotCompiler({ model, nonExtensible, items: [] });
     const before = compiler.getResult();
 
     compiler.applyPatch({
@@ -1494,9 +1495,16 @@ describe("createSpecStreamCompiler path-scoped snapshots", () => {
       from: "/state/model/name",
       path: "/state/items/1",
     });
+    compiler.applyPatch({
+      op: "move",
+      from: "/state/nonExtensible/name",
+      path: "/state/items/1",
+    });
 
     expect(model.name).toBe("kept");
+    expect(nonExtensible.name).toBe("locked");
     expect(before.state.model).toBe(model);
+    expect(before.state.nonExtensible).toBe(nonExtensible);
     expect(compiler.getResult()).toBe(before);
   });
 
