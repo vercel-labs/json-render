@@ -15,7 +15,7 @@ Use this package for immediate-mode terminal rendering, a compiled binary, or MC
 npm install @json-render/core @json-render/tui tui zod
 ```
 
-Peer dependencies: `tui ^0.2.1` and `zod ^4.0.0`. For a native build, add `npm install -D scriptc`.
+Peer dependencies: `tui >=0.5.0 <0.6.0` and `zod ^4.0.0`. For a native build, add `npm install -D scriptc`.
 
 ## Setup
 
@@ -170,7 +170,7 @@ const app = runTui({
 });
 ```
 
-The server exposes `snapshot` and `act`. `agent: "secret"` redacts a component's structured state metadata and `agent: "hidden"` omits it from the snapshot's component list. Neither hides text already drawn on `snapshot.screen`, so do not treat them as confidentiality controls. The `allow` callback can reject steps, but it is not a modal security policy.
+The server exposes `snapshot` and `act`. `agent: "secret"` redacts a component's structured state metadata and `agent: "hidden"` omits it from the snapshot's component list. On `snapshot.screen`, `tui` also masks the control of a `secret` component with `#` and blanks a `hidden` one. The `label` stays visible, as does the same value drawn by another component, so do not treat these modes as complete confidentiality controls. The `allow` callback can reject steps, but it is not a modal security policy.
 
 ## Native build
 
