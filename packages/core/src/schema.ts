@@ -210,7 +210,10 @@ export interface PromptOptions {
   components?: PromptComponentFilter;
   /**
    * Restrict the prompt sections to generate. Unknown names are reported on the
-   * console. Defaults to every section, in canonical order.
+   * console. Defaults to every section, in canonical order. Applies to the
+   * default JSONL prompt generator; custom `promptTemplate` functions (including
+   * bundled app/timeline schemas) receive `options.sections` via
+   * {@link PromptContext} and control their own layout.
    */
   sections?: PromptSectionFilter;
 }
