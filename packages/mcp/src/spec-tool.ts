@@ -276,16 +276,569 @@ function resolveTarget(target: string): ZodSchemaTarget {
   return resolved;
 }
 
+type JsonObject = Record<string, unknown>;
+
+const ANNOTATION_KEYS = new Set([
+  "enum",
+  "const",
+  "required",
+  "default",
+  "examples",
+  "description",
+  "title",
+  "$comment",
+  "$schema",
+  "$id",
+  "id",
+]);
+
+const SCHEMA_MAP_KEYS = new Set([
+  "properties",
+  "patternProperties",
+  "dependentSchemas",
+]);
+
+function isObject(value: unknown): value is JsonObject {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function encodePointer(segment: string): string {
+  return segment.replace(/~/g, "~0").replace(/\//g, "~1");
+}
+
+function decodePointerSegment(segment: string): string {
+  let decoded = segment;
+  try {
+    decoded = decodeURIComponent(segment);
+  } catch {
+    decoded = segment;
+  }
+  return decoded.replace(/~1/g, "/").replace(/~0/g, "~");
+}
+
+function resolvePointer(root: JsonObject, pointer: string): unknown {
+  if (pointer === "#") return root;
+  if (!pointer.startsWith("#/")) return undefined;
+  let current: unknown = root;
+  for (const segment of pointer.slice(2).split("/")) {
+    const key = decodePointerSegment(segment);
+    if (Array.isArray(current)) {
+      const index = Number(key);
+      current =
+        Number.isInteger(index) && index >= 0 && index < current.length
+          ? current[index]
+          : undefined;
+    } else if (
+      isObject(current) &&
+      Object.prototype.hasOwnProperty.call(current, key)
+    ) {
+      current = current[key];
+    } else {
+      return undefined;
+    }
+  }
+  return current;
+}
+
+function normalizePointer(pointer: string): string {
+  if (pointer === "#" || !pointer.startsWith("#/")) return pointer;
+  return (
+    "#/" +
+    pointer
+      .slice(2)
+      .split("/")
+      .map((segment) => encodePointer(decodePointerSegment(segment)))
+      .join("/")
+  );
+}
+
+function decodeRefDef(
+  ref: string,
+  defsKey: string | undefined,
+): string | undefined {
+  if (!defsKey) return undefined;
+  const prefix = `#/${defsKey}/`;
+  const normalized = normalizePointer(ref);
+  if (!normalized.startsWith(prefix)) return undefined;
+  const rest = normalized.slice(prefix.length);
+  return rest.includes("/") ? undefined : decodePointerSegment(rest);
+}
+
+function pointerOverlaps(a: string, b: string): boolean {
+  const na = normalizePointer(a);
+  const nb = normalizePointer(b);
+  return na === nb || na.startsWith(`${nb}/`) || nb.startsWith(`${na}/`);
+}
+
+function fieldDescription(node: unknown): string | undefined {
+  if (!isObject(node)) return undefined;
+  if (typeof node.description === "string" && node.description.length > 0) {
+    return node.description;
+  }
+  const union = Array.isArray(node.anyOf)
+    ? node.anyOf
+    : Array.isArray(node.oneOf)
+      ? node.oneOf
+      : undefined;
+  if (!union) return undefined;
+  for (const branch of union) {
+    if (isObject(branch) && !("$ref" in branch)) {
+      const nested = fieldDescription(branch);
+      if (nested) return nested;
+    }
+  }
+  return undefined;
+}
+
+function formatParamType(
+  node: unknown,
+  root: JsonObject,
+  defsKey: string | undefined,
+  built: FlatTreeSpecSchema,
+  depth: number,
+  seenRefs: ReadonlySet<string>,
+): string | undefined {
+  if (!isObject(node)) return "any";
+  const types = Array.isArray(node.type)
+    ? node.type.filter((value): value is string => typeof value === "string")
+    : typeof node.type === "string"
+      ? [node.type]
+      : [];
+  const nullable = node.nullable === true || types.includes("null");
+  const nonNullTypes = types.filter((value) => value !== "null");
+  const withNull = (formatted: string): string =>
+    nullable && !formatted.split(" | ").includes("null")
+      ? `${formatted} | null`
+      : formatted;
+
+  if (typeof node.$ref === "string") {
+    const defName = decodeRefDef(node.$ref, defsKey);
+    if (defName === built.defIds.expression) return undefined;
+    if (defName === built.defIds.jsonValue) return "any";
+    const normalized = normalizePointer(node.$ref);
+    if (seenRefs.has(normalized) || depth > 4) return withNull("object");
+    const target = resolvePointer(root, normalized);
+    if (target === undefined) return "any";
+    const nextSeen = new Set(seenRefs);
+    nextSeen.add(normalized);
+    const resolved = formatParamType(
+      target,
+      root,
+      defsKey,
+      built,
+      depth + 1,
+      nextSeen,
+    );
+    return resolved ? withNull(resolved) : undefined;
+  }
+  const union = Array.isArray(node.anyOf)
+    ? node.anyOf
+    : Array.isArray(node.oneOf)
+      ? node.oneOf
+      : undefined;
+  if (union) {
+    const parts: string[] = [];
+    for (const branch of union) {
+      const formatted = formatParamType(
+        branch,
+        root,
+        defsKey,
+        built,
+        depth,
+        seenRefs,
+      );
+      if (formatted && !parts.includes(formatted)) parts.push(formatted);
+    }
+    return parts.length > 0 ? withNull(parts.join(" | ")) : "any";
+  }
+  if (node.const !== undefined) return withNull(JSON.stringify(node.const));
+  if (Array.isArray(node.enum)) {
+    const formatted = node.enum
+      .map((value) => JSON.stringify(value))
+      .join(" | ");
+    return withNull(formatted);
+  }
+  if (nonNullTypes.length > 1) return withNull(nonNullTypes.join(" | "));
+  const primaryType = nonNullTypes[0];
+  if (primaryType === "array") {
+    if (depth > 4) return withNull("any[]");
+    const tupleItems = Array.isArray(node.prefixItems)
+      ? node.prefixItems
+      : Array.isArray(node.items)
+        ? node.items
+        : undefined;
+    if (tupleItems) {
+      const parts = tupleItems.map(
+        (entry) =>
+          formatParamType(entry, root, defsKey, built, depth + 1, seenRefs) ??
+          "any",
+      );
+      const restSchema = Array.isArray(node.prefixItems)
+        ? node.items
+        : node.additionalItems;
+      if (isObject(restSchema)) {
+        const restType =
+          formatParamType(
+            restSchema,
+            root,
+            defsKey,
+            built,
+            depth + 1,
+            seenRefs,
+          ) ?? "any";
+        parts.push(
+          `...${restType.includes(" | ") ? `(${restType})` : restType}[]`,
+        );
+      }
+      return withNull(`[${parts.join(", ")}]`);
+    }
+    const item =
+      formatParamType(node.items, root, defsKey, built, depth + 1, seenRefs) ??
+      "any";
+    const wrapped = item.includes(" | ") ? `(${item})[]` : `${item}[]`;
+    return withNull(wrapped);
+  }
+  if (primaryType === "object") {
+    if (depth > 4) return withNull("object");
+    const hasProps = isObject(node.properties);
+    const entries = hasProps
+      ? Object.entries(node.properties as JsonObject)
+      : [];
+    const hasRecordValues = isObject(node.additionalProperties);
+    const keyType = isObject(node.propertyNames)
+      ? (formatParamType(
+          node.propertyNames,
+          root,
+          defsKey,
+          built,
+          depth + 1,
+          seenRefs,
+        ) ?? "string")
+      : "string";
+    const valueType = hasRecordValues
+      ? (formatParamType(
+          node.additionalProperties,
+          root,
+          defsKey,
+          built,
+          depth + 1,
+          seenRefs,
+        ) ?? "any")
+      : undefined;
+    if (entries.length === 0) {
+      if (valueType !== undefined) {
+        return withNull(`Record<${keyType}, ${valueType}>`);
+      }
+      return withNull(hasProps ? "{}" : "object");
+    }
+    const required = new Set(Array.isArray(node.required) ? node.required : []);
+    const fields = entries.map(([name, field]) => {
+      const type =
+        formatParamType(field, root, defsKey, built, depth + 1, seenRefs) ??
+        "any";
+      const desc = fieldDescription(field);
+      return `${name}${required.has(name) ? "" : "?"}: ${type}${desc ? ` (${desc})` : ""}`;
+    });
+    if (valueType !== undefined) {
+      fields.push(`[key: ${keyType}]: ${valueType}`);
+    }
+    return withNull(`{ ${fields.join(", ")} }`);
+  }
+  if (primaryType) return withNull(primaryType);
+  return nullable ? "null" : "any";
+}
+
+function describeActions(
+  rawBinding: unknown,
+  rawSchema: JsonObject,
+  defsKey: string | undefined,
+  built: FlatTreeSpecSchema,
+): string | undefined {
+  if (!isObject(rawBinding)) return undefined;
+  const variants = Array.isArray(rawBinding.oneOf)
+    ? rawBinding.oneOf
+    : [rawBinding];
+  const lines: string[] = [];
+  for (const variant of variants) {
+    if (!isObject(variant) || !isObject(variant.properties)) continue;
+    const actionProp = variant.properties.action;
+    if (!isObject(actionProp)) continue;
+    const name =
+      typeof actionProp.const === "string"
+        ? actionProp.const
+        : Array.isArray(actionProp.enum) &&
+            actionProp.enum.length === 1 &&
+            typeof actionProp.enum[0] === "string"
+          ? actionProp.enum[0]
+          : undefined;
+    if (!name) continue;
+    const paramsSchema = variant.properties.params;
+    const paramsRequired =
+      Array.isArray(variant.required) && variant.required.includes("params");
+    const params =
+      paramsSchema === undefined
+        ? ""
+        : `params${paramsRequired ? "" : "?"}: ${
+            formatParamType(
+              paramsSchema,
+              rawSchema,
+              defsKey,
+              built,
+              0,
+              new Set(),
+            ) ?? "any"
+          }`;
+    const desc =
+      typeof variant.description === "string" && variant.description.length > 0
+        ? `: ${variant.description}`
+        : "";
+    lines.push(`- ${name}(${params})${desc}`);
+  }
+  return lines.length > 0 ? `Actions:\n${lines.join("\n")}` : undefined;
+}
+
+function compactDefs(
+  defs: JsonObject,
+  built: FlatTreeSpecSchema,
+  target: string,
+): JsonObject {
+  const compacted: JsonObject = { ...defs };
+  delete compacted[built.defIds.jsonValue];
+  if (compacted[built.defIds.expression] !== undefined) {
+    compacted[built.defIds.expression] = {
+      type: "object",
+      description: "Dynamic expression",
+    };
+  }
+  if (compacted[built.defIds.visibility] !== undefined) {
+    compacted[built.defIds.visibility] = {
+      anyOf: [
+        { type: "boolean" },
+        { type: "object", description: "Visibility condition" },
+        { type: "array", items: { type: "object" } },
+      ],
+    };
+  }
+  if (
+    built.defIds.actionBinding &&
+    compacted[built.defIds.actionBinding] !== undefined
+  ) {
+    compacted[built.defIds.actionBinding] = {
+      type: "object",
+      properties: {
+        action: built.actionNames.length
+          ? { type: "string", enum: built.actionNames }
+          : { type: "string" },
+        params: {},
+        confirm: {},
+        onSuccess: {},
+        onError: {},
+        preventDefault:
+          target === "openapi-3.0"
+            ? { type: "boolean", nullable: true }
+            : { anyOf: [{ type: "boolean" }, { type: "null" }] },
+      },
+      required: ["action"],
+      additionalProperties: false,
+    };
+  }
+  return compacted;
+}
+
+function compactFlatTreeJsonSchema(
+  schema: Record<string, unknown>,
+  built: FlatTreeSpecSchema,
+  target: string,
+): Record<string, unknown> {
+  const defsKey = isObject(schema.$defs)
+    ? "$defs"
+    : isObject(schema.definitions)
+      ? "definitions"
+      : undefined;
+  const rawDefs = defsKey ? (schema[defsKey] as JsonObject) : undefined;
+  const actionSummary =
+    rawDefs && built.defIds.actionBinding
+      ? describeActions(
+          rawDefs[built.defIds.actionBinding],
+          schema,
+          defsKey,
+          built,
+        )
+      : undefined;
+  const defs = rawDefs ? compactDefs(rawDefs, built, target) : undefined;
+  const source: JsonObject =
+    defsKey && defs ? { ...schema, [defsKey]: defs } : schema;
+  const brokenPointers = new Set<string>();
+  const referencedDefs = new Set<string>();
+
+  function collectInternalRefs(
+    node: unknown,
+    pointer: string,
+    into: string[],
+  ): void {
+    if (Array.isArray(node)) {
+      node.forEach((item, index) =>
+        collectInternalRefs(item, `${pointer}/${index}`, into),
+      );
+      return;
+    }
+    if (!isObject(node)) return;
+    if (
+      typeof node.$ref === "string" &&
+      !brokenPointers.has(normalizePointer(pointer))
+    ) {
+      if (node.$ref === "#" || node.$ref.startsWith("#/")) {
+        into.push(normalizePointer(node.$ref));
+      }
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (key === "$ref" || ANNOTATION_KEYS.has(key)) continue;
+      if (SCHEMA_MAP_KEYS.has(key) && isObject(value)) {
+        for (const [prop, child] of Object.entries(value)) {
+          collectInternalRefs(
+            child,
+            `${pointer}/${key}/${encodePointer(prop)}`,
+            into,
+          );
+        }
+      } else {
+        collectInternalRefs(value, `${pointer}/${encodePointer(key)}`, into);
+      }
+    }
+  }
+
+  function reachesPointer(startRef: string, originPointer: string): boolean {
+    const queue = [normalizePointer(startRef)];
+    const seen = new Set<string>();
+    while (queue.length > 0) {
+      const ref = queue.pop()!;
+      if (seen.has(ref)) continue;
+      seen.add(ref);
+      const targetNode = resolvePointer(source, ref);
+      if (targetNode === undefined) continue;
+      const refs: string[] = [];
+      collectInternalRefs(targetNode, ref, refs);
+      for (const next of refs) {
+        if (next === "#" || pointerOverlaps(next, originPointer)) return true;
+        if (!seen.has(next)) queue.push(next);
+      }
+    }
+    return false;
+  }
+
+  function walkEntries(node: JsonObject, pointer: string): JsonObject {
+    const result: JsonObject = {};
+    for (const [key, value] of Object.entries(node)) {
+      if (ANNOTATION_KEYS.has(key)) {
+        result[key] = value;
+      } else if (SCHEMA_MAP_KEYS.has(key) && isObject(value)) {
+        const map: JsonObject = {};
+        for (const [prop, child] of Object.entries(value)) {
+          map[prop] = walkNode(
+            child,
+            `${pointer}/${key}/${encodePointer(prop)}`,
+          );
+        }
+        result[key] = map;
+      } else {
+        result[key] = walkNode(value, `${pointer}/${encodePointer(key)}`);
+      }
+    }
+    return result;
+  }
+
+  function walkNode(node: unknown, pointer: string): unknown {
+    if (Array.isArray(node)) {
+      return node.map((item, index) => walkNode(item, `${pointer}/${index}`));
+    }
+    if (!isObject(node)) return node;
+    if (typeof node.$ref === "string") {
+      const ref = node.$ref;
+      const defName = decodeRefDef(ref, defsKey);
+      const isCyclic =
+        defName === built.defIds.jsonValue ||
+        ref === "#" ||
+        pointerOverlaps(ref, pointer) ||
+        (ref.startsWith("#/") && reachesPointer(ref, pointer));
+      const { $ref: _ref, ...rest } = node;
+      const walkedRest =
+        Object.keys(rest).length > 0 ? walkEntries(rest, pointer) : undefined;
+      if (isCyclic) {
+        brokenPointers.add(normalizePointer(pointer));
+        return walkedRest ?? {};
+      }
+      if (defName !== undefined) referencedDefs.add(defName);
+      return walkedRest ? { ...walkedRest, $ref: ref } : { $ref: ref };
+    }
+    return walkEntries(node, pointer);
+  }
+
+  const root = { ...schema };
+  if (defsKey) delete root[defsKey];
+  const output = walkNode(root, "#") as JsonObject;
+  if (defsKey && defs) {
+    const prunable = new Set(
+      [
+        built.defIds.actionConfirm,
+        built.defIds.actionOnSuccess,
+        built.defIds.actionOnError,
+      ].filter((id): id is string => Boolean(id)),
+    );
+    const walkedDefs: JsonObject = {};
+    for (const [name, value] of Object.entries(defs)) {
+      if (prunable.has(name) && !referencedDefs.has(name)) continue;
+      walkedDefs[name] = walkNode(value, `#/${defsKey}/${encodePointer(name)}`);
+    }
+    for (const id of prunable) {
+      if (
+        referencedDefs.has(id) &&
+        !(id in walkedDefs) &&
+        Object.prototype.hasOwnProperty.call(defs, id)
+      ) {
+        walkedDefs[id] = walkNode(
+          defs[id],
+          `#/${defsKey}/${encodePointer(id)}`,
+        );
+      }
+    }
+    output[defsKey] = walkedDefs;
+  }
+  if (
+    actionSummary &&
+    isObject(output.properties) &&
+    isObject(output.properties.spec)
+  ) {
+    const existing = output.properties.spec.description;
+    output.properties = {
+      ...output.properties,
+      spec: {
+        ...output.properties.spec,
+        description:
+          typeof existing === "string" && existing.length > 0
+            ? `${existing}\n\n${actionSummary}`
+            : actionSummary,
+      },
+    };
+  }
+  return output;
+}
+
 function toStandardJsonSchema(
   schema: z.ZodType,
+  built: FlatTreeSpecSchema,
 ): StandardSchemaWithJSON["~standard"]["jsonSchema"] {
   const jsonSchema = schema["~standard"].jsonSchema;
-  if (jsonSchema) return jsonSchema;
+  const convert = (target: string, io: "input" | "output") =>
+    compactFlatTreeJsonSchema(
+      jsonSchema
+        ? jsonSchema[io]({ target })
+        : z.toJSONSchema(schema, { target: resolveTarget(target), io }),
+      built,
+      target,
+    );
   return {
-    input: ({ target }) =>
-      z.toJSONSchema(schema, { target: resolveTarget(target), io: "input" }),
-    output: ({ target }) =>
-      z.toJSONSchema(schema, { target: resolveTarget(target), io: "output" }),
+    input: ({ target }) => convert(target, "input"),
+    output: ({ target }) => convert(target, "output"),
   };
 }
 
@@ -304,7 +857,7 @@ export function createSpecInputSchema(
     "~standard": {
       version: 1,
       vendor: "json-render",
-      jsonSchema: toStandardJsonSchema(wrapper),
+      jsonSchema: toStandardJsonSchema(wrapper, built),
       validate: async (value) => {
         const coerced = coerceSpecArgs(value);
         switch (coerced.status) {

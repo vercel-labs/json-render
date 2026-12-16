@@ -5,6 +5,18 @@ import {
   type SchemaType,
 } from "@json-render/core";
 
+/** Named `$defs` ids assigned by the flat-tree schema builder. */
+export interface FlatTreeDefIds {
+  jsonValue: string;
+  expression: string;
+  visibility: string;
+  actionBinding?: string;
+  actionConfirm?: string;
+  actionOnSuccess?: string;
+  actionOnError?: string;
+  actionBindings?: string;
+}
+
 /** Compiled catalog spec schema and capability flags for MCP tool registration. */
 export type BuiltCatalogSpecSchema =
   | {
@@ -15,6 +27,7 @@ export type BuiltCatalogSpecSchema =
       hasFunctions: boolean;
       actionNames: string[];
       componentNames: string[];
+      defIds: FlatTreeDefIds;
     }
   | { kind: "custom"; schema: z.ZodType };
 
@@ -147,6 +160,12 @@ function makeTagger(taken: Set<string>) {
   };
 }
 
+function idOf(schema: z.ZodType): string {
+  const id = z.globalRegistry.get(schema)?.id;
+  if (typeof id !== "string") throw new Error("Schema is not tagged");
+  return id;
+}
+
 /**
  * Build a catalog-driven Zod schema for a flat-tree spec with shared named
  * JSON Schema definitions, or fall back to `catalog.zodSchema()` for custom
@@ -269,6 +288,12 @@ export function buildMcpSpecSchema(catalog: Catalog): BuiltCatalogSpecSchema {
     }),
     "RepeatConfig",
   );
+
+  const defIds: FlatTreeDefIds = {
+    jsonValue: idOf(jsonValue),
+    expression: idOf(expression),
+    visibility: idOf(visibility),
+  };
 
   const cache = new Map<z.ZodType, z.ZodType>();
   const transformShape = (shape: Record<string, z.ZodType>) =>
@@ -458,6 +483,11 @@ export function buildMcpSpecSchema(catalog: Catalog): BuiltCatalogSpecSchema {
       z.record(z.string(), actionBindingList.nullish()),
       "ActionBindings",
     );
+    defIds.actionBinding = idOf(binding);
+    defIds.actionConfirm = idOf(confirm);
+    defIds.actionOnSuccess = idOf(onSuccess);
+    defIds.actionOnError = idOf(onError);
+    defIds.actionBindings = idOf(actionBindings);
   }
 
   const childrenSchema = elShape.children?.optional
@@ -519,6 +549,7 @@ export function buildMcpSpecSchema(catalog: Catalog): BuiltCatalogSpecSchema {
     hasFunctions,
     actionNames,
     componentNames: components.map(([type]) => type),
+    defIds,
     schema: z.strictObject({
       root: z.string(),
       elements: z.record(z.string(), unionOf(elements, "type")),
