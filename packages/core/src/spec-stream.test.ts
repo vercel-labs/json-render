@@ -851,6 +851,151 @@ describe("classifySpecStreamLine", () => {
   });
 });
 
+const OVER_CLOSED = `${PATCH_LINE}}`;
+
+const REPAIRED_DIAGNOSTIC: StreamDiagnostic = {
+  kind: "repaired_patch",
+  line: OVER_CLOSED,
+  patch: PATCH,
+  repair: "Stripped 1 trailing '}'",
+};
+
+describe("classifySpecStreamLine trailing delimiter repair", () => {
+  it("strips one extra trailing brace", () => {
+    expect(classifySpecStreamLine(OVER_CLOSED)).toEqual(REPAIRED_DIAGNOSTIC);
+  });
+
+  it("strips several extra trailing braces", () => {
+    const line = `${PATCH_LINE}}}`;
+
+    expect(classifySpecStreamLine(line)).toMatchObject({
+      kind: "repaired_patch",
+      patch: PATCH,
+      repair: "Stripped 2 trailing '}'",
+    });
+  });
+
+  it("strips up to eight extra trailing braces", () => {
+    const line = `${PATCH_LINE}${"}".repeat(8)}`;
+
+    expect(classifySpecStreamLine(line)).toMatchObject({
+      kind: "repaired_patch",
+      repair: "Stripped 8 trailing '}'",
+    });
+  });
+
+  it("stops after eight extra trailing braces", () => {
+    expect(
+      classifySpecStreamLine(`${PATCH_LINE}${"}".repeat(9)}`),
+    ).toMatchObject({ kind: "invalid_patch", reason: "Malformed JSON patch" });
+  });
+
+  it("strips a trailing bracket", () => {
+    expect(
+      classifySpecStreamLine('{"op":"add","path":"/items","value":[1]}]'),
+    ).toMatchObject({
+      kind: "repaired_patch",
+      patch: { op: "add", path: "/items", value: [1] },
+      repair: "Stripped 1 trailing ']'",
+    });
+  });
+
+  it("names the delimiters it stripped when they differ", () => {
+    const line = '{"op":"add","path":"/items","value":[1]}}]';
+
+    expect(classifySpecStreamLine(line)).toMatchObject({
+      kind: "repaired_patch",
+      patch: { op: "add", path: "/items", value: [1] },
+      repair: "Stripped 2 trailing delimiters: ]}",
+    });
+  });
+
+  it("does not turn other JSON into a patch", () => {
+    expect(classifySpecStreamLine('{"foo":"bar"}}')).toEqual({
+      kind: "prose",
+      line: '{"foo":"bar"}}',
+    });
+  });
+
+  it("never guesses the end of truncated JSON", () => {
+    const truncated = [
+      MALFORMED_LINE,
+      '{"op":"add","path":"/a"',
+      '{"op":"add","path":"/a",',
+      '{"op":"add","path":"/a","value":',
+      '{"op":"add","path":"/a","value":"unterminated}',
+    ];
+
+    for (const line of truncated) {
+      expect(classifySpecStreamLine(line, { inFence: true })).toMatchObject({
+        kind: "invalid_patch",
+        reason: "Malformed JSON patch",
+      });
+    }
+  });
+});
+
+describe("repaired patch diagnostics", () => {
+  it("parses a repaired line as a patch", () => {
+    expect(parseSpecStreamLine(OVER_CLOSED)).toEqual(PATCH);
+  });
+
+  it("reports the repair from the mixed stream parser", () => {
+    const diagnostics: StreamDiagnostic[] = [];
+    const applied: SpecStreamLine[] = [];
+    const parser = createMixedStreamParser(
+      { onText: () => {}, onPatch: (patch) => applied.push(patch) },
+      { onDiagnostic: (diagnostic) => diagnostics.push(diagnostic) },
+    );
+
+    parser.push(`Intro\n${OVER_CLOSED}\n`);
+    parser.flush();
+
+    expect(applied).toEqual([PATCH]);
+    expect(diagnostics).toEqual([REPAIRED_DIAGNOSTIC]);
+  });
+
+  it("reports the repair from the transform", async () => {
+    const diagnostics: StreamDiagnostic[] = [];
+    const chunks = await transformDeltasWith(
+      { onDiagnostic: (diagnostic) => diagnostics.push(diagnostic) },
+      [`Intro\n${OVER_CLOSED}\n`],
+    );
+
+    expect(prose(chunks)).toBe("Intro\n");
+    expect(patches(chunks)).toEqual([PATCH]);
+    expect(diagnostics).toEqual([REPAIRED_DIAGNOSTIC]);
+  });
+
+  it("reports the repair from splitSpecText", () => {
+    const diagnostics: StreamDiagnostic[] = [];
+    const { segments, invalid } = splitSpecText(`Intro\n${OVER_CLOSED}\n`, {
+      onDiagnostic: (diagnostic) => diagnostics.push(diagnostic),
+    });
+
+    expect(segments).toEqual([
+      { type: "text", text: "Intro\n" },
+      { type: "patch", patch: PATCH },
+    ]);
+    expect(invalid).toEqual([]);
+    expect(diagnostics).toEqual([REPAIRED_DIAGNOSTIC]);
+  });
+
+  it("reports the repair from the compiler", () => {
+    const diagnostics: StreamDiagnostic[] = [];
+    const compiler = createSpecStreamCompiler(
+      {},
+      { onDiagnostic: (diagnostic) => diagnostics.push(diagnostic) },
+    );
+
+    const { result, newPatches } = compiler.push(`${OVER_CLOSED}\n`);
+
+    expect(result).toEqual({ root: "report" });
+    expect(newPatches).toEqual([PATCH]);
+    expect(diagnostics).toEqual([REPAIRED_DIAGNOSTIC]);
+  });
+});
+
 describe("createMixedStreamParser diagnostics", () => {
   function parseWith(input: string, dropInvalidPatches = false) {
     const texts: string[] = [];
@@ -870,7 +1015,9 @@ describe("createMixedStreamParser diagnostics", () => {
   }
 
   it("reports a fenced line and keeps it out of the prose", () => {
-    const { text, diagnostics } = parseWith("Intro\n```spec\nnot a patch\n```\n");
+    const { text, diagnostics } = parseWith(
+      "Intro\n```spec\nnot a patch\n```\n",
+    );
 
     expect(text).toBe("Intro\n");
     expect(diagnostics).toEqual([

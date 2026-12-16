@@ -543,6 +543,77 @@ function isValidSpecPatch(value: unknown): value is SpecStreamLine {
   return true;
 }
 
+/** How many trailing `}` or `]` characters a line may be repaired by. */
+const MAX_TRAILING_REPAIR_CHARS = 8;
+
+/** Describe the trailing delimiters {@link stripTrailingDelimiters} removed. */
+function describeTrailingRepair(stripped: readonly string[]): string {
+  const [first] = stripped;
+  if (stripped.every((char) => char === first)) {
+    return `Stripped ${stripped.length} trailing '${first}'`;
+  }
+  return `Stripped ${stripped.length} trailing delimiters: ${stripped.join("")}`;
+}
+
+/**
+ * Strip over-closed trailing `}` / `]` characters from a line that failed to
+ * parse, one at a time, up to {@link MAX_TRAILING_REPAIR_CHARS}.
+ *
+ * A stem that parses as JSON but not as a patch ends the search: the stripped
+ * characters belonged to the value, and removing more would corrupt it.
+ */
+function stripTrailingDelimiters(
+  trimmed: string,
+):
+  | { kind: "patch"; patch: SpecStreamLine; repair: string }
+  | { kind: "json"; json: unknown }
+  | null {
+  let attempt = trimmed;
+  const stripped: string[] = [];
+
+  while (stripped.length < MAX_TRAILING_REPAIR_CHARS) {
+    const last = attempt[attempt.length - 1];
+    if (last !== "}" && last !== "]") break;
+    attempt = attempt.slice(0, -1);
+    stripped.push(last);
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(attempt);
+    } catch {
+      continue;
+    }
+    if (isValidSpecPatch(parsed)) {
+      return {
+        kind: "patch",
+        patch: parsed,
+        repair: describeTrailingRepair(stripped),
+      };
+    }
+    return { kind: "json", json: parsed };
+  }
+
+  return null;
+}
+
+/**
+ * Classify a value that parsed as JSON: a patch, or prose / a rejected patch
+ * when it is not one.
+ */
+function classifyParsedJson(
+  parsed: unknown,
+  line: string,
+  inFence: boolean,
+): StreamLineOutcome {
+  if (isValidSpecPatch(parsed)) {
+    return { kind: "patch", line, patch: parsed };
+  }
+  if (inFence || isPatchShaped(parsed)) {
+    return { kind: "invalid_patch", line, reason: "Invalid patch object" };
+  }
+  return { kind: "prose", line };
+}
+
 /**
  * Whether a parsed value was clearly meant to be a patch, even though it failed
  * {@link isValidSpecPatch}: it carries an `op` with the `path` or `from` that a
@@ -614,8 +685,8 @@ function isBrokenPatchShaped(trimmed: string): boolean {
 /**
  * What one line of a mixed stream turned out to be.
  *
- * `repaired_patch` is reserved for a line that needed a fix before it parsed;
- * nothing produces it yet, but every consumer already handles it.
+ * `repaired_patch` marks a line that only parsed after its over-closed trailing
+ * `}` or `]` characters were stripped; `repair` says what was removed.
  */
 export type StreamLineOutcome =
   | { kind: "prose"; line: string }
@@ -640,6 +711,11 @@ export type StreamDiagnostic = Extract<
  * Inside a ```spec fence every line is meant to be a patch, so anything else is
  * an `invalid_patch`. Outside a fence only a line that was clearly meant to be
  * a patch is reported that way; other JSON is prose.
+ *
+ * A `{` line that fails to parse is retried after stripping one trailing `}` or
+ * `]` at a time, up to {@link MAX_TRAILING_REPAIR_CHARS}, which recovers the
+ * common over-closed line. Nothing else is guessed: an unterminated string,
+ * brace, or value stays invalid.
  */
 export function classifySpecStreamLine(
   line: string,
@@ -663,6 +739,18 @@ export function classifySpecStreamLine(
   try {
     parsed = JSON.parse(trimmed);
   } catch (error) {
+    const repaired = stripTrailingDelimiters(trimmed);
+    if (repaired?.kind === "patch") {
+      return {
+        kind: "repaired_patch",
+        line,
+        patch: repaired.patch,
+        repair: repaired.repair,
+      };
+    }
+    if (repaired?.kind === "json") {
+      return classifyParsedJson(repaired.json, line, inFence);
+    }
     if (inFence || isBrokenPatchShaped(trimmed)) {
       return {
         kind: "invalid_patch",
@@ -674,13 +762,7 @@ export function classifySpecStreamLine(
     return { kind: "prose", line };
   }
 
-  if (isValidSpecPatch(parsed)) {
-    return { kind: "patch", line, patch: parsed };
-  }
-  if (inFence || isPatchShaped(parsed)) {
-    return { kind: "invalid_patch", line, reason: "Invalid patch object" };
-  }
-  return { kind: "prose", line };
+  return classifyParsedJson(parsed, line, inFence);
 }
 
 /**
@@ -1285,7 +1367,10 @@ function createStreamScanner(handlers: StreamScannerHandlers): StreamScanner {
       if (outcome.kind === "invalid_patch") {
         handlers.onDiagnostic?.(outcome, { inFence: false });
         if (handlers.dropInvalidPatches) return;
-      } else if (outcome.kind === "patch" || outcome.kind === "repaired_patch") {
+      } else if (
+        outcome.kind === "patch" ||
+        outcome.kind === "repaired_patch"
+      ) {
         // Prose that came before the patch goes out first.
         emitPending();
         handlers.onPatch(outcome.patch);
