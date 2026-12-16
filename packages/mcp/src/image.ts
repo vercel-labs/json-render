@@ -1,5 +1,4 @@
 import { McpServer } from "@modelcontextprotocol/server";
-import { z } from "zod";
 import {
   defineCatalog,
   resolveElementProps,
@@ -18,7 +17,7 @@ import {
   buildMcpSpecSchema,
   type BuiltCatalogSpecSchema,
 } from "./spec-schema.js";
-import { evaluateSpec } from "./spec-tool.js";
+import { createSpecInputSchema, evaluateSpec } from "./spec-tool.js";
 import type { ImageToolFormat, McpImageOptions } from "./types.js";
 
 const fetchFreeComponents = Object.fromEntries(
@@ -150,7 +149,7 @@ export async function registerJsonRenderImageTool(
     {
       title,
       description: tool?.description ?? buildDescription(catalog, format),
-      inputSchema: z.object({ spec: compiled.schema }),
+      inputSchema: createSpecInputSchema(compiled),
     },
     async (args: { spec?: unknown }) => {
       const outcome = evaluateSpec(compiled, args.spec);

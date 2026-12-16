@@ -147,6 +147,33 @@ describe("@json-render/mcp server", () => {
     }
   });
 
+  it("accepts a JSON-stringified spec", async () => {
+    const { client, call, close } = await connect(reproCatalog);
+    try {
+      const spec = one("Button", { label: "Go" });
+      const parsed = await call(JSON.stringify(spec));
+      expect(parsed.isError).toBe(false);
+      expect(JSON.parse(parsed.text)).toEqual(spec);
+
+      const invalidJson = await call("{bad");
+      expect(invalidJson.isError).toBe(true);
+      expect(invalidJson.text).toContain("Invalid JSON string");
+
+      expect((await call("42")).isError).toBe(true);
+      expect((await call(JSON.stringify(one("Button", {})))).isError).toBe(
+        true,
+      );
+
+      const tool = (await client.listTools()).tools[0]!;
+      const advertised = (
+        tool.inputSchema as { properties: { spec: { type?: string } } }
+      ).properties.spec;
+      expect(advertised.type).toBe("object");
+    } finally {
+      await close();
+    }
+  });
+
   it("enforces expressions, prop types, slots, events, actions, and validateSpec", async () => {
     const { call, close } = await connect(reproCatalog);
     try {
@@ -439,6 +466,20 @@ describe("@json-render/mcp server", () => {
       expect((await custom.call({ title: 42 })).isError).toBe(true);
     } finally {
       await custom.close();
+    }
+
+    const rawSpec = await connect(
+      defineCatalog(
+        defineSchema((s) => ({ spec: s.string(), catalog: s.object({}) })),
+        {},
+      ),
+    );
+    try {
+      const res = await rawSpec.call("hello");
+      expect(res.isError).toBe(false);
+      expect(JSON.parse(res.text)).toBe("hello");
+    } finally {
+      await rawSpec.close();
     }
 
     const extendedFlat = await connect(
