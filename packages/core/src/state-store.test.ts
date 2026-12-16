@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
+import { getByPath } from "./pointer";
 import {
   createStateStore,
   createStoreAdapter,
@@ -657,6 +658,35 @@ describe("flattenToPointers", () => {
       "/user/name": "Alice",
       "/tags": ["a", "b"],
     });
+  });
+
+  it("escapes JSON Pointer tokens in keys", () => {
+    const state = {
+      "a/b": 1,
+      "c~d": 2,
+      "~/": 3,
+      nested: { "x/y": 4, list: [{ "k/l": 5 }] },
+    };
+    const flat = flattenToPointers(state);
+
+    expect(flat).toEqual({
+      "/a~1b": 1,
+      "/c~0d": 2,
+      "/~0~1": 3,
+      "/nested/x~1y": 4,
+      "/nested/list": [{ "k/l": 5 }],
+    });
+
+    const source = createStateStore(state);
+    const target = createStateStore({});
+    target.update(flat);
+
+    for (const [pointer, value] of Object.entries(flat)) {
+      expect(getByPath(state, pointer)).toBe(value);
+      expect(source.get(pointer)).toBe(value);
+      expect(target.get(pointer)).toBe(value);
+    }
+    expect(target.getSnapshot()).toEqual(state);
   });
 
   it("stops recursion on circular references via seen set", () => {

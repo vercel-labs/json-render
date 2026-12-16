@@ -955,9 +955,9 @@
       "title": "@json-render/tui",
       "metadataTitle": "@json-render/tui API | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/api/tui\")\n\n# @json-render/tui\n",
-      "sourceSha256": "c583edd01d3594f4f7746abbe4cd30edd87df26e30b7277bd7306a796a76fa68",
-      "bodySha256": "648dfce13a4f95bd0737c9cca585e51f3cd86e76deef8a5c6daea910960a2bb0",
-      "markdownSha256": "b5beb7232e77b579a9a7522ff991fce6af1f1fb949061457b3501f75e3fd2364",
+      "sourceSha256": "11035a876c452ed5e494c37208635a2397937c0cd3fae92ab28119bfa15ce836",
+      "bodySha256": "7564be7a9e2321748af059bd7cff51e5212aef3b532234ef9dc05e6f1b9f2a6a",
+      "markdownSha256": "bb59cb917afacdde4396eafef3e1feaafc8bf25df0e5ac70ca5975839fd546c7",
       "headings": [
         {
           "title": "Installation",

@@ -8,7 +8,7 @@ Native-compilable terminal renderer for json-render. It draws a JSON spec with t
 pnpm add @json-render/core @json-render/tui tui zod
 ```
 
-Peer dependencies: `tui ^0.2.1` and `zod ^4.0.0`. Node.js 24 or later is required.
+Peer dependencies: `tui >=0.5.0 <0.6.0` and `zod ^4.0.0`. Node.js 24 or later is required.
 
 ## Quick Start
 
@@ -71,7 +71,7 @@ See the [API reference](https://json-render.dev/docs/api/tui#streaming) for a co
 
 Pass `agentServer` from `tui/agent` to expose the running app over MCP. The [TUI agent example](https://github.com/vercel-labs/json-render/tree/main/examples/tui-agent) shows the `runTui` wiring and the `pnpm start mcp` launch command.
 
-The server exposes `snapshot` (components, state, focus, and rendered screen) and `act` (focus, type, press). `agent: "secret"` redacts a component's structured state metadata and `agent: "hidden"` omits it from the component list. Neither hides text already drawn on `snapshot.screen`.
+The server exposes `snapshot` (components, state, focus, and rendered screen) and `act` (focus, type, press). `agent: "secret"` redacts a component's structured state metadata and `agent: "hidden"` omits it from the component list. On `snapshot.screen`, `tui` masks the control of a `secret` component with `#` and blanks a `hidden` one. The `label` stays visible, as does the same value drawn by another component, such as a `Text` bound to the same state path.
 
 For tests, `createTestTui()` runs the same view headless at 80x24 and attaches `agent()`.
 

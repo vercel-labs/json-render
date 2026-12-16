@@ -1,11 +1,13 @@
 import {
   DEFAULT_MAX_ACTION_STEPS,
   TextBudget,
+  appendPointerSegment,
   applySpecPatch,
   chargeResolvedValue,
   createStateStore,
   executeAction,
   getByPath,
+  parseJsonPointer,
   parseSpecStreamLine,
   resolveAction,
   resolveActionParam,
@@ -113,9 +115,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
     Object.getPrototypeOf(value) === Object.prototype
   );
 }
-function escapePointerToken(token: string): string {
-  return token.replace(/~/g, "~0").replace(/\//g, "~1");
-}
 function emptySpec(): Spec {
   return { root: "", elements: {} };
 }
@@ -160,10 +159,6 @@ function chargeStateString(value: string, budget: ValueBudget): boolean {
   if (value.length > MAX_STATE_STRING_CHARS) return false;
   budget.characters -= value.length;
   return budget.characters >= 0;
-}
-
-function unescapePointerToken(token: string): string {
-  return token.replace(/~1/g, "/").replace(/~0/g, "~");
 }
 
 function isDenseArray(value: readonly unknown[]): boolean {
@@ -294,9 +289,10 @@ function isSafeStateValue(
 
 function isSafeStatePath(state: StateModel, path: string): boolean {
   if (!path || path === "/") return false;
-  const raw = path.startsWith("/") ? path.slice(1).split("/") : path.split("/");
-  if (raw.length === 0 || raw.length > MAX_STATE_PATH_DEPTH) return false;
-  const segments = raw.map(unescapePointerToken);
+  const segments = parseJsonPointer(path);
+  if (segments.length === 0 || segments.length > MAX_STATE_PATH_DEPTH) {
+    return false;
+  }
   for (const seg of segments) {
     if (UNSAFE_SEGMENTS.has(seg)) return false;
   }
@@ -358,7 +354,7 @@ function isSafeStatePath(state: StateModel, path: string): boolean {
 
 function isSafePatchPointer(path: unknown): path is string {
   if (typeof path !== "string" || !path.startsWith("/")) return false;
-  const segments = path.slice(1).split("/").map(unescapePointerToken);
+  const segments = parseJsonPointer(path);
   if (segments.length === 0 || segments.length > MAX_STATE_PATH_DEPTH) {
     return false;
   }
@@ -433,7 +429,7 @@ function collectLeafStateEntries(
       if (budget.remaining <= 0) return;
       collectLeafStateEntries(
         value[key],
-        `${path}/${escapePointerToken(key)}`,
+        appendPointerSegment(path, key),
         entries,
         budget,
         depth + 1,
@@ -473,7 +469,7 @@ function diffState(
       diffState(
         prev[key],
         next[key],
-        `${path}/${escapePointerToken(key)}`,
+        appendPointerSegment(path, key),
         out,
         budget,
       );
@@ -678,7 +674,7 @@ export function createSession(options: SessionOptions = {}): TuiSession {
       if (budget.remaining <= 0) break;
       collectLeafStateEntries(
         value,
-        `/${escapePointerToken(key)}`,
+        appendPointerSegment("", key),
         entries,
         budget,
       );
@@ -1090,11 +1086,9 @@ export function createSession(options: SessionOptions = {}): TuiSession {
     }
     const iterator = (stream as AsyncIterable<string>)[Symbol.asyncIterator]();
     let resolveCancel!: () => void;
-    const canceled = new Promise<IteratorResult<string, undefined>>(
-      (resolve) => {
-        resolveCancel = () => resolve({ done: true, value: undefined });
-      },
-    );
+    const canceled = new Promise<IteratorResult<string, any>>((resolve) => {
+      resolveCancel = () => resolve({ done: true, value: undefined });
+    });
     const cancel = (): void => {
       resolveCancel();
       void iterator.return?.().catch(() => {});
