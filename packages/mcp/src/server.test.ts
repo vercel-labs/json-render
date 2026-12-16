@@ -595,6 +595,7 @@ describe("@json-render/mcp server", () => {
           tag: {
             params: z.object({
               label: z.string().describe("Tag name"),
+              headers: z.record(z.string(), z.string()),
             }),
             description: "Tag an item",
           },
@@ -614,7 +615,7 @@ describe("@json-render/mcp server", () => {
         "- pin(params: { id?: string | null (Item identifier) }): Pin an item",
       );
       expect(schema.properties.spec.description).toContain(
-        "- tag(params: { label: string (Tag name) }): Tag an item",
+        "- tag(params: { label: string (Tag name), headers: Record<string, string> }): Tag an item",
       );
 
       const ok = await call(

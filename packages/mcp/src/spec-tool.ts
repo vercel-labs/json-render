@@ -399,17 +399,37 @@ function formatParamType(
   seenRefs: ReadonlySet<string>,
 ): string | undefined {
   if (!isObject(node)) return "any";
+  const types = Array.isArray(node.type)
+    ? node.type.filter((value): value is string => typeof value === "string")
+    : typeof node.type === "string"
+      ? [node.type]
+      : [];
+  const nullable = node.nullable === true || types.includes("null");
+  const nonNullTypes = types.filter((value) => value !== "null");
+  const withNull = (formatted: string): string =>
+    nullable && !formatted.split(" | ").includes("null")
+      ? `${formatted} | null`
+      : formatted;
+
   if (typeof node.$ref === "string") {
     const defName = decodeRefDef(node.$ref, defsKey);
     if (defName === built.defIds.expression) return undefined;
     if (defName === built.defIds.jsonValue) return "any";
     const normalized = normalizePointer(node.$ref);
-    if (seenRefs.has(normalized) || depth > 4) return "object";
+    if (seenRefs.has(normalized) || depth > 4) return withNull("object");
     const target = resolvePointer(root, normalized);
     if (target === undefined) return "any";
     const nextSeen = new Set(seenRefs);
     nextSeen.add(normalized);
-    return formatParamType(target, root, defsKey, built, depth + 1, nextSeen);
+    const resolved = formatParamType(
+      target,
+      root,
+      defsKey,
+      built,
+      depth + 1,
+      nextSeen,
+    );
+    return resolved ? withNull(resolved) : undefined;
   }
   const union = Array.isArray(node.anyOf)
     ? node.anyOf
@@ -429,38 +449,87 @@ function formatParamType(
       );
       if (formatted && !parts.includes(formatted)) parts.push(formatted);
     }
-    return parts.length > 0 ? parts.join(" | ") : "any";
+    return parts.length > 0 ? withNull(parts.join(" | ")) : "any";
   }
-  if (node.const !== undefined) return JSON.stringify(node.const);
+  if (node.const !== undefined) return withNull(JSON.stringify(node.const));
   if (Array.isArray(node.enum)) {
     const formatted = node.enum
       .map((value) => JSON.stringify(value))
       .join(" | ");
-    return node.nullable === true ? `${formatted} | null` : formatted;
+    return withNull(formatted);
   }
-  if (Array.isArray(node.type)) return node.type.join(" | ");
-  if (node.type === "array") {
-    const item =
-      depth > 4
-        ? "any"
-        : (formatParamType(
-            node.items,
+  if (nonNullTypes.length > 1) return withNull(nonNullTypes.join(" | "));
+  const primaryType = nonNullTypes[0];
+  if (primaryType === "array") {
+    if (depth > 4) return withNull("any[]");
+    const tupleItems = Array.isArray(node.prefixItems)
+      ? node.prefixItems
+      : Array.isArray(node.items)
+        ? node.items
+        : undefined;
+    if (tupleItems) {
+      const parts = tupleItems.map(
+        (entry) =>
+          formatParamType(entry, root, defsKey, built, depth + 1, seenRefs) ??
+          "any",
+      );
+      const restSchema = Array.isArray(node.prefixItems)
+        ? node.items
+        : node.additionalItems;
+      if (isObject(restSchema)) {
+        const restType =
+          formatParamType(
+            restSchema,
             root,
             defsKey,
             built,
             depth + 1,
             seenRefs,
-          ) ?? "any");
-    const wrapped = item.includes(" | ") ? `(${item})[]` : `${item}[]`;
-    return node.nullable === true ? `${wrapped} | null` : wrapped;
-  }
-  if (node.type === "object") {
-    if (depth > 4 || !isObject(node.properties)) {
-      return node.nullable === true ? "object | null" : "object";
+          ) ?? "any";
+        parts.push(
+          `...${restType.includes(" | ") ? `(${restType})` : restType}[]`,
+        );
+      }
+      return withNull(`[${parts.join(", ")}]`);
     }
-    const entries = Object.entries(node.properties);
+    const item =
+      formatParamType(node.items, root, defsKey, built, depth + 1, seenRefs) ??
+      "any";
+    const wrapped = item.includes(" | ") ? `(${item})[]` : `${item}[]`;
+    return withNull(wrapped);
+  }
+  if (primaryType === "object") {
+    if (depth > 4) return withNull("object");
+    const hasProps = isObject(node.properties);
+    const entries = hasProps
+      ? Object.entries(node.properties as JsonObject)
+      : [];
+    const hasRecordValues = isObject(node.additionalProperties);
+    const keyType = isObject(node.propertyNames)
+      ? (formatParamType(
+          node.propertyNames,
+          root,
+          defsKey,
+          built,
+          depth + 1,
+          seenRefs,
+        ) ?? "string")
+      : "string";
+    const valueType = hasRecordValues
+      ? (formatParamType(
+          node.additionalProperties,
+          root,
+          defsKey,
+          built,
+          depth + 1,
+          seenRefs,
+        ) ?? "any")
+      : undefined;
     if (entries.length === 0) {
-      return node.nullable === true ? "{} | null" : "{}";
+      if (valueType !== undefined) {
+        return withNull(`Record<${keyType}, ${valueType}>`);
+      }
+      return withNull(hasProps ? "{}" : "object");
     }
     const required = new Set(Array.isArray(node.required) ? node.required : []);
     const fields = entries.map(([name, field]) => {
@@ -470,13 +539,13 @@ function formatParamType(
       const desc = fieldDescription(field);
       return `${name}${required.has(name) ? "" : "?"}: ${type}${desc ? ` (${desc})` : ""}`;
     });
-    const formatted = `{ ${fields.join(", ")} }`;
-    return node.nullable === true ? `${formatted} | null` : formatted;
+    if (valueType !== undefined) {
+      fields.push(`[key: ${keyType}]: ${valueType}`);
+    }
+    return withNull(`{ ${fields.join(", ")} }`);
   }
-  if (typeof node.type === "string") {
-    return node.nullable === true ? `${node.type} | null` : node.type;
-  }
-  return "any";
+  if (primaryType) return withNull(primaryType);
+  return nullable ? "null" : "any";
 }
 
 function describeActions(
