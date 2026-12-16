@@ -1502,7 +1502,7 @@ describe("createSpecStreamCompiler path-scoped snapshots", () => {
     expect(before.state.b).toEqual({ x: 1, y: 2 });
   });
 
-  it("restores a value taken from an instance it cannot copy", () => {
+  it("rejects immutable writes through a non-plain instance while allowing replacing the slot", () => {
     class Named {
       name: string;
 
@@ -1516,22 +1516,43 @@ describe("createSpecStreamCompiler path-scoped snapshots", () => {
     const compiler = snapshotCompiler({ model, nonExtensible, items: [] });
     const before = compiler.getResult();
 
-    compiler.applyPatch({
-      op: "move",
-      from: "/state/model/name",
-      path: "/state/items/1",
-    });
-    compiler.applyPatch({
-      op: "move",
-      from: "/state/nonExtensible/name",
-      path: "/state/items/1",
-    });
+    expect(() =>
+      compiler.applyPatch({
+        op: "replace",
+        path: "/state/model/name",
+        value: "mutated",
+      }),
+    ).toThrow(TypeError);
+    expect(() =>
+      compiler.applyPatch({
+        op: "move",
+        from: "/state/model/name",
+        path: "/state/items/1",
+      }),
+    ).toThrow(TypeError);
+    expect(() =>
+      compiler.applyPatch({
+        op: "move",
+        from: "/state/nonExtensible/name",
+        path: "/state/items/1",
+      }),
+    ).toThrow(TypeError);
 
     expect(model.name).toBe("kept");
     expect(nonExtensible.name).toBe("locked");
     expect(before.state.model).toBe(model);
     expect(before.state.nonExtensible).toBe(nonExtensible);
     expect(compiler.getResult()).toBe(before);
+
+    const replacement = new Named("next");
+    const after = compiler.applyPatch({
+      op: "replace",
+      path: "/state/model",
+      value: replacement,
+    });
+    expect(after.state.model).toBe(replacement);
+    expect(before.state.model).toBe(model);
+    expect(model.name).toBe("kept");
   });
 
   it("allows a move whose destination index becomes valid after array shift", () => {

@@ -1046,8 +1046,10 @@ export function cloneAlongPath<T extends Record<string, unknown>>(
   const pending: PendingLock[] = [];
   const clone = copyWithDeferredLock(obj, pending);
   let parent: Container = clone;
+  const segments = parseJsonPointer(path);
 
-  for (const segment of parseJsonPointer(path)) {
+  for (let i = 0; i < segments.length; i += 1) {
+    const segment = segments[i]!;
     if (segment === "__proto__") break;
 
     const child: unknown = Array.isArray(parent)
@@ -1056,7 +1058,18 @@ export function cloneAlongPath<T extends Record<string, unknown>>(
         ? parent[segment]
         : undefined;
 
-    if (!isPlainContainer(child)) break;
+    if (!isPlainContainer(child)) {
+      if (
+        i < segments.length - 1 &&
+        typeof child === "object" &&
+        child !== null
+      ) {
+        throw new TypeError(
+          `Cannot immutably patch through non-plain object at "${path}"`,
+        );
+      }
+      break;
+    }
 
     const childClone = copyWithDeferredLock(child, pending);
 
@@ -1101,36 +1114,13 @@ function applyPatchToCopy<T extends Record<string, unknown>>(
   }
 
   if (patch.op === "move" && patch.from) {
-    const fromSegments = parseJsonPointer(patch.from);
-    const pathSegments = parseJsonPointer(patch.path);
-    const fromParentLength = fromSegments.length - 1;
-    const fromCanAffectPath =
-      fromSegments.length > 0 &&
-      fromParentLength < pathSegments.length &&
-      fromSegments
-        .slice(0, fromParentLength)
-        .every((seg, index) => seg === pathSegments[index]);
-    if (!fromCanAffectPath && !canAddAtPath(source, patch.path)) {
-      return source;
-    }
-
     const afterRemove = cloneAlongPath(source, patch.from);
-    const moveValue = getByPath(afterRemove, patch.from);
-    const hadSource = hasPath(afterRemove, patch.from);
-    removeByPath(afterRemove, patch.from);
-
-    try {
-      const next = cloneAlongPath(afterRemove, patch.path);
-      if (!canAddAtPath(next, patch.path)) {
-        if (hadSource) restoreMovedValue(afterRemove, patch.from, moveValue);
-        return source;
-      }
-      addByPath(next, patch.path, moveValue);
-      return next;
-    } catch (error) {
-      if (hadSource) restoreMovedValue(afterRemove, patch.from, moveValue);
-      throw error;
-    }
+    const moveSource = readMoveSource(afterRemove, patch.from);
+    if (moveSource.found) removeByPath(afterRemove, patch.from);
+    const next = cloneAlongPath(afterRemove, patch.path);
+    if (!canAddAtPath(next, patch.path)) return source;
+    addByPath(next, patch.path, moveSource.value);
+    return next;
   }
 
   const next = cloneAlongPath(source, patch.path);
