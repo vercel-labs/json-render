@@ -170,6 +170,51 @@ export class ElicitationError extends Error {
   }
 }
 
+const MAX_SCHEMA_PROPERTIES = 100;
+const MAX_PROPERTY_NAME_LENGTH = 256;
+const MAX_SCHEMA_OPTIONS = 100;
+const MAX_DIAGNOSTIC_VALUE_LENGTH = 80;
+const MAX_DIAGNOSTIC_LENGTH = 1024;
+const MAX_DIAGNOSTICS = 32;
+const MAX_DIAGNOSTIC_BYTES = 8192;
+const DIAGNOSTIC_LIMIT =
+  "Schema validation stopped: diagnostic budget exhausted";
+const UTF8_ENCODER = new TextEncoder();
+
+function diagnosticValue(value: unknown): string {
+  if (typeof value === "string") {
+    const preview =
+      value.length > MAX_DIAGNOSTIC_VALUE_LENGTH
+        ? `${value.slice(0, MAX_DIAGNOSTIC_VALUE_LENGTH)}...`
+        : value;
+    return JSON.stringify(preview);
+  }
+  if (typeof value === "object" && value !== null)
+    return Array.isArray(value) ? "[array]" : "[object]";
+  return String(value);
+}
+
+class SchemaDiagnostics {
+  readonly values: string[] = [];
+  private bytes = 0;
+
+  push(issue: string): void {
+    const bounded =
+      issue.length > MAX_DIAGNOSTIC_LENGTH
+        ? `${issue.slice(0, MAX_DIAGNOSTIC_LENGTH - 3)}...`
+        : issue;
+    const bytes = UTF8_ENCODER.encode(bounded).length + 1;
+    if (
+      this.values.length >= MAX_DIAGNOSTICS - 1 ||
+      this.bytes + bytes + DIAGNOSTIC_LIMIT.length > MAX_DIAGNOSTIC_BYTES
+    ) {
+      throw new ElicitationError([...this.values, DIAGNOSTIC_LIMIT]);
+    }
+    this.values.push(bounded);
+    this.bytes += bytes;
+  }
+}
+
 const OPTION_VALUE_MAX = 150;
 const MAX_MESSAGE_LENGTH = 3000;
 const MAX_URL_LENGTH = 3000;
@@ -403,27 +448,34 @@ function enumOptions(
 }
 
 function validateOptions(
-  options: string[],
+  options: unknown[],
   at: string,
-  issues: string[],
-): boolean {
+  issues: SchemaDiagnostics,
+): void {
   if (options.length === 0) {
     issues.push(`${at}: needs at least one option`);
-    return false;
+    return;
   }
   const seen = new Set<string>();
   for (const option of options) {
-    if (typeof option !== "string" || option.trim().length === 0)
+    if (typeof option !== "string") {
       issues.push(`${at}: option values must be non-empty strings`);
-    else if (option.length > OPTION_VALUE_MAX)
+      continue;
+    }
+    if (option.length > OPTION_VALUE_MAX) {
       issues.push(
         `${at}: option value is ${option.length} characters; at most ${OPTION_VALUE_MAX} are allowed`,
       );
-    else if (seen.has(option))
+      continue;
+    }
+    if (option.trim().length === 0) {
+      issues.push(`${at}: option values must be non-empty strings`);
+    } else if (seen.has(option)) {
       issues.push(`${at}: duplicate option value ${JSON.stringify(option)}`);
-    seen.add(option);
+    } else {
+      seen.add(option);
+    }
   }
-  return true;
 }
 
 /**
@@ -434,7 +486,7 @@ function validateOptions(
 export function validateFlatElicitationSchema(
   request: McpElicitationFormRequest,
 ): void {
-  const issues: string[] = [];
+  const issues = new SchemaDiagnostics();
   const schema: unknown = request?.requestedSchema;
   if (!isRecord(schema)) {
     throw new ElicitationError(["requestedSchema must be an object"]);
@@ -447,11 +499,23 @@ export function validateFlatElicitationSchema(
       "requestedSchema.properties must be an object",
     ]);
   }
-  const entries = Object.entries(properties);
+  const entries: Array<[string, unknown]> = [];
+  for (const key in properties) {
+    if (!Object.hasOwn(properties, key)) continue;
+    if (entries.length >= MAX_SCHEMA_PROPERTIES)
+      throw new ElicitationError([
+        `requestedSchema.properties allows at most ${MAX_SCHEMA_PROPERTIES} properties`,
+      ]);
+    entries.push([key, properties[key]]);
+  }
   if (entries.length === 0)
     issues.push("requestedSchema.properties is empty; a form needs an input");
 
   const required: unknown = schema.required;
+  if (Array.isArray(required) && required.length > MAX_SCHEMA_PROPERTIES)
+    throw new ElicitationError([
+      `requestedSchema.required allows at most ${MAX_SCHEMA_PROPERTIES} names`,
+    ]);
   if (required !== undefined) {
     if (
       !Array.isArray(required) ||
@@ -459,25 +523,40 @@ export function validateFlatElicitationSchema(
     )
       issues.push("requestedSchema.required must be an array of strings");
     else
-      for (const name of required)
-        if (!Object.hasOwn(properties, name))
+      for (const name of required) {
+        if (typeof name === "string" && name.length > MAX_PROPERTY_NAME_LENGTH)
           issues.push(
-            `requestedSchema.required references unknown property ${JSON.stringify(name)}`,
+            `requestedSchema.required names allow at most ${MAX_PROPERTY_NAME_LENGTH} characters`,
           );
+        else if (!Object.hasOwn(properties, name))
+          issues.push(
+            `requestedSchema.required references unknown property ${diagnosticValue(name)}`,
+          );
+      }
   }
 
   for (const [property, raw] of entries) {
-    const at = `requestedSchema.properties[${JSON.stringify(property)}]`;
+    if (property.length > MAX_PROPERTY_NAME_LENGTH)
+      throw new ElicitationError([
+        `property names allow at most ${MAX_PROPERTY_NAME_LENGTH} characters`,
+      ]);
+    const at = `requestedSchema.properties[${diagnosticValue(property)}]`;
     if (RESERVED_NAMES.has(property))
       issues.push(`${at}: property name is reserved`);
     if (!isRecord(raw)) {
       issues.push(`${at}: must be a schema object`);
       continue;
     }
+    for (const key of ["enum", "oneOf", "enumNames"] as const) {
+      if (Array.isArray(raw[key]) && raw[key].length > MAX_SCHEMA_OPTIONS)
+        throw new ElicitationError([
+          `${at}.${key} allows at most ${MAX_SCHEMA_OPTIONS} options`,
+        ]);
+    }
     const type = raw.type;
     if (typeof type !== "string" || !PROPERTY_TYPES.has(type)) {
       issues.push(
-        `${at}: unsupported type ${JSON.stringify(type)}; use string, number, integer or boolean`,
+        `${at}: unsupported type ${diagnosticValue(type)}; use string, number, integer or boolean`,
       );
       continue;
     }
@@ -518,8 +597,8 @@ export function validateFlatElicitationSchema(
         if (!Array.isArray(raw.enum))
           issues.push(`${at}.enum must be an array of strings`);
         else {
-          validateOptions(raw.enum as string[], `${at}.enum`, issues);
-          allowed = raw.enum as string[];
+          validateOptions(raw.enum, `${at}.enum`, issues);
+          allowed = raw.enum;
         }
         if (
           raw.enumNames !== undefined &&
@@ -619,16 +698,23 @@ export function validateFlatElicitationSchema(
     }
   }
 
-  if (issues.length) throw new ElicitationError(issues);
+  if (issues.values.length) throw new ElicitationError(issues.values);
 }
 
 function compileUrlElicitation(
   request: McpElicitationUrlRequest,
   options: ElicitationToModalOptions,
 ): ElicitationCompiled {
+  const rawUrl: unknown = request.url;
+  if (typeof rawUrl !== "string")
+    throw new ElicitationError(["url must be a string"]);
+  if (rawUrl.length > MAX_URL_LENGTH)
+    throw new ElicitationError([
+      `url is too long; at most ${MAX_URL_LENGTH} characters are allowed`,
+    ]);
   let parsed: URL;
   try {
-    parsed = new URL(request.url);
+    parsed = new URL(rawUrl);
   } catch {
     throw new ElicitationError(["url is not a valid absolute URL"]);
   }
@@ -639,7 +725,7 @@ function compileUrlElicitation(
     !(options.allowHttpUrl === true && parsed.protocol === "http:")
   )
     throw new ElicitationError([
-      `url must use https:${options.allowHttpUrl === true ? " or http:" : ""}, got ${parsed.protocol}`,
+      `url must use https:${options.allowHttpUrl === true ? " or http:" : ""}, got ${diagnosticValue(parsed.protocol)}`,
     ]);
 
   const normalizedUrl = parsed.toString();
@@ -841,7 +927,7 @@ export function elicitationToModal(
   if (request.mode === "url") return compileUrlElicitation(request, options);
   if (request.mode !== undefined && request.mode !== "form")
     throw new ElicitationError([
-      `unsupported elicitation mode ${JSON.stringify(request.mode)}`,
+      `unsupported elicitation mode ${diagnosticValue(request.mode)}`,
     ]);
 
   const form = request as McpElicitationFormRequest;
