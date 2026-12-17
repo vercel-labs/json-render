@@ -223,6 +223,35 @@ describe("DynamicValueSchema", () => {
 
     const wide = Array.from({ length: 10_001 }, (_, i) => i);
     expect(DynamicValueSchema.safeParse(wide).success).toBe(false);
+
+    let deepCond: unknown = true;
+    for (let i = 0; i < 5_000; i += 1) {
+      deepCond = { $and: [deepCond] };
+    }
+    expect(
+      DynamicValueSchema.safeParse({
+        $cond: deepCond,
+        $then: "a",
+        $else: "b",
+      }).success,
+    ).toBe(false);
+
+    let condDepth30: unknown = true;
+    for (let i = 0; i < 30; i += 1) {
+      condDepth30 = { $or: [condDepth30] };
+    }
+    let combinedDepth: unknown = { $cond: condDepth30, $then: 1, $else: 2 };
+    for (let i = 0; i < 40; i += 1) {
+      combinedDepth = { nested: combinedDepth };
+    }
+    expect(DynamicValueSchema.safeParse(combinedDepth).success).toBe(false);
+
+    const manyConds = Array.from({ length: 500 }, () => ({
+      $cond: { $and: Array.from({ length: 25 }, () => true) },
+      $then: 1,
+      $else: 2,
+    }));
+    expect(DynamicValueSchema.safeParse(manyConds).success).toBe(false);
   });
 
   it("infers the concrete DynamicValueNode union for parsed values and action params", () => {

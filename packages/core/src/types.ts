@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { ActionBinding } from "./actions";
 import { addByPath, getByPath, removeByPath, setByPath } from "./pointer";
-import { VisibilityConditionStrictSchema } from "./visibility";
+import { validateVisibilityCondition } from "./visibility";
 import { BUILT_IN_PROP_EXPRESSION_KEYS } from "./directives";
 
 /**
@@ -266,19 +266,25 @@ function validateDynamicValue(root: unknown, ctx: z.RefinementCtx): void {
           });
           return;
         }
-        const condResult = VisibilityConditionStrictSchema.safeParse(
-          value.$cond,
-        );
-        if (!condResult.success) {
-          for (const issue of condResult.error.issues) {
-            ctx.addIssue({
-              code: "custom",
-              path: [...path, "$cond", ...issue.path],
-              message: issue.message,
-            });
-          }
+        const committedBeforeCond = visited + stack.length;
+        const condBudget = {
+          depth: depth + 1,
+          maxDepth: MAX_DYNAMIC_VALUE_DEPTH,
+          visited: committedBeforeCond,
+          maxNodes: MAX_DYNAMIC_VALUE_NODES,
+        };
+        if (
+          !validateVisibilityCondition(
+            value.$cond,
+            ctx,
+            true,
+            [...path, "$cond"],
+            condBudget,
+          )
+        ) {
           return;
         }
+        visited += condBudget.visited - committedBeforeCond;
         if (visited + stack.length + 2 > MAX_DYNAMIC_VALUE_NODES) {
           ctx.addIssue({
             code: "custom",
