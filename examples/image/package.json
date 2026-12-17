@@ -14,7 +14,7 @@
     "@json-render/core": "workspace:*",
     "@json-render/image": "workspace:*",
     "@resvg/resvg-js": "^2.6.2",
-    "satori": "^0.19.2",
+    "satori": "^0.65.0",
     "@tailwindcss/postcss": "^4.1.18",
     "ai": "6.0.103",
     "class-variance-authority": "^0.7.1",

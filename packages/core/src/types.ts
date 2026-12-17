@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ActionBinding } from "./actions";
+import { addByPath, getByPath, removeByPath, setByPath } from "./pointer";
 
 /**
  * Dynamic value - can be a literal or a `{ $state }` reference to the state model.
@@ -300,88 +301,75 @@ export function resolveDynamicValue<T>(
   return value as T;
 }
 
-/**
- * Unescape a JSON Pointer token per RFC 6901 Section 4.
- * ~1 is decoded to / and ~0 is decoded to ~ (order matters).
- */
-function unescapeJsonPointer(token: string): string {
-  return token.replace(/~1/g, "/").replace(/~0/g, "~");
-}
+export {
+  addByPath,
+  getByPath,
+  hasNonFinalAppendToken,
+  parseArrayIndex,
+  parseJsonPointer,
+  removeByPath,
+  setByPath,
+} from "./pointer";
 
-/**
- * Parse a JSON Pointer path into unescaped segments.
- */
-export function parseJsonPointer(path: string): string[] {
-  const raw = path.startsWith("/") ? path.slice(1).split("/") : path.split("/");
-  return raw.map(unescapeJsonPointer);
-}
-
-const ARRAY_INDEX_PATTERN = /^(?:0|[1-9]\d*)$/;
-
-/**
- * Parse an RFC 6902 array index token.
- *
- * An array index is `"0"` or a non-zero digit followed by digits, and it must
- * be a safe integer. Everything else (`"01"`, `"1foo"`, `"1.5"`, `"-1"`,
- * `" 1"`, `"+1"`, values beyond `Number.MAX_SAFE_INTEGER`) is rejected.
- *
- * `"-"` is not an index. {@link addByPath} and {@link setByPath} treat it as
- * append syntax when it is the final token; reads and removes reject it.
- */
-export function parseArrayIndex(segment: string): number | undefined {
-  if (!ARRAY_INDEX_PATTERN.test(segment)) return undefined;
-  const index = Number(segment);
-  return Number.isSafeInteger(index) ? index : undefined;
-}
-
-/**
- * Get a value from an object by JSON Pointer path (RFC 6901)
- */
-export function getByPath(obj: unknown, path: string): unknown {
-  if (!path || path === "/") {
-    return obj;
+/** Whether `value` is a plain object rather than an array or class instance. */
+export function isPlainRecord(
+  value: unknown,
+): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
   }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
 
-  const segments = parseJsonPointer(path);
+/** Normalized reading of an element's `repeat` field. */
+export type ParsedRepeatConfig =
+  | { status: "absent" }
+  | { status: "invalid"; reason: string }
+  | { status: "valid"; statePath: RepeatStatePath; key?: string };
 
-  let current: unknown = obj;
-
-  for (const segment of segments) {
-    if (current === null || current === undefined) {
-      return undefined;
-    }
-
-    if (Array.isArray(current)) {
-      const index = parseArrayIndex(segment);
-      if (index === undefined) return undefined;
-      current = current[index];
-    } else if (typeof current === "object" && Object.hasOwn(current, segment)) {
-      current = (current as Record<string, unknown>)[segment];
-    } else {
-      return undefined;
-    }
+/**
+ * Read an element's `repeat` field into one of three states: absent, invalid
+ * with a reason, or valid with a typed state path and optional key.
+ */
+export function parseRepeatConfig(repeat: unknown): ParsedRepeatConfig {
+  if (repeat === undefined) return { status: "absent" };
+  if (!isPlainRecord(repeat)) {
+    return { status: "invalid", reason: "must be an object" };
   }
+  const statePath = readRepeatStatePath(repeat.statePath);
+  if (statePath === undefined) {
+    return {
+      status: "invalid",
+      reason: 'statePath must be a string or {"$item":"field"}',
+    };
+  }
+  const { key } = repeat;
+  if (key === undefined) return { status: "valid", statePath };
+  if (typeof key !== "string") {
+    return { status: "invalid", reason: "key must be a string" };
+  }
+  return { status: "valid", statePath, key };
+}
 
-  return current;
+function readRepeatStatePath(statePath: unknown): RepeatStatePath | undefined {
+  if (typeof statePath === "string") return statePath;
+  if (!isPlainRecord(statePath)) return undefined;
+  return typeof statePath.$item === "string"
+    ? { $item: statePath.$item }
+    : undefined;
 }
 
 export function resolveRepeatStatePath(
-  statePath: RepeatStatePath,
+  statePath: unknown,
   repeatBasePath?: string | null,
 ): string | undefined {
-  if (typeof statePath === "string") {
-    return statePath;
-  }
-
-  if (repeatBasePath == null) {
-    return undefined;
-  }
-
-  if (statePath.$item === "" || statePath.$item === "/") {
-    return repeatBasePath;
-  }
-
-  return joinStatePath(repeatBasePath, statePath.$item);
+  const parsed = readRepeatStatePath(statePath);
+  if (parsed === undefined) return undefined;
+  if (typeof parsed === "string") return parsed;
+  if (repeatBasePath == null) return undefined;
+  if (parsed.$item === "" || parsed.$item === "/") return repeatBasePath;
+  return joinStatePath(repeatBasePath, parsed.$item);
 }
 
 export function resolveRepeatItemStatePath(
@@ -397,249 +385,6 @@ function joinStatePath(basePath: string, childPath: string): string {
     return `/${child}`;
   }
   return `${basePath}/${child}`;
-}
-
-/** Returns the index a segment names in `arr`, or undefined unless it is a canonical safe index no larger than the length, so writes never leave holes. */
-function denseIndex(arr: unknown[], segment: string): number | undefined {
-  const index = parseArrayIndex(segment);
-  return index !== undefined && index <= arr.length ? index : undefined;
-}
-
-/**
- * True for values a path can be walked into.
- *
- * `typeof null === "object"`, so a plain typeof test keeps walking into `null`
- * and the next property access throws. A `null` member is treated like a
- * missing one: callers replace it with the container the next segment needs, or
- * stop when the path cannot be walked.
- */
-function isContainer(
-  value: unknown,
-): value is Record<string, unknown> | unknown[] {
-  return typeof value === "object" && value !== null;
-}
-
-/**
- * True when `segments` use the append token `"-"` before the final segment
- * without addressing an existing literal member named `-`.
- *
- * RFC 6901 allows `-` as an object key, so a path may walk through a member
- * that really is named `-`. `"-"` is append syntax only as the final token of
- * an array write, so every other occurrence is a malformed path: the write
- * helpers reject it instead of inventing a `"-"` container.
- *
- * The data is walked in one pass, reading only existing members, so validating
- * a path costs the same as walking it. A spec is untrusted input, and a value
- * that resolves to nothing ends the walk: a `"-"` left in the segments after it
- * is one this path cannot address either, so it is rejected just as well
- * without descending again for every token.
- */
-export function hasNonFinalAppendToken(
-  obj: unknown,
-  segments: string[],
-): boolean {
-  const lastIndex = segments.length - 1;
-  let current: unknown = obj;
-
-  for (let i = 0; i < lastIndex; i++) {
-    const segment = segments[i]!;
-
-    if (Array.isArray(current)) {
-      const index = parseArrayIndex(segment);
-      current =
-        index === undefined || index >= current.length
-          ? undefined
-          : current[index];
-    } else if (isContainer(current) && Object.hasOwn(current, segment)) {
-      current = (current as Record<string, unknown>)[segment];
-    } else {
-      current = undefined;
-    }
-
-    if (segment === "-" && !isContainer(current)) return true;
-
-    if (current === undefined) {
-      for (let rest = i + 1; rest < lastIndex; rest++) {
-        if (segments[rest] === "-") return true;
-      }
-      return false;
-    }
-  }
-
-  return false;
-}
-
-/**
- * Set a value in an object by JSON Pointer path (RFC 6901).
- * Automatically creates arrays when the next path segment is an array slot.
- *
- * Array segments must be canonical RFC 6902 indexes (see
- * {@link parseArrayIndex}); malformed tokens leave the target unchanged. A
- * final `"-"` token appends to the array, because the streaming renderers
- * apply `add` patches such as `/elements/main/children/-` through this
- * function. `"-"` anywhere other than the final token is rejected, unless it
- * names an object member that really is called `-`.
- */
-export function setByPath(
-  obj: Record<string, unknown>,
-  path: string,
-  value: unknown,
-): void {
-  const segments = parseJsonPointer(path);
-
-  if (
-    segments.length === 0 ||
-    segments.includes("__proto__") ||
-    hasNonFinalAppendToken(obj, segments)
-  ) {
-    return;
-  }
-
-  let current: Record<string, unknown> | unknown[] = obj;
-
-  for (let i = 0; i < segments.length - 1; i++) {
-    const segment = segments[i]!;
-    const nextSegment = segments[i + 1];
-    // A missing container is created as an array only when the next token is a
-    // valid array slot: a canonical index, or "-" as the final append token.
-    const nextIsArraySlot =
-      nextSegment !== undefined &&
-      (parseArrayIndex(nextSegment) !== undefined ||
-        (nextSegment === "-" && i + 1 === segments.length - 1));
-
-    if (Array.isArray(current)) {
-      const index = denseIndex(current, segment);
-      if (index === undefined) return;
-      if (current[index] === undefined || !isContainer(current[index])) {
-        current[index] = nextIsArraySlot ? [] : {};
-      }
-      current = current[index] as Record<string, unknown> | unknown[];
-    } else {
-      if (!Object.hasOwn(current, segment) || !isContainer(current[segment])) {
-        current[segment] = nextIsArraySlot ? [] : {};
-      }
-      current = current[segment] as Record<string, unknown> | unknown[];
-    }
-  }
-
-  const lastSegment = segments[segments.length - 1]!;
-  if (Array.isArray(current)) {
-    if (lastSegment === "-") {
-      current.push(value);
-      return;
-    }
-    const index = denseIndex(current, lastSegment);
-    if (index !== undefined) current[index] = value;
-  } else {
-    current[lastSegment] = value;
-  }
-}
-
-/**
- * Add a value per RFC 6902 "add" semantics.
- * For objects: create-or-replace the member.
- * For arrays: insert before the given index, or append if "-".
- *
- * A final `"-"` token appends to the array; `"-"` anywhere earlier is rejected
- * unless it names an object member that really is called `-`.
- */
-export function addByPath(
-  obj: Record<string, unknown>,
-  path: string,
-  value: unknown,
-): void {
-  const segments = parseJsonPointer(path);
-
-  if (
-    segments.length === 0 ||
-    segments.includes("__proto__") ||
-    hasNonFinalAppendToken(obj, segments)
-  ) {
-    return;
-  }
-
-  let current: Record<string, unknown> | unknown[] = obj;
-
-  for (let i = 0; i < segments.length - 1; i++) {
-    const segment = segments[i]!;
-    const nextSegment = segments[i + 1];
-    // A missing container is created as an array only when the next token is a
-    // valid array slot: a canonical index, or "-" as the final append token.
-    const nextIsArraySlot =
-      nextSegment !== undefined &&
-      (parseArrayIndex(nextSegment) !== undefined ||
-        (nextSegment === "-" && i + 1 === segments.length - 1));
-
-    if (Array.isArray(current)) {
-      const index = denseIndex(current, segment);
-      if (index === undefined) return;
-      if (current[index] === undefined || !isContainer(current[index])) {
-        current[index] = nextIsArraySlot ? [] : {};
-      }
-      current = current[index] as Record<string, unknown> | unknown[];
-    } else {
-      if (!Object.hasOwn(current, segment) || !isContainer(current[segment])) {
-        current[segment] = nextIsArraySlot ? [] : {};
-      }
-      current = current[segment] as Record<string, unknown> | unknown[];
-    }
-  }
-
-  const lastSegment = segments[segments.length - 1]!;
-  if (Array.isArray(current)) {
-    if (lastSegment === "-") {
-      current.push(value);
-    } else {
-      const index = denseIndex(current, lastSegment);
-      if (index !== undefined) current.splice(index, 0, value);
-    }
-  } else {
-    current[lastSegment] = value;
-  }
-}
-
-/**
- * Remove a value per RFC 6902 "remove" semantics.
- * For objects: delete the property.
- * For arrays: splice out the element at the given index.
- */
-export function removeByPath(obj: Record<string, unknown>, path: string): void {
-  const segments = parseJsonPointer(path);
-
-  if (segments.length === 0 || segments.includes("__proto__")) return;
-
-  let current: Record<string, unknown> | unknown[] = obj;
-
-  for (let i = 0; i < segments.length - 1; i++) {
-    const segment = segments[i]!;
-
-    if (Array.isArray(current)) {
-      const index = parseArrayIndex(segment);
-      if (
-        index === undefined ||
-        current[index] === undefined ||
-        !isContainer(current[index])
-      ) {
-        return; // path does not exist
-      }
-      current = current[index] as Record<string, unknown> | unknown[];
-    } else {
-      if (!Object.hasOwn(current, segment) || !isContainer(current[segment])) {
-        return; // path does not exist
-      }
-      current = current[segment] as Record<string, unknown> | unknown[];
-    }
-  }
-
-  const lastSegment = segments[segments.length - 1]!;
-  if (Array.isArray(current)) {
-    const index = parseArrayIndex(lastSegment);
-    if (index !== undefined && index < current.length) {
-      current.splice(index, 1);
-    }
-  } else {
-    delete current[lastSegment];
-  }
 }
 
 /**

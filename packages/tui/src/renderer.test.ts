@@ -1,7 +1,9 @@
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
+import { defaultTheme } from "tui";
 import { createAgent } from "tui/agent";
 import { createStateStore, type Spec, type UIElement } from "@json-render/core";
+import { resolveStyle } from "./layout";
 import { createTestTui, runTui } from "./renderer";
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 const el = (
@@ -575,6 +577,44 @@ describe("modals", () => {
     confirmTiny.resize(60, 16);
     expect(confirmTiny.focused()).toBe("__confirm_accept__/face");
     confirmTiny.session.dispatch({ type: "confirm.cancel" });
+  });
+  it("marks the open dialog as a trap and clears it when the dialog closes", () => {
+    const tui = createTestTui({
+      columns: 60,
+      rows: 16,
+      spec: {
+        root: "root",
+        state: { open: false },
+        elements: {
+          root: el("Stack", {}, ["bg", "dialog"]),
+          bg: button("Background"),
+          dialog: el(
+            "Dialog",
+            { open: { $bindState: "/open" }, title: "Trap" },
+            ["inside"],
+          ),
+          inside: button("Inside"),
+        },
+      },
+    });
+    expect(tui.tui.frame.trapIds).toHaveLength(0);
+    expect(tui.focused()).toBe("bg/face");
+    tui.session.setValue("/open", true);
+    expect(tui.tui.frame.trapIds).toHaveLength(1);
+    expect(tui.focused()).toBe("inside/face");
+    tui.press("tab");
+    expect(tui.focused()).toBe("inside/face");
+    expect(
+      tui.agent().act({ steps: [{ ref: "bg", action: "activate", args: [] }] })
+        .ok,
+    ).toBe(false);
+    tui.session.setValue("/open", false);
+    expect(tui.tui.frame.trapIds).toHaveLength(0);
+    expect(tui.focused()).toBe("bg/face");
+    expect(
+      tui.agent().act({ steps: [{ ref: "bg", action: "activate", args: [] }] })
+        .ok,
+    ).toBe(true);
   });
   it("restores flow focus and cursor when the host closes a dialog", () => {
     const spec: Spec = {
@@ -1360,6 +1400,63 @@ describe("component sweep", () => {
     expect(malformedScreen).not.toContain("NO_NULL");
     expect(malformedScreen).not.toContain("NO_STATE");
     expect(malformedScreen).not.toContain("NO_REPEAT");
+  });
+});
+describe("agent screens", () => {
+  it("masks a secret control on the agent screen while the app screen keeps it", () => {
+    const tui = createTestTui({
+      columns: 40,
+      rows: 6,
+      spec: {
+        root: "root",
+        elements: {
+          root: el("Stack", {}, ["token"]),
+          token: el("Input", { label: "API token", agent: "secret" }),
+        },
+      },
+    });
+    tui.settle();
+    tui.press("tab");
+    tui.type("sk-live-1234");
+    tui.settle();
+    const appScreen = tui.screen().join("\n");
+    expect(appScreen).toContain("API token");
+    expect(appScreen).toContain("sk-live-1234");
+    const snapshotScreen = createAgent(tui.tui).snapshot().screen.join("\n");
+    expect(snapshotScreen).toContain("API token");
+    expect(snapshotScreen).not.toContain("sk-live-1234");
+    expect(snapshotScreen).toMatch(/#{5,}/);
+  });
+});
+describe("resolveStyle tones", () => {
+  const at = (theme: Record<string, unknown>) =>
+    ({ theme: { ...defaultTheme, ...theme } }) as never;
+  it("resolves a tone the theme names", () => {
+    expect(resolveStyle(at({}), { tone: "primary" })).toEqual(
+      defaultTheme.primary,
+    );
+    expect(resolveStyle(at({}), { tone: "warning" })).toEqual(
+      defaultTheme.warning,
+    );
+    expect(resolveStyle(at({}), { tone: "focusBorder" })).toEqual(
+      defaultTheme.focusBorder,
+    );
+  });
+  it("keeps the base style for a tone the theme does not name", () => {
+    expect(resolveStyle(at({}), { tone: "nope", fg: 3 })).toEqual({ fg: 3 });
+    expect(resolveStyle(at({}), { tone: "constructor", fg: 3 })).toEqual({
+      fg: 3,
+    });
+    expect(resolveStyle(at({}), { tone: "toString", fg: 3 })).toEqual({
+      fg: 3,
+    });
+  });
+  it("ignores an auto surface and keeps a surface style", () => {
+    expect(resolveStyle(at({ surface: "auto" }), { tone: "surface" })).toEqual(
+      {},
+    );
+    const surface = { bg: 4 };
+    expect(resolveStyle(at({ surface }), { tone: "surface" })).toEqual(surface);
   });
 });
 describe("streaming and running", () => {

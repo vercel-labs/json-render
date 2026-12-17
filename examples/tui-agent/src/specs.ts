@@ -1,4 +1,8 @@
-import type { JsonPatch, Spec } from "@json-render/core";
+import {
+  appendPointerSegment,
+  type JsonPatch,
+  type Spec,
+} from "@json-render/core";
 
 export const approvalSpec: Spec = {
   root: "screen",
@@ -342,10 +346,6 @@ export const tableSpec: Spec = {
   },
 };
 
-function escapePointerToken(token: string): string {
-  return token.replace(/~/g, "~0").replace(/\//g, "~1");
-}
-
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -359,7 +359,7 @@ export async function* specToPatchChunks(spec: Spec): AsyncIterable<string> {
       : []),
     ...Object.entries(spec.elements).map(([key, element]) => ({
       op: "add" as const,
-      path: `/elements/${escapePointerToken(key)}`,
+      path: appendPointerSegment("/elements", key),
       value: element,
     })),
   ];

@@ -191,9 +191,9 @@
       "title": "@json-render/chat",
       "metadataTitle": "@json-render/chat API | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/api/chat\")\n\n# @json-render/chat\n",
-      "sourceSha256": "3b8000869145171801530dfdb64f6986aaa9e62b40f113edfd147d5589c0a337",
-      "bodySha256": "6361bd19f7e8b0a10e877a2f0abb8bad009ded1aa6a427da7063b032029f5495",
-      "markdownSha256": "b82937dbcc3dea30428a159f7c89a1a7234d74718145bde522c6cb22c72498d5",
+      "sourceSha256": "0ef3cfbf785b357ebd8373fc945a87b29f6513087d93a8360cc38b6effa39e3d",
+      "bodySha256": "8defa79d965e3da2fedb40800dc6fa0ebd1e829ebc676c5b00e5c24b120fb6d1",
+      "markdownSha256": "267dd8831d7515ec733e3abc9b7276f30fe8587c581384a9a01395d491d46081",
       "headings": [
         {
           "title": "Install",
@@ -739,9 +739,9 @@
       "title": "@json-render/image",
       "metadataTitle": "@json-render/image API | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/api/image\")\n\n# @json-render/image\n",
-      "sourceSha256": "6c8e3c57f75d951f762c55e55871e312e2ac394a546a6232141c26f429e24e1c",
-      "bodySha256": "79efb095b8b23ee35037064aad71fb28c7054dacb322d5d2cd6dd7c46d88d88a",
-      "markdownSha256": "77baf83d93c135ede30fccf7e92d66f6385ea5a6a09aa5ecefc1dc8d7c35cd41",
+      "sourceSha256": "c6fa14f081eefbb4c1891a38bd973298bc4cc7bcee343e8844b8ecb1d5411118",
+      "bodySha256": "06cb5ccbea1e472a31cd0de555f3a5ac834dfc6ce708b872e42c30889a450a40",
+      "markdownSha256": "86effa4ce9f24ca9f7726493a6aa6de7d14462b988b49876f16884fcef0c53ee",
       "headings": [
         {
           "title": "Install",
@@ -955,9 +955,9 @@
       "title": "@json-render/tui",
       "metadataTitle": "@json-render/tui API | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/api/tui\")\n\n# @json-render/tui\n",
-      "sourceSha256": "c583edd01d3594f4f7746abbe4cd30edd87df26e30b7277bd7306a796a76fa68",
-      "bodySha256": "648dfce13a4f95bd0737c9cca585e51f3cd86e76deef8a5c6daea910960a2bb0",
-      "markdownSha256": "b5beb7232e77b579a9a7522ff991fce6af1f1fb949061457b3501f75e3fd2364",
+      "sourceSha256": "11035a876c452ed5e494c37208635a2397937c0cd3fae92ab28119bfa15ce836",
+      "bodySha256": "7564be7a9e2321748af059bd7cff51e5212aef3b532234ef9dc05e6f1b9f2a6a",
+      "markdownSha256": "bb59cb917afacdde4396eafef3e1feaafc8bf25df0e5ac70ca5975839fd546c7",
       "headings": [
         {
           "title": "Installation",

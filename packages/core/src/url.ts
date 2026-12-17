@@ -52,8 +52,10 @@ const NAMED_ENTITIES: Record<string, string> = {
  * an attribute value. Numeric references are accepted with or without a
  * closing semicolon; named references need one. Decoding runs once, as it does
  * in a browser.
+ *
+ * @internal Exported for tests; not part of the package's public API.
  */
-function decodeEntities(value: string): string {
+export function decodeEntities(value: string): string {
   if (!value.includes("&")) return value;
   return value.replace(
     /&(?:#(\d+);?|#[xX]([0-9a-fA-F]+);?|([A-Za-z][A-Za-z0-9]+);)/g,
@@ -71,7 +73,7 @@ function decodeEntities(value: string): string {
         const code = Number.parseInt(hex, 16);
         return code <= 0x10ffff ? String.fromCodePoint(code) : match;
       }
-      return name !== undefined && name in NAMED_ENTITIES
+      return name !== undefined && Object.hasOwn(NAMED_ENTITIES, name)
         ? NAMED_ENTITIES[name]!
         : match;
     },
@@ -131,4 +133,35 @@ export function isSafeUrl(
   options?: UrlSanitizeOptions,
 ): boolean {
   return sanitizeUrl(value, options) !== undefined;
+}
+
+/**
+ * C0 and C1 control characters. Terminals interpret these as escape-sequence
+ * delimiters, bell, or line breaks, so they must not be printed in or written
+ * into a terminal hyperlink.
+ */
+const TERMINAL_CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/g;
+
+/**
+ * Return a URL safe to write to a terminal, or `undefined` when it must not be
+ * written.
+ *
+ * This is {@link sanitizeUrl} followed by removal of the C0 and C1 control
+ * characters a URL cannot legitimately contain. Terminal renderers use it
+ * before printing a URL or putting one in a hyperlink: the URL is untrusted
+ * spec input, and an escape sequence inside it would otherwise reach the
+ * terminal, where it can forge output or hang the link. Everything a URL is
+ * checked for by {@link sanitizeUrl} applies here too.
+ *
+ * An input that is only control characters, or that is otherwise rejected,
+ * returns `undefined`.
+ */
+export function sanitizeTerminalUrl(
+  value: unknown,
+  options?: UrlSanitizeOptions,
+): string | undefined {
+  const safe = sanitizeUrl(value, options);
+  if (safe === undefined) return undefined;
+  const cleaned = safe.replace(TERMINAL_CONTROL_CHARS, "");
+  return cleaned || undefined;
 }

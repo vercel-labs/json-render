@@ -609,9 +609,9 @@ console.log(formatSpecIssues(issues));
 const { spec: fixed, fixes, fixDetails } = autoFixSpec(spec);
 ```
 
-`validateSpec` checks structure beyond the catalog schema: missing or dangling `children` and named `slots` references, malformed `visible` conditions (anything outside the documented forms evaluates to hidden at runtime, so it is rejected with code `invalid_visible`), `repeat` containers with no children (`repeat_without_children`), relative repeat paths outside an enclosing repeat (`repeat_item_outside_scope`), and `repeat.statePath` values that do not reference an array in the spec's own `state` (`repeat_state_mismatch`).
+`validateSpec` checks structure beyond the catalog schema: element fields that belong on the element but appear inside `props` (`visible_in_props`, `on_in_props`, `repeat_in_props`, `watch_in_props`, `children_in_props`, `action_in_props`, `actionParams_in_props`, `state_in_props`), missing or dangling `children` and named `slots` references, malformed `visible` conditions (anything outside the documented forms evaluates to hidden at runtime, so it is rejected with code `invalid_visible`), `repeat` containers with no children (`repeat_without_children`), a `repeat` without a `statePath` that is a string or `{ "$item": "field" }`, such as `repeat: null` (`invalid_repeat`), relative repeat paths outside an enclosing repeat (`repeat_item_outside_scope`), and `repeat.statePath` values that do not reference an array in the spec's own `state` (`repeat_state_mismatch`).
 
-`autoFixSpec` distinguishes lossless fixes (relocating `visible`/`on`/`repeat`/`watch` out of `props`) from lossy ones (pruning `children` or named `slots` references to elements that were never defined). Each entry in `fixDetails` carries `{ message, lossy }`. Callers with a repair loop should apply lossless fixes immediately and prefer re-prompting over lossy fixes, passing `{ lossy: false }` to withhold pruning until retries are exhausted:
+`autoFixSpec` distinguishes lossless fixes (relocating `visible`/`on`/`repeat`/`watch` out of `props` when not already set on the element) from lossy ones (pruning `children` or named `slots` references to elements that were never defined). Each entry in `fixDetails` carries `{ message, lossy }`. Callers with a repair loop should apply lossless fixes immediately and prefer re-prompting over lossy fixes, passing `{ lossy: false }` to withhold pruning until retries are exhausted:
 
 ```typescript
 const lastAttempt = retriesUsed >= maxRetries;
@@ -698,6 +698,8 @@ Watchers only fire on value changes, not on initial render. Multiple action bind
 | `maxLength` | Maximum string length | `{ max: number }` |
 | `min` | Minimum value for numbers and finite decimal strings | `{ min: number }` |
 | `max` | Maximum value for numbers and finite decimal strings | `{ max: number }` |
+| `between` | Inclusive range for numbers and finite decimal strings | `{ min: number, max: number }` |
+| `lengthBetween` | Inclusive range for string length | `{ min: number, max: number }` |
 | `pattern` | Must match regex | `{ pattern: string }` |
 | `matches` | Must equal another field | `{ other: { $state: "/path" } }` |
 | `equalTo` | Alias for matches | `{ other: { $state: "/path" } }` |

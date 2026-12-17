@@ -72,6 +72,33 @@ describe("renderToSvg", () => {
     );
   });
 
+  it.each([0, 3])(
+    "renders %i repeat instances within budget",
+    async (count) => {
+      const spec: Spec = {
+        root: "frame",
+        state: { items: Array(count).fill(null) },
+        elements: {
+          frame: {
+            type: "Frame",
+            props: { width: 400, height: 200 },
+            children: ["box"],
+          },
+          box: {
+            type: "Box",
+            props: { width: 10, height: 10, backgroundColor: "#ff0000" },
+            repeat: { statePath: "/items" },
+            children: [],
+          },
+        },
+      };
+
+      const svg = await renderToSvg(spec, { maxNodes: 2000 });
+      expect(svg).toContain("<svg");
+      expect(svg.match(/fill="#ff0000"/g) ?? []).toHaveLength(count);
+    },
+  );
+
   it("shares one text budget across repeated references", async () => {
     const template = Array.from({ length: 1000 }, () => "${/big}").join(" ");
     const spec: Spec = {
@@ -194,6 +221,91 @@ describe("renderToSvg", () => {
     };
     const svg = await renderToSvg(spec);
     expect(svg).toContain("<svg");
+  });
+
+  it("escapes crafted color values instead of injecting SVG markup", async () => {
+    const elementInjection = 'red"><script>alert(1)</script><rect fill="';
+    const attributeInjection = 'red"/><path data-pwned="true"/><text fill="red';
+
+    const spec: Spec = {
+      root: "frame",
+      elements: {
+        frame: {
+          type: "Frame",
+          props: { width: 400, height: 200, backgroundColor: elementInjection },
+          children: ["box"],
+        },
+        box: {
+          type: "Box",
+          props: {
+            width: 100,
+            height: 50,
+            backgroundColor: attributeInjection,
+            borderRadius: 8,
+          },
+          children: [],
+        },
+      },
+    };
+
+    const svg = await renderToSvg(spec);
+
+    expect(svg).not.toContain("<script");
+    expect(svg).not.toContain('<path data-pwned="true"');
+    expect(svg).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(svg).toContain("&lt;path data-pwned=&quot;true&quot;/&gt;");
+  });
+
+  it("keeps declared Frame size when padding is set", async () => {
+    const width = 400;
+    const height = 200;
+    const padding = 50;
+
+    const spec: Spec = {
+      root: "frame",
+      elements: {
+        frame: {
+          type: "Frame",
+          props: { width, height, padding, backgroundColor: "#ffffff" },
+          children: ["box"],
+        },
+        box: {
+          type: "Box",
+          props: {
+            width: 100,
+            height: 50,
+            padding: 10,
+            backgroundColor: "#ff0000",
+          },
+          children: [],
+        },
+      },
+    };
+
+    const svg = await renderToSvg(spec);
+    const rects = [
+      ...svg.matchAll(
+        /<rect x="([\d.-]+)" y="([\d.-]+)" width="([\d.-]+)" height="([\d.-]+)"/g,
+      ),
+    ].map(([, x, y, w, h]) => ({
+      x: Number(x),
+      y: Number(y),
+      width: Number(w),
+      height: Number(h),
+    }));
+
+    expect(rects).toContainEqual({ x: 0, y: 0, width, height });
+    expect(rects).toContainEqual({
+      x: padding,
+      y: padding,
+      width: 100,
+      height: 50,
+    });
+
+    for (const rect of rects) {
+      expect(rect.x + rect.width).toBeLessThanOrEqual(width);
+      expect(rect.y + rect.height).toBeLessThanOrEqual(height);
+    }
   });
 
   it("renders without standard components when includeStandard is false", async () => {

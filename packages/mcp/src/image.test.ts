@@ -66,9 +66,6 @@ function imageSpec() {
           backgroundColor: "#ffffff",
           padding: 0,
           display: null,
-          flexDirection: null,
-          alignItems: null,
-          justifyContent: null,
         },
         children: ["title"],
       },
@@ -78,12 +75,6 @@ function imageSpec() {
           text: "Hello",
           fontSize: 24,
           color: "#111111",
-          align: null,
-          fontWeight: null,
-          fontStyle: null,
-          lineHeight: null,
-          letterSpacing: null,
-          textDecoration: null,
         },
         children: [],
       },
@@ -161,6 +152,17 @@ describe("@json-render/mcp image tool", () => {
     });
     try {
       const res = await call(imageSpec());
+      expect(res.isError).toBe(false);
+      expect(res.text.trimStart().startsWith("<svg")).toBe(true);
+    } finally {
+      await close();
+    }
+  });
+
+  it("accepts a JSON-stringified spec", async () => {
+    const { call, close } = await connectImage({ format: "svg" });
+    try {
+      const res = await call(JSON.stringify(imageSpec()));
       expect(res.isError).toBe(false);
       expect(res.text.trimStart().startsWith("<svg")).toBe(true);
     } finally {
@@ -272,7 +274,7 @@ describe("@json-render/mcp image tool", () => {
         },
       });
       expect(badType.isError).toBe(true);
-      expect(badType.text.length).toBeGreaterThan(0);
+      expect(badType.text).toContain("expected number");
     } finally {
       await close();
     }

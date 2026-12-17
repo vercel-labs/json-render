@@ -204,6 +204,8 @@ Server messages are escaped before rendering, so they cannot inject links or men
 
 `elicitationToModal` throws `ElicitationError` for a schema a chat form cannot collect: nested objects, arrays, unknown types, reserved property names, invalid ranges, invalid defaults, and bad enum options. `ModalSpecError` and `CardSpecError` still propagate when a platform limit fails.
 
+Form schema validation, including submission validation, allows at most 100 properties, 100 required names, 256 characters per property name, and 100 entries in each `enum`, `oneOf`, or `enumNames` array. Schemas past those limits throw `ElicitationError`, and schema errors are truncated and bounded. Platform modal limits still apply.
+
 ## State and repeat
 
 `toCard` and `toModal` resolve `$state`, `$item`, `$index`, and `$template` expressions against `spec.state`, honor `visible` conditions, and expand `repeat`. A posted message has no inputs, so `$bindState` and `$bindItem` have no effect. Expansion stops at `maxElements` (1000 elements and table rows by default), and a separate work budget bounds child-reference validation and traversal, including duplicate, missing, and hidden references. `toCard` throws `CardSpecError` and `toModal` throws `ModalSpecError` past either budget, even when the spec has few unique elements.

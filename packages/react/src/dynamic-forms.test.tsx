@@ -1,6 +1,12 @@
 import { describe, it, expect, vi } from "vitest";
-import React, { useState, useCallback, useMemo } from "react";
-import { render, act, fireEvent, screen } from "@testing-library/react";
+import React, { useState, useCallback, useMemo, type ReactNode } from "react";
+import {
+  render,
+  renderHook,
+  act,
+  fireEvent,
+  screen,
+} from "@testing-library/react";
 import type { Spec } from "@json-render/core";
 import {
   JSONUIProvider,
@@ -8,7 +14,7 @@ import {
   type ComponentRenderProps,
 } from "./renderer";
 import { useStateStore } from "./contexts/state";
-import { useFieldValidation } from "./contexts/validation";
+import { useFieldValidation, useValidation } from "./contexts/validation";
 import { useBoundProp } from "./hooks";
 
 // =============================================================================
@@ -769,5 +775,43 @@ describe("Select validate-on-change sees the new value, not the stale value", ()
 
     // No validation error should appear
     expect(screen.queryByTestId("select-error-city")).toBeNull();
+  });
+});
+
+describe("validation path resolution via getByPath", () => {
+  const required = { checks: [{ type: "required", message: "Required" }] };
+
+  function validateAt(
+    initialState: Record<string, unknown>,
+    path: string,
+  ): { valid: boolean } {
+    const { result } = renderHook(() => useValidation(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <JSONUIProvider registry={registry} initialState={initialState}>
+          {children}
+        </JSONUIProvider>
+      ),
+    });
+    return result.current.validate(path, required);
+  }
+
+  it("resolves nested and RFC 6901 escaped pointer keys", () => {
+    expect(validateAt({ user: { email: "a@b.c" } }, "/user/email").valid).toBe(
+      true,
+    );
+    expect(validateAt({ fields: { "a/b": "ok" } }, "/fields/a~1b").valid).toBe(
+      true,
+    );
+    expect(validateAt({ fields: { "c~d": "ok" } }, "/fields/c~0d").valid).toBe(
+      true,
+    );
+  });
+
+  it("rejects non-strict array indexes and prototype keys", () => {
+    const items = { items: ["a", "b"] };
+    expect(validateAt(items, "/items/1").valid).toBe(true);
+    expect(validateAt(items, "/items/01").valid).toBe(false);
+    expect(validateAt(items, "/items/1x").valid).toBe(false);
+    expect(validateAt({ a: "x" }, "/__proto__").valid).toBe(false);
   });
 });

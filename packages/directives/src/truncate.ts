@@ -13,40 +13,36 @@ export const truncateDirective = defineDirective({
     const resolved = resolvePropValue(raw.$truncate, ctx);
     const text = resolved != null ? String(resolved) : "";
     const maxLength = raw.length ?? 100;
-    const suffix = raw.suffix ?? "...";
+    const suffix = raw.suffix == null ? "..." : String(raw.suffix);
 
-    // `text.length` counts UTF-16 code units, which bounds the code point
-    // count from above, so text that fits by code units cannot be truncated.
-    if (text.length <= maxLength) return text;
-
-    // Count code points, not code units, so a surrogate pair (emoji, CJK
-    // supplementary characters) is never split. Fractional, negative, NaN,
-    // and infinite limits keep `String#slice` semantics.
     const limit = Math.trunc(maxLength);
-    let keep = limit;
-    if (Number.isNaN(limit)) {
-      keep = 0;
-    } else if (limit < 0) {
-      // Negative limits count back from the end of the text.
-      keep = Math.max(0, codePointCount(text) + limit);
-    }
+    if (Number.isNaN(limit) || limit <= 0) return "";
 
-    let end = 0;
-    for (let count = 0; count < keep && end < text.length; count++) {
-      end += text.codePointAt(end)! > 0xffff ? 2 : 1;
-    }
+    if (text.length <= limit) return text;
+    if (countCodePointsUpTo(text, limit + 1) <= limit) return text;
 
-    // With a negative limit the text is always shortened, so the end-of-text
-    // fast path would drop the suffix (`{ $truncate: "", length: -1 }` must
-    // stay `"..."`, not `""`). NaN keeps its original behavior.
-    if (end === text.length && !(maxLength < 0)) return text;
-    return text.slice(0, end) + suffix;
+    const suffixLength = countCodePointsUpTo(suffix, limit);
+    const keep = limit - suffixLength;
+    if (keep <= 0) return takeCodePoints(suffix, limit);
+
+    return takeCodePoints(text, keep) + suffix;
   },
 });
 
-/** Number of unicode code points in `text`. */
-function codePointCount(text: string): number {
+/** Count unicode code points in `text`, stopping once `max` is reached. */
+function countCodePointsUpTo(text: string, max: number): number {
   let count = 0;
-  for (const _ of text) count++;
+  for (let index = 0; index < text.length && count < max; count++) {
+    index += text.codePointAt(index)! > 0xffff ? 2 : 1;
+  }
   return count;
+}
+
+/** First `count` unicode code points of `text`, never splitting a surrogate pair. */
+function takeCodePoints(text: string, count: number): string {
+  let end = 0;
+  for (let taken = 0; taken < count && end < text.length; taken++) {
+    end += text.codePointAt(end)! > 0xffff ? 2 : 1;
+  }
+  return text.slice(0, end);
 }
