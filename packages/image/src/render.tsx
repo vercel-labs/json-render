@@ -94,16 +94,31 @@ function renderElement(
       return null;
     }
 
-    const items =
-      (getByPath(stateModel, statePath) as unknown[] | undefined) ?? [];
+    const rawItems = getByPath(stateModel, statePath);
+    const items = Array.isArray(rawItems) ? rawItems : [];
 
     const fragments = items.map((item, index) => {
-      const key =
-        repeat.key && typeof item === "object" && item !== null
-          ? String((item as Record<string, unknown>)[repeat.key!] ?? index)
-          : String(index);
-
       takeNode(budget);
+      if (index > 0) {
+        chargeResolvedValue(resolvedProps, textBudget);
+      }
+      let key = String(index);
+      if (
+        repeat.key &&
+        typeof item === "object" &&
+        item !== null &&
+        Object.hasOwn(item, repeat.key)
+      ) {
+        const rawKey = (item as Record<string, unknown>)[repeat.key];
+        if (
+          typeof rawKey === "string" ||
+          typeof rawKey === "number" ||
+          typeof rawKey === "boolean"
+        ) {
+          chargeResolvedValue(rawKey, textBudget);
+          key = String(rawKey);
+        }
+      }
       const childPath = resolveRepeatItemStatePath(statePath, index);
       const children = resolvedElement.children?.map((childKey) =>
         renderElement(

@@ -113,6 +113,8 @@ interface RenderOptions {
   </tbody>
 </table>
 
+Repeat instances consume the same shared text and resolved-entry budgets as other elements. Specs that exceed either budget are rejected before Satori runs; `maxNodes` is an additional limit.
+
 ## Standard Components
 
 ### Root

@@ -739,9 +739,9 @@
       "title": "@json-render/image",
       "metadataTitle": "@json-render/image API | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/api/image\")\n\n# @json-render/image\n",
-      "sourceSha256": "6c8e3c57f75d951f762c55e55871e312e2ac394a546a6232141c26f429e24e1c",
-      "bodySha256": "79efb095b8b23ee35037064aad71fb28c7054dacb322d5d2cd6dd7c46d88d88a",
-      "markdownSha256": "77baf83d93c135ede30fccf7e92d66f6385ea5a6a09aa5ecefc1dc8d7c35cd41",
+      "sourceSha256": "c6fa14f081eefbb4c1891a38bd973298bc4cc7bcee343e8844b8ecb1d5411118",
+      "bodySha256": "06cb5ccbea1e472a31cd0de555f3a5ac834dfc6ce708b872e42c30889a450a40",
+      "markdownSha256": "86effa4ce9f24ca9f7726493a6aa6de7d14462b988b49876f16884fcef0c53ee",
       "headings": [
         {
           "title": "Install",
