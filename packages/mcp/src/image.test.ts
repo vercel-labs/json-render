@@ -416,6 +416,12 @@ describe("@json-render/mcp image tool", () => {
           props: z.object({
             label: z.string().max(4),
             tone: z.string().nullable(),
+            tags: z
+              .record(z.string(), z.object({ note: z.string().nullable() }))
+              .optional(),
+            pair: z
+              .tuple([z.object({ hint: z.string().nullable() })])
+              .optional(),
           }),
           slots: [],
           description: "Short badge",
@@ -434,13 +440,18 @@ describe("@json-render/mcp image tool", () => {
         ...spec,
         elements: {
           ...spec.elements,
-          badge: { ...spec.elements.badge, props: { label: "Safe" } },
+          badge: {
+            ...spec.elements.badge,
+            props: { label: "Safe", tags: { a: {} }, pair: [{}] },
+          },
         },
       });
       expect(valid.isError, valid.text).toBe(false);
       expect(render.mock.calls[0]![0].element.props).toMatchObject({
         label: "Safe",
         tone: null,
+        tags: { a: { note: null } },
+        pair: [{ hint: null }],
       });
 
       const invalid = await call({

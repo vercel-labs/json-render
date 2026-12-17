@@ -219,59 +219,55 @@ export function optionalizeNullableProps(schema: z.ZodType): z.ZodType {
       z.lazy(() => result),
     );
     const def = value.def as unknown as Record<string, unknown>;
-    const type = def.type as string;
-    if (type === "object") {
+    const updates: Record<string, unknown> = {};
+    let changed = false;
+    for (const key of CHILD_FIELDS) {
+      const child = def[key];
+      if (child instanceof z.ZodType && child.def.type !== "never") {
+        const next = transform(child);
+        if (next !== child) {
+          updates[key] = next;
+          changed = true;
+        }
+      }
+    }
+    if (def.shape && typeof def.shape === "object") {
       const shape = def.shape as Record<string, z.ZodType>;
       const nextShape: Record<string, z.ZodType> = {};
-      let changed = false;
+      let shapeChanged = false;
       for (const [key, field] of Object.entries(shape)) {
         const next = optionalizeShapeField(field, transform(field));
         nextShape[key] = next;
-        if (next !== field) changed = true;
+        if (next !== field) shapeChanged = true;
       }
-      const catchall = def.catchall;
-      const nextCatchall =
-        catchall instanceof z.ZodType ? transform(catchall) : catchall;
-      if (nextCatchall !== catchall) changed = true;
-      result = changed
-        ? cloneSchemaWithDef(value, {
-            shape: nextShape,
-            ...(nextCatchall !== catchall ? { catchall: nextCatchall } : {}),
-          })
-        : value;
-    } else if (type === "array") {
-      const element = def.element as z.ZodType;
-      const next = transform(element);
-      result =
-        next === element ? value : cloneSchemaWithDef(value, { element: next });
-    } else if (type === "union") {
-      const options = def.options as z.ZodType[];
-      const nextOptions = options.map(transform);
-      result = nextOptions.every((option, index) => option === options[index])
-        ? value
-        : cloneSchemaWithDef(value, { options: nextOptions });
-    } else if (
-      type === "optional" ||
-      type === "nullable" ||
-      type === "default" ||
-      type === "prefault"
-    ) {
-      const inner = def.innerType as z.ZodType;
-      const next = transform(inner);
-      result =
-        next === inner ? value : cloneSchemaWithDef(value, { innerType: next });
-    } else if (type === "lazy") {
-      const getter = def.getter as () => z.ZodType;
-      result = cloneSchemaWithDef(value, {
-        getter: () => transform(getter()),
-      });
-    } else if (type === "pipe") {
-      const input = def.in as z.ZodType;
-      const next = transform(input);
-      result = next === input ? value : cloneSchemaWithDef(value, { in: next });
-    } else {
-      result = value;
+      if (shapeChanged) {
+        updates.shape = nextShape;
+        changed = true;
+      }
     }
+    for (const key of ["options", "items"]) {
+      if (Array.isArray(def[key])) {
+        const list = def[key] as z.ZodType[];
+        const nextList = list.map(transform);
+        if (nextList.some((item, index) => item !== list[index])) {
+          updates[key] = nextList;
+          changed = true;
+        }
+      }
+    }
+    if (typeof def.getter === "function") {
+      const getter = def.getter as () => z.ZodType;
+      updates.getter = () => transform(getter());
+      changed = true;
+    }
+    if (def.type === "pipe" && def.in instanceof z.ZodType) {
+      const next = transform(def.in);
+      if (next !== def.in) {
+        updates.in = next;
+        changed = true;
+      }
+    }
+    result = changed ? cloneSchemaWithDef(value, updates) : value;
     cache.set(value, result);
     return result;
   };

@@ -114,14 +114,26 @@ async function renderElement(
     for (let index = 0; index < items.length; index++) {
       const item = items[index];
       takeNode(budget);
-      const key =
+      if (index > 0) {
+        chargeResolvedValue(validatedProps, textBudget);
+      }
+      let key = String(index);
+      if (
         repeat.key &&
         typeof item === "object" &&
         item !== null &&
         Object.hasOwn(item, repeat.key)
-          ? String((item as Record<string, unknown>)[repeat.key] ?? index)
-          : String(index);
-
+      ) {
+        const rawKey = (item as Record<string, unknown>)[repeat.key];
+        if (
+          typeof rawKey === "string" ||
+          typeof rawKey === "number" ||
+          typeof rawKey === "boolean"
+        ) {
+          chargeResolvedValue(rawKey, textBudget);
+          key = String(rawKey);
+        }
+      }
       const childPath = resolveRepeatItemStatePath(statePath, index);
       const children: (React.ReactElement | null)[] = [];
       for (const childKey of resolvedElement.children ?? []) {
