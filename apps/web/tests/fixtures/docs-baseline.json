@@ -1771,9 +1771,9 @@
       "title": "@json-render/shadcn",
       "metadataTitle": "@json-render/shadcn API | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/api/shadcn\")\n\n# @json-render/shadcn\n",
-      "sourceSha256": "b4f28702d6f1152f14b9a20d9621e07dab724214880aa5931b8d0a88489bd76b",
-      "bodySha256": "c0e4d1db907d0552d42790f1e6761f15ce47339fb493c67548cac79728ab6dfc",
-      "markdownSha256": "b8fe1897e897bd1278271e29751a80e5bc7912b89334530b2d4eeaf3a8ea39c7",
+      "sourceSha256": "00ace09b023d1fb4c7a37dfcdf75a971d8f035b00d905d4d098ead6400c89f54",
+      "bodySha256": "f69290f4495f173df651e1918135dcdfb8b5c339077e386d59033081f2324821",
+      "markdownSha256": "4a374decde594e56e9a1cdd223b6660e9409f1c773a45e93a2c1f039daff9389",
       "headings": [
         {
           "title": "Installation",
@@ -1831,9 +1831,9 @@
       "title": "@json-render/shadcn-svelte",
       "metadataTitle": "@json-render/shadcn-svelte API | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/api/shadcn-svelte\")\n\n# @json-render/shadcn-svelte\n",
-      "sourceSha256": "80cc6c14712a3ffc685bf383df8a9f8ec4b61e23d89c96ed37ea2ee44fe6c5c7",
-      "bodySha256": "961049524b843bb6f61f447df125cb0cf0b073217e5f4894b3a5c7ad961807df",
-      "markdownSha256": "aef83c6df391670d8cd79eba3ecb0b541ffb9a740e3edfa5964ce156e8dc8578",
+      "sourceSha256": "2fd0803562fe8e992f971a05b5ee6f35cc3626d5cdc7f640c52b94a3be695f8a",
+      "bodySha256": "c7a88e689ecccec569099f6bec8014fabe743d06c11c5ce77ee6882d7fafe05e",
+      "markdownSha256": "8c4fac778567ac6db67fc8cd12e3af1575d77ae97ed7cd4a19f9ea4070b25a31",
       "headings": [
         {
           "title": "Installation",

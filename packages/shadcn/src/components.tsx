@@ -1048,6 +1048,8 @@ export const shadcnComponents = {
     return (
       <a
         href={href ?? "#"}
+        target={props.target ?? undefined}
+        rel={props.target === "_blank" ? "noopener noreferrer" : undefined}
         className="text-primary underline-offset-4 hover:underline text-sm font-medium"
         onClick={(e) => {
           if (href === undefined) e.preventDefault();
