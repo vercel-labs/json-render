@@ -271,7 +271,12 @@ describe("renderToSvg", () => {
         },
         box: {
           type: "Box",
-          props: { width: 100, height: 50, padding: 10, backgroundColor: "#ff0000" },
+          props: {
+            width: 100,
+            height: 50,
+            padding: 10,
+            backgroundColor: "#ff0000",
+          },
           children: [],
         },
       },

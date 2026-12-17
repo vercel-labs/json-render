@@ -357,7 +357,7 @@ Specs can read from `spec.state`. `toCard` and `toModal` resolve `$state`, `$ite
 
 A `Fields`, `Actions`, or `Section` left without children, for example after a `repeat` over an empty array, is omitted, since platforms reject empty groups. A posted message has no inputs, so `$bindState` and `$bindItem` have no effect.
 
-Expansion stops at `maxElements`, which defaults to 1000 elements and table rows, so nested repeats over state cannot grow without bound. Table rows count whether they are literal or resolved from state. `maxElements` must be a positive safe integer, `toCard` throws `CardSpecError` when a spec goes past the budget, and `toPartialCard` keeps what was expanded so far.
+Expansion stops at `maxElements`, which defaults to 1000 elements and table rows, so nested repeats over state cannot grow without bound. Table rows count whether they are literal or resolved from state. A separate work budget bounds child-reference validation and traversal, including duplicate, missing, and hidden references, even when the spec has few unique elements. `maxElements` must be a positive safe integer, `toCard` throws `CardSpecError` and `toModal` throws `ModalSpecError` when a spec goes past either budget, and `toPartialCard` keeps the valid prefix expanded so far.
 
 ## Validation and limits
 

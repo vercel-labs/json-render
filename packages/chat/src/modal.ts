@@ -287,11 +287,15 @@ export function toModal(
     elements,
     missing,
     issues: shapeIssues,
-    overflow,
+    overflowReason,
   } = materialize(spec, maxElements);
-  if (overflow)
+  if (overflowReason === "elements")
     throw new ModalSpecError([
       `the spec expands to more than ${maxElements} elements`,
+    ]);
+  if (overflowReason === "work")
+    throw new ModalSpecError([
+      "the spec expands past the work budget; reduce child references or repeat sizes",
     ]);
   // Structure and props are independent mistakes, so report both at once.
   let issues = [

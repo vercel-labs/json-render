@@ -159,7 +159,12 @@ describe("$format", () => {
           $format: "date",
           value: "2024-01-15T01:00:00Z",
           locale: "en-US",
-          options: { timeZone, year: "numeric", month: "2-digit", day: "2-digit" },
+          options: {
+            timeZone,
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+          },
         },
         ctx,
       );
@@ -181,7 +186,10 @@ describe("$format", () => {
       const ctx = makeCtx();
       const now = new Date("2024-06-15T12:00:00Z").getTime();
       expect(
-        resolvePropValue({ $format: "date", value, style: "relative", now }, ctx),
+        resolvePropValue(
+          { $format: "date", value, style: "relative", now },
+          ctx,
+        ),
       ).toBe(value);
     },
   );

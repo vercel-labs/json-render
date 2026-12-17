@@ -491,6 +491,32 @@ describe("toModal", () => {
     expect(() => toModal(spec)).toThrow(/the Modal needs at least one child/);
   });
 
+  it("rejects large duplicate-reference arrays with only three elements", () => {
+    const spec = {
+      root: "modal",
+      elements: {
+        modal: {
+          type: "Modal",
+          props: { callbackId: "c", title: "Duplicates" },
+          children: Array(10_000).fill("kpis"),
+        },
+        kpis: {
+          type: "Fields",
+          props: {},
+          children: ["field"],
+        },
+        field: {
+          type: "Field",
+          props: { label: "A", value: "b" },
+          children: [],
+        },
+      },
+    } as Spec;
+    expect(() => toModal(spec)).toThrow(
+      /work budget; reduce child references or repeat sizes/,
+    );
+  });
+
   it("stops expanding at the element budget", () => {
     const spec = {
       root: "modal",

@@ -103,9 +103,9 @@ describe("appendPointerSegment", () => {
   it('treats `""` as root and preserves `"/"` as an empty-key segment', () => {
     expect(appendPointerSegment("", "b")).toBe("/b");
     expect(appendPointerSegment("/", "b")).toBe("//b");
-    expect(getByPath({ "": { b: 1 }, b: 9 }, appendPointerSegment("/", "b"))).toBe(
-      1,
-    );
+    expect(
+      getByPath({ "": { b: 1 }, b: 9 }, appendPointerSegment("/", "b")),
+    ).toBe(1);
   });
 
   it("appends a key that is itself empty", () => {

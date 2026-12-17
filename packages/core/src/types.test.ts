@@ -233,9 +233,10 @@ describe("parseRepeatConfig", () => {
       status: "valid",
       statePath: { $item: "subitems" },
     });
-    expect(
-      parseRepeatConfig({ statePath: "/items", key: undefined }),
-    ).toEqual({ status: "valid", statePath: "/items" });
+    expect(parseRepeatConfig({ statePath: "/items", key: undefined })).toEqual({
+      status: "valid",
+      statePath: "/items",
+    });
   });
 
   it("reports every malformed shape as invalid with a reason", () => {

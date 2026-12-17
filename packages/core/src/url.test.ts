@@ -168,9 +168,9 @@ describe("sanitizeTerminalUrl", () => {
   });
 
   it("strips control characters a terminal would interpret", () => {
-    expect(sanitizeTerminalUrl("https://example.com/\u001b]0;pwned\u0007")).toBe(
-      "https://example.com/]0;pwned",
-    );
+    expect(
+      sanitizeTerminalUrl("https://example.com/\u001b]0;pwned\u0007"),
+    ).toBe("https://example.com/]0;pwned");
     expect(sanitizeTerminalUrl("https://example.com/\u009b2J\r\n")).toBe(
       "https://example.com/2J",
     );

@@ -36,7 +36,9 @@ export const formatDirective = defineDirective({
     switch (raw.$format) {
       case "date": {
         const calendar =
-          typeof value === "string" && DATE_ONLY.test(value) ? value : undefined;
+          typeof value === "string" && DATE_ONLY.test(value)
+            ? value
+            : undefined;
         const date = calendar
           ? parseCalendarDate(calendar)
           : value instanceof Date

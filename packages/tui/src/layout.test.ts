@@ -21,9 +21,9 @@ describe("resolveStyle link", () => {
 
   it("drops an unsafe link", () => {
     expect(resolveStyle(frame, { link: "javascript:alert(1)" })).toEqual({});
-    expect(
-      resolveStyle(frame, { link: "data:text/html,<script>" }),
-    ).toEqual({});
+    expect(resolveStyle(frame, { link: "data:text/html,<script>" })).toEqual(
+      {},
+    );
   });
 
   it("leaves no escape characters in a junk link", () => {
