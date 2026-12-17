@@ -139,6 +139,8 @@ describe("DynamicValueSchema", () => {
 
   const invalid: [string, unknown][] = [
     ["undefined", undefined],
+    ["NaN", Number.NaN],
+    ["Infinity", Number.POSITIVE_INFINITY],
     ["a function", () => {}],
     ["a Date instance", new Date()],
     ["a malformed $state", { $state: 123 }],
@@ -148,6 +150,8 @@ describe("DynamicValueSchema", () => {
     ["a malformed $bindItem", { $bindItem: 123 }],
     ["a malformed $template", { $template: 123 }],
     ["a malformed $computed", { $computed: 123 }],
+    ["$computed with non-object args", { $computed: "upper", args: "bad" }],
+    ["$computed with array args", { $computed: "upper", args: [] }],
     ["$state with an extra key", { $state: "/form/text", extra: 1 }],
     ["$state next to $item", { $state: "/form/text", $item: "field" }],
     ["$computed with an extra key", { $computed: "upper", extra: 1 }],
@@ -180,6 +184,45 @@ describe("DynamicValueSchema", () => {
       ActionBindingSchema.safeParse({ action: "setState", params: { value } })
         .success,
     ).toBe(false);
+  });
+
+  it("validates nested plain records with $then, $else, and args keys in linear time", () => {
+    let thenNested: Record<string, unknown> = { ok: true };
+    let argsNested: Record<string, unknown> = { ok: true };
+    for (let i = 0; i < 40; i += 1) {
+      thenNested = { $then: thenNested, $else: "fallback" };
+      argsNested = { args: argsNested };
+    }
+
+    expect(DynamicValueSchema.safeParse(thenNested).success).toBe(true);
+    expect(
+      ActionBindingSchema.safeParse({
+        action: "setState",
+        params: { value: thenNested },
+      }).success,
+    ).toBe(true);
+    expect(DynamicValueSchema.safeParse(argsNested).success).toBe(true);
+  });
+
+  it("bounds nesting depth, cyclic objects, shared DAGs, and node counts", () => {
+    let tooDeep: Record<string, unknown> = { ok: true };
+    for (let i = 0; i < 70; i += 1) {
+      tooDeep = { $then: tooDeep };
+    }
+    expect(DynamicValueSchema.safeParse(tooDeep).success).toBe(false);
+
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+    expect(DynamicValueSchema.safeParse(cyclic).success).toBe(false);
+
+    let dag: Record<string, unknown> = { ok: true };
+    for (let i = 0; i < 30; i += 1) {
+      dag = { left: dag, right: dag };
+    }
+    expect(DynamicValueSchema.safeParse(dag).success).toBe(false);
+
+    const wide = Array.from({ length: 10_001 }, (_, i) => i);
+    expect(DynamicValueSchema.safeParse(wide).success).toBe(false);
   });
 
   it("infers the concrete DynamicValueNode union for parsed values and action params", () => {
