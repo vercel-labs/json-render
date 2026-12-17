@@ -1,4 +1,5 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, expectTypeOf } from "vitest";
+import type { z } from "zod";
 import {
   resolveDynamicValue,
   DynamicValueSchema,
@@ -21,7 +22,12 @@ import {
   createJsonRenderTransform,
   SPEC_DATA_PART_TYPE,
 } from "./types";
-import type { Spec, SpecStreamLine, StreamChunk } from "./types";
+import type {
+  DynamicValueNode,
+  Spec,
+  SpecStreamLine,
+  StreamChunk,
+} from "./types";
 import { ActionBindingSchema } from "./actions";
 import { resolveActionParam, type PropResolutionContext } from "./props";
 
@@ -34,7 +40,10 @@ describe("DynamicValueSchema", () => {
     repeatItem: { field: "b" },
     repeatIndex: 2,
     repeatBasePath: "/todos/2",
-    functions: { upper: (args) => String(args.value).toUpperCase() },
+    functions: {
+      upper: (args) => String(args.value).toUpperCase(),
+      echo: (args) => args.payload,
+    },
   };
 
   const valid: [string, unknown, unknown][] = [
@@ -54,6 +63,14 @@ describe("DynamicValueSchema", () => {
       "HI",
     ],
     [
+      "$computed with plain object arg",
+      {
+        $computed: "echo",
+        args: { payload: { id: { $state: "/form/text" } } },
+      },
+      { id: "hi" },
+    ],
+    [
       "$cond",
       { $cond: { $state: "/form/text", eq: "hi" }, $then: "yes", $else: "no" },
       "yes",
@@ -62,6 +79,15 @@ describe("DynamicValueSchema", () => {
       "$cond with expression branches",
       { $cond: false, $then: 1, $else: { $template: "x" } },
       "x",
+    ],
+    [
+      "$cond with plain object branches",
+      {
+        $cond: true,
+        $then: { id: { $state: "/form/text" } },
+        $else: { id: "none" },
+      },
+      { id: "hi" },
     ],
     ["array of literals", ["a", "b"], ["a", "b"]],
     [
@@ -73,6 +99,29 @@ describe("DynamicValueSchema", () => {
       "nested array",
       [["a"], [{ $template: "x${/form/text}" }]],
       [["a"], ["xhi"]],
+    ],
+    ["empty plain object", {}, {}],
+    ["plain object", { foo: "bar" }, { foo: "bar" }],
+    [
+      "plain object around an expression",
+      { id: { $state: "/form/text" } },
+      { id: "hi" },
+    ],
+    [
+      "nested plain object with arrays and expressions",
+      {
+        user: {
+          name: { $state: "/form/text" },
+          index: { $index: true },
+          tags: ["a", { $template: "x${/form/text}" }],
+        },
+      },
+      { user: { name: "hi", index: 2, tags: ["a", "xhi"] } },
+    ],
+    [
+      "array with plain object members",
+      ["a", { foo: "bar" }, { id: { $state: "/form/text" } }],
+      ["a", { foo: "bar" }, { id: "hi" }],
     ],
   ];
 
@@ -91,19 +140,38 @@ describe("DynamicValueSchema", () => {
   const invalid: [string, unknown][] = [
     ["undefined", undefined],
     ["a function", () => {}],
+    ["a Date instance", new Date()],
     ["a malformed $state", { $state: 123 }],
     ["a malformed $item", { $item: 42 }],
     ["a malformed $index", { $index: false }],
+    ["a malformed $bindState", { $bindState: 123 }],
+    ["a malformed $bindItem", { $bindItem: 123 }],
+    ["a malformed $template", { $template: 123 }],
+    ["a malformed $computed", { $computed: 123 }],
     ["$state with an extra key", { $state: "/form/text", extra: 1 }],
     ["$state next to $item", { $state: "/form/text", $item: "field" }],
-    ["a plain object", { foo: "bar" }],
-    ["a plain object around an expression", { id: { $state: "/form/text" } }],
+    ["$computed with an extra key", { $computed: "upper", extra: 1 }],
     ["$cond without $else", { $cond: true, $then: 1 }],
+    ["$cond with an extra key", { $cond: true, $then: 1, $else: 2, extra: 3 }],
+    [
+      "$cond with a malformed condition",
+      { $cond: { $state: 123 }, $then: 1, $else: 2 },
+    ],
     [
       "$computed with a non-dynamic arg",
       { $computed: "upper", args: { value: () => {} } },
     ],
-    ["an array with a plain object member", ["a", { foo: "bar" }]],
+    [
+      "$computed with a malformed built-in arg",
+      { $computed: "upper", args: { value: { $state: 123 } } },
+    ],
+    ["a plain object containing a malformed built-in", { id: { $state: 123 } }],
+    [
+      "a plain object containing an extra-key built-in",
+      { id: { $state: "/form/text", extra: 1 } },
+    ],
+    ["a plain object containing a non-dynamic value", { id: () => {} }],
+    ["an array containing a malformed built-in", ["a", { $state: 123 }]],
   ];
 
   it.each(invalid)("rejects %s", (_name, value) => {
@@ -112,6 +180,31 @@ describe("DynamicValueSchema", () => {
       ActionBindingSchema.safeParse({ action: "setState", params: { value } })
         .success,
     ).toBe(false);
+  });
+
+  it("infers the concrete DynamicValueNode union for parsed values and action params", () => {
+    expectTypeOf<
+      z.infer<typeof DynamicValueSchema>
+    >().toEqualTypeOf<DynamicValueNode>();
+    expectTypeOf<
+      z.input<typeof DynamicValueSchema>
+    >().toEqualTypeOf<DynamicValueNode>();
+    expectTypeOf<z.infer<typeof ActionBindingSchema>["params"]>().toEqualTypeOf<
+      Record<string, DynamicValueNode> | undefined
+    >();
+
+    const parsedValue: string | number | boolean | null | object =
+      DynamicValueSchema.parse({ id: { $state: "/form/text" } });
+    const parsedAction = ActionBindingSchema.parse({
+      action: "setState",
+      params: { value: { id: { $state: "/form/text" } } },
+    });
+    const parsedParams:
+      | Record<string, string | number | boolean | null | object>
+      | undefined = parsedAction.params;
+
+    expect(parsedValue).toEqual({ id: { $state: "/form/text" } });
+    expect(parsedParams).toEqual({ value: { id: { $state: "/form/text" } } });
   });
 });
 

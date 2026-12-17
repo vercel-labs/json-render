@@ -1,6 +1,7 @@
 // Types
 export type {
   DynamicValue,
+  DynamicValueNode,
   DynamicString,
   DynamicNumber,
   DynamicBoolean,
