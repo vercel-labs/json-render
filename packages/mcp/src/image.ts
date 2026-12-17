@@ -1,10 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/server";
-import {
-  defineCatalog,
-  resolveElementProps,
-  type Catalog,
-  type Spec,
-} from "@json-render/core";
+import { z } from "zod";
+import { defineCatalog, type Catalog, type Spec } from "@json-render/core";
 import { schema as imageSchema } from "@json-render/image/server";
 import { standardComponentDefinitions } from "@json-render/image/catalog";
 import { standardComponents } from "@json-render/image";
@@ -15,6 +11,7 @@ import {
 } from "@json-render/image/render";
 import {
   buildMcpSpecSchema,
+  optionalizeNullableProps,
   type BuiltCatalogSpecSchema,
 } from "./spec-schema.js";
 import { createSpecInputSchema, evaluateSpec } from "./spec-tool.js";
@@ -46,7 +43,7 @@ const compiledCatalogs = new WeakMap<Catalog, BuiltCatalogSpecSchema>();
 function getCompiledCatalog(catalog: Catalog): BuiltCatalogSpecSchema {
   const cached = compiledCatalogs.get(catalog);
   if (cached) return cached;
-  const built = buildMcpSpecSchema(catalog);
+  const built = buildMcpSpecSchema(catalog, { deferTransforms: true });
   compiledCatalogs.set(catalog, built);
   return built;
 }
@@ -82,18 +79,56 @@ function validateRegistry(
   }
 }
 
-function resolveDimensions(
-  spec: Spec,
-  options: McpImageOptions,
-): { width: number; height: number } {
-  const root = spec.elements[spec.root];
-  const props = resolveElementProps(
-    (root?.props as Record<string, unknown> | undefined) ?? {},
-    { stateModel: { ...spec.state } },
-  );
-  return {
-    width: options.width ?? (props.width as number) ?? 1200,
-    height: options.height ?? (props.height as number) ?? 630,
+function buildAllowedRegistry(
+  catalog: Catalog,
+  registry?: McpImageOptions["registry"],
+): NonNullable<RenderOptions["registry"]> {
+  const components =
+    (catalog.data as { components?: Record<string, unknown> } | undefined)
+      ?.components ?? {};
+  const available = {
+    ...standardComponents,
+    ...(registry as NonNullable<RenderOptions["registry"]> | undefined),
+  };
+  const entries: [string, NonNullable<RenderOptions["registry"]>[string]][] =
+    [];
+  for (const name of Object.keys(components)) {
+    if (!Object.hasOwn(available, name)) continue;
+    const Component = available[name];
+    if (Component) entries.push([name, Component]);
+  }
+  return Object.fromEntries(entries);
+}
+
+function buildValidateProps(
+  catalog: Catalog,
+): NonNullable<RenderOptions["validateProps"]> {
+  const components =
+    (
+      catalog.data as
+        | { components?: Record<string, { props?: z.ZodType }> }
+        | undefined
+    )?.components ?? {};
+  const schemas = new Map<string, z.ZodType>();
+  for (const name of Object.keys(components)) {
+    schemas.set(
+      name,
+      optionalizeNullableProps(components[name]?.props ?? z.strictObject({})),
+    );
+  }
+  return async (type, props) => {
+    const schema = schemas.get(type);
+    if (!schema) {
+      throw new Error(`Unknown component type: ${type}`);
+    }
+    const result = await schema.safeParseAsync(props);
+    if (!result.success) {
+      const issues = result.error.issues
+        .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
+        .join("; ");
+      throw new Error(`Invalid resolved props for ${type}: ${issues}`);
+    }
+    return result.data as Record<string, unknown>;
   };
 }
 
@@ -140,6 +175,8 @@ export async function registerJsonRenderImageTool(
     tool,
   } = options;
   validateRegistry(catalog, registry);
+  const allowedRegistry = buildAllowedRegistry(catalog, registry);
+  const validateProps = buildValidateProps(catalog);
   const compiled = getCompiledCatalog(catalog);
   const name = tool?.name ?? "render-image";
   const title = tool?.title ?? "Render Image";
@@ -149,7 +186,7 @@ export async function registerJsonRenderImageTool(
     {
       title,
       description: tool?.description ?? buildDescription(catalog, format),
-      inputSchema: createSpecInputSchema(compiled),
+      inputSchema: createSpecInputSchema(compiled, { preserveSpecProps: true }),
     },
     async (args: { spec?: unknown }) => {
       const outcome = evaluateSpec(compiled, args.spec);
@@ -160,25 +197,22 @@ export async function registerJsonRenderImageTool(
         };
       }
 
-      const spec = outcome.spec as Spec;
-      const dimensions = resolveDimensions(spec, options);
-      const dimensionError = validateDimensions(dimensions);
-      if (dimensionError) {
-        return {
-          isError: true,
-          content: [{ type: "text" as const, text: dimensionError }],
-        };
-      }
-
-      const renderOptions: RenderOptions = {
-        fonts,
-        registry: registry as RenderOptions["registry"],
-        width: dimensions.width,
-        height: dimensions.height,
-        maxNodes: 2000,
-      };
-
       try {
+        const spec = outcome.spec as Spec;
+        const renderOptions: RenderOptions = {
+          fonts,
+          registry: allowedRegistry,
+          includeStandard: false,
+          width,
+          height,
+          maxNodes: 2000,
+          validateProps,
+          validateDimensions: (dimensions) => {
+            const error = validateDimensions(dimensions);
+            if (error) throw new Error(error);
+          },
+        };
+
         if (format === "svg") {
           const svg = await renderToSvg(spec, renderOptions);
           return {

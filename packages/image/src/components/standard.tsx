@@ -174,7 +174,7 @@ function HeadingComponent({
         lineHeight: p.lineHeight ?? 1.2,
       })}
     >
-      {p.text}
+      {typeof p.text === "string" ? p.text : ""}
     </div>
   );
 }
@@ -198,7 +198,7 @@ function TextComponent({
         textDecoration: p.textDecoration,
       })}
     >
-      {p.text}
+      {typeof p.text === "string" ? p.text : ""}
     </div>
   );
 }

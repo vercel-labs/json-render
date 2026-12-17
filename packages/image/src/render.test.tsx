@@ -1,4 +1,6 @@
-import { describe, it, expect } from "vitest";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { describe, it, expect, vi } from "vitest";
 import type { Spec } from "@json-render/core";
 import { renderToSvg, renderToPng } from "./render";
 
@@ -44,6 +46,57 @@ describe("renderToSvg", () => {
     const svg = await renderToSvg(minimalSpec, { width: 800, height: 600 });
     expect(svg).toContain('width="800"');
     expect(svg).toContain('height="600"');
+  });
+
+  it("ignores non-string text values in Text and Heading", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockRejectedValue(new Error("Unexpected image fetch"));
+    try {
+      const injectedImage = {
+        type: "img",
+        props: {
+          src: "http://127.0.0.1:12345/private.png",
+          width: 10,
+          height: 10,
+        },
+      };
+      const spec: Spec = {
+        root: "frame",
+        elements: {
+          frame: {
+            type: "Frame",
+            props: { width: 400, height: 200, backgroundColor: "#ffffff" },
+            children: ["heading", "text"],
+          },
+          heading: {
+            type: "Heading",
+            props: { text: injectedImage },
+            children: [],
+          },
+          text: {
+            type: "Text",
+            props: { text: injectedImage },
+            children: [],
+          },
+        },
+      };
+      const svg = await renderToSvg(spec, {
+        fonts: [
+          {
+            name: "Geist",
+            data: await readFile(
+              path.join(process.cwd(), "apps/web/public/Geist-Regular.ttf"),
+            ),
+            weight: 400,
+          },
+        ],
+      });
+      expect(svg).toContain("<svg");
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
   it("rejects specs that exceed the node budget", async () => {

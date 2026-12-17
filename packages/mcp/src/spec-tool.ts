@@ -842,16 +842,89 @@ function toStandardJsonSchema(
   };
 }
 
+function clonePlainValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(clonePlainValue);
+  if (value === null || typeof value !== "object") return value;
+  const copy: Record<string, unknown> = {};
+  for (const key of Object.keys(value)) {
+    if (key === "__proto__") continue;
+    copy[key] = clonePlainValue((value as Record<string, unknown>)[key]);
+  }
+  return copy;
+}
+
+function preserveRawElementProps(
+  parsedSpec: unknown,
+  rawSpec: unknown,
+): unknown {
+  if (!isObject(parsedSpec) || !isObject(rawSpec)) return parsedSpec;
+  const parsedElements = parsedSpec.elements;
+  const rawElements = rawSpec.elements;
+  if (!isObject(parsedElements) || !isObject(rawElements)) return parsedSpec;
+  const entries: [string, unknown][] = [];
+  let changed = false;
+  for (const [key, element] of Object.entries(parsedElements)) {
+    const rawElement = Object.hasOwn(rawElements, key)
+      ? rawElements[key]
+      : undefined;
+    if (
+      !isObject(element) ||
+      !isObject(rawElement) ||
+      !Object.hasOwn(rawElement, "props")
+    ) {
+      entries.push([key, element]);
+      continue;
+    }
+    entries.push([
+      key,
+      { ...element, props: clonePlainValue(rawElement.props) },
+    ]);
+    changed = true;
+  }
+  return changed
+    ? { ...parsedSpec, elements: Object.fromEntries(entries) }
+    : parsedSpec;
+}
+
 /** Build the `{ spec }` tool input schema, accepting `spec` as an object or JSON string. */
 export function createSpecInputSchema(
   built: BuiltCatalogSpecSchema,
+  options?: { preserveSpecProps?: boolean },
 ): StandardSchemaWithJSON<{ spec: unknown }, { spec: unknown }> {
   const wrapper = z.object({ spec: built.schema });
+  const preserveSpecProps = options?.preserveSpecProps === true;
   if (built.kind !== "flat-tree") {
-    return wrapper as unknown as StandardSchemaWithJSON<
-      { spec: unknown },
-      { spec: unknown }
-    >;
+    if (!preserveSpecProps) {
+      return wrapper as unknown as StandardSchemaWithJSON<
+        { spec: unknown },
+        { spec: unknown }
+      >;
+    }
+    const standard = wrapper as unknown as StandardSchemaWithJSON<{
+      spec: unknown;
+    }>;
+    return {
+      "~standard": {
+        version: 1,
+        vendor: "json-render",
+        jsonSchema: standard["~standard"].jsonSchema,
+        validate: async (value) => {
+          const parsed = await wrapper.safeParseAsync(value);
+          if (!parsed.success) return { issues: parsed.error.issues };
+          const rawSpec =
+            isObject(value) && Object.hasOwn(value, "spec")
+              ? value.spec
+              : undefined;
+          const spec = preserveRawElementProps(parsed.data.spec, rawSpec);
+          return {
+            value:
+              spec === parsed.data.spec
+                ? parsed.data
+                : { ...parsed.data, spec },
+          };
+        },
+      },
+    };
   }
   return {
     "~standard": {
@@ -865,15 +938,27 @@ export function createSpecInputSchema(
             return { issues: [{ path: ["spec"], message: coerced.message }] };
           case "ready": {
             const parsed = await wrapper.safeParseAsync(coerced.args);
-            return parsed.success
-              ? { value: parsed.data }
-              : {
-                  issues: formatZodIssues(
-                    parsed.error.issues,
-                    coerced.args,
-                    built,
-                  ),
-                };
+            if (!parsed.success) {
+              return {
+                issues: formatZodIssues(
+                  parsed.error.issues,
+                  coerced.args,
+                  built,
+                ),
+              };
+            }
+            if (!preserveSpecProps) return { value: parsed.data };
+            const rawSpec =
+              isObject(coerced.args) && Object.hasOwn(coerced.args, "spec")
+                ? coerced.args.spec
+                : undefined;
+            const spec = preserveRawElementProps(parsed.data.spec, rawSpec);
+            return {
+              value:
+                spec === parsed.data.spec
+                  ? parsed.data
+                  : { ...parsed.data, spec },
+            };
           }
         }
       },

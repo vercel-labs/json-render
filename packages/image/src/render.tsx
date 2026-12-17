@@ -27,6 +27,11 @@ export interface RenderOptions {
   height?: number;
   /** Maximum number of rendered elements, including repeat instances. */
   maxNodes?: number;
+  validateProps?: (
+    type: string,
+    props: Record<string, unknown>,
+  ) => Record<string, unknown> | Promise<Record<string, unknown>>;
+  validateDimensions?: (dimensions: { width: number; height: number }) => void;
 }
 
 const noopEmit = () => {};
@@ -44,17 +49,20 @@ function takeNode(budget?: RenderBudget): void {
   budget.remaining -= 1;
 }
 
-function renderElement(
+async function renderElement(
   elementKey: string,
   spec: Spec,
   registry: ComponentRegistry,
   stateModel: Record<string, unknown>,
   textBudget: TextBudget,
+  validateProps: RenderOptions["validateProps"],
   repeatItem?: unknown,
   repeatIndex?: number,
   repeatBasePath?: string,
   budget?: RenderBudget,
-): React.ReactElement | null {
+  captureRootProps?: (props: Record<string, unknown>) => void,
+): Promise<React.ReactElement | null> {
+  if (!Object.hasOwn(spec.elements, elementKey)) return null;
   const element = spec.elements[elementKey];
   if (!element) return null;
   takeNode(budget);
@@ -79,8 +87,13 @@ function renderElement(
     ctx,
   );
   chargeResolvedValue(resolvedProps, textBudget);
-  const resolvedElement: UIElement = { ...element, props: resolvedProps };
+  const validatedProps = validateProps
+    ? await validateProps(element.type, resolvedProps)
+    : resolvedProps;
+  captureRootProps?.(validatedProps);
+  const resolvedElement: UIElement = { ...element, props: validatedProps };
 
+  if (!Object.hasOwn(registry, resolvedElement.type)) return null;
   const Component = registry[resolvedElement.type];
   if (!Component) return null;
 
@@ -96,11 +109,13 @@ function renderElement(
 
     const rawItems = getByPath(stateModel, statePath);
     const items = Array.isArray(rawItems) ? rawItems : [];
+    const fragments: React.ReactElement[] = [];
 
-    const fragments = items.map((item, index) => {
+    for (let index = 0; index < items.length; index++) {
+      const item = items[index];
       takeNode(budget);
       if (index > 0) {
-        chargeResolvedValue(resolvedProps, textBudget);
+        chargeResolvedValue(validatedProps, textBudget);
       }
       let key = String(index);
       if (
@@ -120,54 +135,57 @@ function renderElement(
         }
       }
       const childPath = resolveRepeatItemStatePath(statePath, index);
-      const children = resolvedElement.children?.map((childKey) =>
-        renderElement(
-          childKey,
-          spec,
-          registry,
-          stateModel,
-          textBudget,
-          item,
-          index,
-          childPath,
-          budget,
-        ),
-      );
+      const children: (React.ReactElement | null)[] = [];
+      for (const childKey of resolvedElement.children ?? []) {
+        children.push(
+          await renderElement(
+            childKey,
+            spec,
+            registry,
+            stateModel,
+            textBudget,
+            validateProps,
+            item,
+            index,
+            childPath,
+            budget,
+          ),
+        );
+      }
 
-      return (
+      fragments.push(
         <Component key={key} element={resolvedElement} emit={noopEmit}>
-          {children}
-        </Component>
+          {children.length > 0 ? children : undefined}
+        </Component>,
       );
-    });
+    }
 
     return <>{fragments}</>;
   }
 
-  const children = resolvedElement.children?.map((childKey) =>
-    renderElement(
-      childKey,
-      spec,
-      registry,
-      stateModel,
-      textBudget,
-      repeatItem,
-      repeatIndex,
-      repeatBasePath,
-      budget,
-    ),
-  );
+  const children: (React.ReactElement | null)[] = [];
+  for (const childKey of resolvedElement.children ?? []) {
+    children.push(
+      await renderElement(
+        childKey,
+        spec,
+        registry,
+        stateModel,
+        textBudget,
+        validateProps,
+        repeatItem,
+        repeatIndex,
+        repeatBasePath,
+        budget,
+      ),
+    );
+  }
 
   return (
     <Component key={elementKey} element={resolvedElement} emit={noopEmit}>
-      {children && children.length > 0 ? children : undefined}
+      {children.length > 0 ? children : undefined}
     </Component>
   );
-}
-
-interface ImageDimensions {
-  width: number;
-  height: number;
 }
 
 function resolveState(
@@ -180,34 +198,15 @@ function resolveState(
   };
 }
 
-function getDimensions(
+async function buildTree(
   spec: Spec,
   options: RenderOptions = {},
   state: Record<string, unknown> = resolveState(spec, options),
   textBudget: TextBudget = new TextBudget(),
-): ImageDimensions {
-  if (options.width && options.height) {
-    return { width: options.width, height: options.height };
-  }
-
-  const rootElement = spec.elements[spec.root];
-  const props = resolveElementProps(
-    (rootElement?.props as Record<string, unknown> | undefined) ?? {},
-    { stateModel: state, textBudget },
-  );
-
-  return {
-    width: options.width ?? (props.width as number) ?? 1200,
-    height: options.height ?? (props.height as number) ?? 630,
-  };
-}
-
-function buildTree(
-  spec: Spec,
-  options: RenderOptions = {},
-  state: Record<string, unknown> = resolveState(spec, options),
-  textBudget: TextBudget = new TextBudget(),
-): React.ReactElement {
+): Promise<{
+  tree: React.ReactElement;
+  rootProps?: Record<string, unknown>;
+}> {
   const { registry: customRegistry, includeStandard = true } = options;
 
   const registry: ComponentRegistry = {
@@ -218,19 +217,24 @@ function buildTree(
     options.maxNodes === undefined
       ? undefined
       : { remaining: options.maxNodes, limit: options.maxNodes };
+  let rootProps: Record<string, unknown> | undefined;
 
-  const root = renderElement(
+  const root = await renderElement(
     spec.root,
     spec,
     registry,
     state,
     textBudget,
+    options.validateProps,
     undefined,
     undefined,
     undefined,
     budget,
+    (props) => {
+      rootProps = props;
+    },
   );
-  return root ?? <></>;
+  return { tree: root ?? <></>, rootProps };
 }
 
 /**
@@ -245,8 +249,10 @@ export async function renderToSvg(
 ): Promise<string> {
   const state = resolveState(spec, options);
   const textBudget = new TextBudget({ maxResolvedEntries: 50_000 });
-  const tree = buildTree(spec, options, state, textBudget);
-  const { width, height } = getDimensions(spec, options, state, textBudget);
+  const { tree, rootProps } = await buildTree(spec, options, state, textBudget);
+  const width = options.width ?? (rootProps?.width as number) ?? 1200;
+  const height = options.height ?? (rootProps?.height as number) ?? 630;
+  options.validateDimensions?.({ width, height });
 
   return satori(tree as React.ReactNode, {
     width,
