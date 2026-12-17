@@ -104,15 +104,17 @@ const SingleConditionSchema = z.union([
  *
  * Lazy because `OrCondition` can recursively contain `VisibilityCondition`.
  */
-export const VisibilityConditionSchema: z.ZodType<VisibilityCondition> = z.lazy(
-  () =>
-    z.union([
-      z.boolean(),
-      SingleConditionSchema,
-      z.array(SingleConditionSchema),
-      z.object({ $and: z.array(VisibilityConditionSchema) }),
-      z.object({ $or: z.array(VisibilityConditionSchema) }),
-    ]),
+export const VisibilityConditionSchema: z.ZodType<
+  VisibilityCondition,
+  VisibilityCondition
+> = z.lazy(() =>
+  z.union([
+    z.boolean(),
+    SingleConditionSchema,
+    z.array(SingleConditionSchema),
+    z.object({ $and: z.array(VisibilityConditionSchema) }),
+    z.object({ $or: z.array(VisibilityConditionSchema) }),
+  ]),
 );
 
 /**
@@ -312,16 +314,18 @@ export function splitRepeatVisibility(
   return { container: undefined, itemFilter: condition };
 }
 
-export const VisibilityConditionStrictSchema: z.ZodType<VisibilityCondition> =
-  z.lazy(() =>
-    z.union([
-      z.boolean(),
-      StrictSingleConditionSchema,
-      z.array(StrictSingleConditionSchema),
-      z.strictObject({ $and: z.array(VisibilityConditionStrictSchema) }),
-      z.strictObject({ $or: z.array(VisibilityConditionStrictSchema) }),
-    ]),
-  );
+export const VisibilityConditionStrictSchema: z.ZodType<
+  VisibilityCondition,
+  VisibilityCondition
+> = z.lazy(() =>
+  z.union([
+    z.boolean(),
+    StrictSingleConditionSchema,
+    z.array(StrictSingleConditionSchema),
+    z.strictObject({ $and: z.array(VisibilityConditionStrictSchema) }),
+    z.strictObject({ $or: z.array(VisibilityConditionStrictSchema) }),
+  ]),
+);
 
 // =============================================================================
 // Context
