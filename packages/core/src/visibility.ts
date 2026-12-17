@@ -99,23 +99,19 @@ const SingleConditionSchema = z.union([
   ValueConditionSchema,
 ]);
 
+const MAX_VISIBILITY_DEPTH = 64;
+const MAX_VISIBILITY_NODES = 10_000;
+
 /**
- * Visibility condition schema.
- *
- * Lazy because `OrCondition` can recursively contain `VisibilityCondition`.
+ * Shared traversal budget so parent schemas (such as `DynamicValueSchema`) can
+ * enforce combined depth and node limits across nested `$cond` conditions.
  */
-export const VisibilityConditionSchema: z.ZodType<
-  VisibilityCondition,
-  VisibilityCondition
-> = z.lazy(() =>
-  z.union([
-    z.boolean(),
-    SingleConditionSchema,
-    z.array(SingleConditionSchema),
-    z.object({ $and: z.array(VisibilityConditionSchema) }),
-    z.object({ $or: z.array(VisibilityConditionSchema) }),
-  ]),
-);
+export interface VisibilityValidationBudget {
+  depth: number;
+  maxDepth: number;
+  visited: number;
+  maxNodes: number;
+}
 
 /**
  * Strict variant for spec validation: rejects unknown keys, so malformed
@@ -128,6 +124,200 @@ const StrictSingleConditionSchema = z.union([
   z.strictObject({ $index: z.literal(true), ...comparisonOps }),
   z.strictObject({ $value: valueSource, ...comparisonOps }),
 ]);
+
+/**
+ * Validate a visibility condition iteratively with explicit depth and node
+ * budgets so deeply nested, cyclic, or DAG-shaped `$and`/`$or` trees return a
+ * validation failure instead of overflowing the call stack.
+ */
+export function validateVisibilityCondition(
+  root: unknown,
+  ctx: z.RefinementCtx,
+  strict: boolean,
+  basePath: PropertyKey[] = [],
+  budget?: VisibilityValidationBudget,
+): boolean {
+  const maxDepth = budget?.maxDepth ?? MAX_VISIBILITY_DEPTH;
+  const maxNodes = budget?.maxNodes ?? MAX_VISIBILITY_NODES;
+  const singleSchema = strict
+    ? StrictSingleConditionSchema
+    : SingleConditionSchema;
+  const stack: Array<{
+    value: unknown;
+    depth: number;
+    path: PropertyKey[];
+  }> = [{ value: root, depth: budget?.depth ?? 0, path: basePath }];
+  let visited = budget?.visited ?? 0;
+
+  while (stack.length > 0) {
+    const { value, depth, path } = stack.pop()!;
+
+    if (depth > maxDepth) {
+      ctx.addIssue({
+        code: "custom",
+        path,
+        message: `Visibility condition exceeds maximum nesting depth of ${maxDepth}`,
+      });
+      if (budget) budget.visited = visited;
+      return false;
+    }
+
+    visited += 1;
+    if (visited > maxNodes) {
+      ctx.addIssue({
+        code: "custom",
+        path,
+        message: `Visibility condition exceeds maximum node count of ${maxNodes}`,
+      });
+      if (budget) budget.visited = visited;
+      return false;
+    }
+
+    if (typeof value === "boolean") {
+      continue;
+    }
+
+    if (Array.isArray(value)) {
+      if (value.length > 0 && depth + 1 > maxDepth) {
+        ctx.addIssue({
+          code: "custom",
+          path: [...path, 0],
+          message: `Visibility condition exceeds maximum nesting depth of ${maxDepth}`,
+        });
+        if (budget) budget.visited = visited;
+        return false;
+      }
+      if (visited + stack.length + value.length > maxNodes) {
+        ctx.addIssue({
+          code: "custom",
+          path,
+          message: `Visibility condition exceeds maximum node count of ${maxNodes}`,
+        });
+        if (budget) budget.visited = visited;
+        return false;
+      }
+      for (let i = 0; i < value.length; i += 1) {
+        visited += 1;
+        const res = singleSchema.safeParse(value[i]);
+        if (!res.success) {
+          for (const issue of res.error.issues) {
+            ctx.addIssue({
+              code: "custom",
+              path: [...path, i, ...issue.path],
+              message: issue.message,
+            });
+          }
+          if (budget) budget.visited = visited;
+          return false;
+        }
+      }
+      continue;
+    }
+
+    if (typeof value === "object" && value !== null) {
+      const record = value as Record<string, unknown>;
+      if (strict) {
+        const keys = Object.keys(record);
+        if (keys.length === 1 && (keys[0] === "$and" || keys[0] === "$or")) {
+          const op = keys[0];
+          const list = record[op];
+          if (!Array.isArray(list)) {
+            ctx.addIssue({
+              code: "custom",
+              path: [...path, op],
+              message: `${op} must be an array of visibility conditions`,
+            });
+            if (budget) budget.visited = visited;
+            return false;
+          }
+          if (visited + stack.length + list.length > maxNodes) {
+            ctx.addIssue({
+              code: "custom",
+              path: [...path, op],
+              message: `Visibility condition exceeds maximum node count of ${maxNodes}`,
+            });
+            if (budget) budget.visited = visited;
+            return false;
+          }
+          for (let i = list.length - 1; i >= 0; i -= 1) {
+            stack.push({
+              value: list[i],
+              depth: depth + 1,
+              path: [...path, op, i],
+            });
+          }
+          continue;
+        }
+
+        const res = StrictSingleConditionSchema.safeParse(record);
+        if (!res.success) {
+          for (const issue of res.error.issues) {
+            ctx.addIssue({
+              code: "custom",
+              path: [...path, ...issue.path],
+              message: issue.message,
+            });
+          }
+          if (budget) budget.visited = visited;
+          return false;
+        }
+        continue;
+      }
+
+      if (SingleConditionSchema.safeParse(record).success) {
+        continue;
+      }
+
+      const op =
+        Object.hasOwn(record, "$and") && Array.isArray(record.$and)
+          ? "$and"
+          : Object.hasOwn(record, "$or") && Array.isArray(record.$or)
+            ? "$or"
+            : undefined;
+      if (op !== undefined) {
+        const list = record[op] as unknown[];
+        if (visited + stack.length + list.length > maxNodes) {
+          ctx.addIssue({
+            code: "custom",
+            path: [...path, op],
+            message: `Visibility condition exceeds maximum node count of ${maxNodes}`,
+          });
+          if (budget) budget.visited = visited;
+          return false;
+        }
+        for (let i = list.length - 1; i >= 0; i -= 1) {
+          stack.push({
+            value: list[i],
+            depth: depth + 1,
+            path: [...path, op, i],
+          });
+        }
+        continue;
+      }
+    }
+
+    ctx.addIssue({
+      code: "custom",
+      path,
+      message: "Invalid visibility condition",
+    });
+    if (budget) budget.visited = visited;
+    return false;
+  }
+
+  if (budget) budget.visited = visited;
+  return true;
+}
+
+/**
+ * Visibility condition schema.
+ */
+export const VisibilityConditionSchema: z.ZodType<
+  VisibilityCondition,
+  VisibilityCondition
+> = z.custom<VisibilityCondition>().superRefine((value, ctx) => {
+  validateVisibilityCondition(value, ctx, false);
+});
 
 /** Comparison operator keys whose operand can carry a prop expression. */
 const COMPARISON_OPERAND_KEYS = [
@@ -317,15 +507,9 @@ export function splitRepeatVisibility(
 export const VisibilityConditionStrictSchema: z.ZodType<
   VisibilityCondition,
   VisibilityCondition
-> = z.lazy(() =>
-  z.union([
-    z.boolean(),
-    StrictSingleConditionSchema,
-    z.array(StrictSingleConditionSchema),
-    z.strictObject({ $and: z.array(VisibilityConditionStrictSchema) }),
-    z.strictObject({ $or: z.array(VisibilityConditionStrictSchema) }),
-  ]),
-);
+> = z.custom<VisibilityCondition>().superRefine((value, ctx) => {
+  validateVisibilityCondition(value, ctx, true);
+});
 
 // =============================================================================
 // Context
