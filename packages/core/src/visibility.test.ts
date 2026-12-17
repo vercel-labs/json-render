@@ -1178,4 +1178,27 @@ describe("comparison operand schemas", () => {
       }).success,
     ).toBe(false);
   });
+
+  it("bounds deeply nested, cyclic, and DAG-shaped $and/$or conditions", () => {
+    let deep: unknown = true;
+    for (let i = 0; i < 5_000; i += 1) {
+      deep = { $and: [deep] };
+    }
+    expect(VisibilityConditionSchema.safeParse(deep).success).toBe(false);
+    expect(VisibilityConditionStrictSchema.safeParse(deep).success).toBe(false);
+
+    const cyclic: Record<string, unknown> = {};
+    cyclic.$or = [cyclic];
+    expect(VisibilityConditionSchema.safeParse(cyclic).success).toBe(false);
+    expect(VisibilityConditionStrictSchema.safeParse(cyclic).success).toBe(
+      false,
+    );
+
+    let dag: unknown = true;
+    for (let i = 0; i < 30; i += 1) {
+      dag = { $or: [dag, dag] };
+    }
+    expect(VisibilityConditionSchema.safeParse(dag).success).toBe(false);
+    expect(VisibilityConditionStrictSchema.safeParse(dag).success).toBe(false);
+  });
 });
