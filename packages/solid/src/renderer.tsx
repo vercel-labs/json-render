@@ -11,6 +11,7 @@ import {
   type JSX,
   type Component,
 } from "solid-js";
+import { isServer } from "solid-js/web";
 import type {
   UIElement,
   Spec,
@@ -54,6 +55,7 @@ import { ActionProvider } from "./contexts/actions";
 import { ValidationProvider } from "./contexts/validation";
 import { ConfirmDialog } from "./contexts/actions";
 import { RepeatScopeProvider, useRepeatScope } from "./contexts/repeat-scope";
+import { exceedsServerPropBudget, hasUnsafeSolidProp } from "./safe-props";
 
 /**
  * Props passed to component renderers
@@ -128,6 +130,51 @@ function useDirectives(): DirectiveRegistry | undefined {
   return useContext(DirectivesContext);
 }
 
+interface ServerTraversal {
+  budget: { remaining: number; values: number; chars: number; warned: boolean };
+  depth: number;
+  ancestors: ReadonlySet<string>;
+  key: string;
+}
+
+const MAX_SSR_DEPTH = 64;
+const MAX_SSR_NODES = 10_000;
+const MAX_SSR_VALUES = 100_000;
+const MAX_SSR_CHARS = 1_000_000;
+
+function isServerBudgetExhausted(ssr?: ServerTraversal): boolean {
+  return Boolean(
+    isServer &&
+      ssr &&
+      !(
+        ssr.budget.remaining > 0 &&
+        ssr.budget.values > 0 &&
+        ssr.budget.chars > 0
+      ),
+  );
+}
+
+function warnServerStop(ssr: ServerTraversal): null {
+  if (!ssr.budget.warned) {
+    ssr.budget.warned = true;
+    console.warn(
+      "[json-render] Stopped server rendering after exceeding depth, cycle, or resource budget",
+    );
+  }
+  return null;
+}
+
+function sliceForServer<T>(
+  list: T[],
+  ssr?: ServerTraversal,
+  perItem = 1,
+): T[] {
+  if (!isServer || !ssr) return list;
+  if (perItem <= 0 || isServerBudgetExhausted(ssr)) return [];
+  const limit = Math.ceil(ssr.budget.remaining / perItem);
+  return list.length > limit ? list.slice(0, limit) : list;
+}
+
 interface ElementRendererProps {
   element: UIElement;
   /** Spec key for this element. Used by the devtools picker. */
@@ -136,6 +183,7 @@ interface ElementRendererProps {
   registry: ComponentRegistry;
   loading?: boolean;
   fallback?: ComponentRenderer;
+  ssr?: ServerTraversal;
 }
 
 /**
@@ -153,6 +201,32 @@ function useDevtoolsActive() {
  * Element renderer component.
  */
 function ElementRenderer(props: ElementRendererProps) {
+  const ssr = isServer ? props.ssr : undefined;
+  if (ssr) {
+    if (isServerBudgetExhausted(ssr)) {
+      return warnServerStop(ssr);
+    }
+    ssr.budget.remaining -= 1;
+    if (
+      ssr.depth > MAX_SSR_DEPTH ||
+      ssr.ancestors.has(ssr.key) ||
+      exceedsServerPropBudget(props.element.props, ssr.budget) ||
+      (props.element.visible !== undefined &&
+        exceedsServerPropBudget(props.element.visible, ssr.budget))
+    ) {
+      return warnServerStop(ssr);
+    }
+  }
+
+  const nextSsr = ssr
+    ? {
+        budget: ssr.budget,
+        depth: ssr.depth + 1,
+        ancestors: new Set([...ssr.ancestors, ssr.key]),
+        key: ssr.key,
+      }
+    : undefined;
+
   const repeatScope = useRepeatScope();
   const { ctx } = useVisibility();
   const { execute } = useActions();
@@ -305,6 +379,7 @@ function ElementRenderer(props: ElementRendererProps) {
           emit={emit}
           on={on}
           bindings={elementBindings()}
+          ssr={nextSsr}
         />
       </ErrorBoundary>
     </Show>
@@ -321,6 +396,7 @@ interface ElementRendererContentProps {
   emit: (event: string) => void;
   on: (event: string) => EventHandle;
   bindings?: Record<string, string>;
+  ssr?: ServerTraversal;
 }
 
 /**
@@ -331,6 +407,16 @@ function ElementRendererContent(props: ElementRendererContentProps) {
   // Get the component renderer
   const Comp = () =>
     props.registry[props.resolvedElement.type] ?? props.fallback;
+
+  if (
+    isServer &&
+    hasUnsafeSolidProp(props.resolvedElement.props, props.ssr?.budget)
+  ) {
+    console.warn(
+      `[json-render] Refusing to render unsafe or over-budget props for <${props.resolvedElement.type}> on the server`,
+    );
+    return null;
+  }
 
   return (
     <Show
@@ -353,11 +439,28 @@ function ElementRendererContent(props: ElementRendererContentProps) {
               registry={props.registry}
               loading={props.loading}
               fallback={props.fallback}
+              ssr={props.ssr}
             />
           ) : (
-            <For each={props.resolvedElement.children ?? []}>
+            <For
+              each={sliceForServer(props.resolvedElement.children ?? [], props.ssr)}
+            >
               {(childKey) => {
+                if (isServerBudgetExhausted(props.ssr)) {
+                  return null;
+                }
+                if (typeof childKey !== "string") {
+                  if (isServer && props.ssr) props.ssr.budget.remaining -= 1;
+                  return null;
+                }
                 const childElement = () => props.spec.elements[childKey];
+                if (isServer && props.ssr && !childElement()) {
+                  props.ssr.budget.remaining -= 1;
+                  props.ssr.budget.chars -= childKey.length;
+                  if (isServerBudgetExhausted(props.ssr)) {
+                    return warnServerStop(props.ssr);
+                  }
+                }
                 return (
                   <Show
                     when={childElement()}
@@ -378,6 +481,7 @@ function ElementRendererContent(props: ElementRendererContentProps) {
                         registry={props.registry}
                         loading={props.loading}
                         fallback={props.fallback}
+                        ssr={props.ssr ? { ...props.ssr, key: childKey } : undefined}
                       />
                     )}
                   </Show>
@@ -424,6 +528,7 @@ interface RepeatChildrenProps {
   registry: ComponentRegistry;
   loading?: boolean;
   fallback?: ComponentRenderer;
+  ssr?: ServerTraversal;
 }
 
 function RepeatChildren(props: RepeatChildrenProps) {
@@ -444,14 +549,21 @@ function RepeatChildren(props: RepeatChildrenProps) {
   };
 
   const items = () =>
-    statePath() === undefined
-      ? []
-      : ((getByPath(stateStore.state, statePath()!) as unknown[] | undefined) ??
-        []);
+    sliceForServer(
+      statePath() === undefined
+        ? []
+        : ((getByPath(stateStore.state, statePath()!) as unknown[] | undefined) ??
+          []),
+      props.ssr,
+      (props.element.children ?? []).length,
+    );
 
   return (
     <For each={items()}>
       {(itemValue, index) => {
+        if (isServerBudgetExhausted(props.ssr)) {
+          return null;
+        }
         const key = () => {
           const r = repeat();
           return r.key && typeof itemValue === "object" && itemValue !== null
@@ -465,9 +577,23 @@ function RepeatChildren(props: RepeatChildrenProps) {
             index={index()}
             basePath={resolveRepeatItemStatePath(statePath()!, index())}
           >
-            <For each={props.element.children ?? []}>
+            <For each={sliceForServer(props.element.children ?? [], props.ssr)}>
               {(childKey) => {
+                if (isServerBudgetExhausted(props.ssr)) {
+                  return null;
+                }
+                if (typeof childKey !== "string") {
+                  if (isServer && props.ssr) props.ssr.budget.remaining -= 1;
+                  return null;
+                }
                 const childElement = () => props.spec.elements[childKey];
+                if (isServer && props.ssr && !childElement()) {
+                  props.ssr.budget.remaining -= 1;
+                  props.ssr.budget.chars -= childKey.length;
+                  if (isServerBudgetExhausted(props.ssr)) {
+                    return warnServerStop(props.ssr);
+                  }
+                }
                 return (
                   <Show
                     when={childElement()}
@@ -487,6 +613,7 @@ function RepeatChildren(props: RepeatChildrenProps) {
                         registry={props.registry}
                         loading={props.loading}
                         fallback={props.fallback}
+                        ssr={props.ssr ? { ...props.ssr, key: childKey } : undefined}
                       />
                     )}
                   </Show>
@@ -520,6 +647,21 @@ export function Renderer(props: RendererProps) {
           registry={props.registry}
           loading={props.loading}
           fallback={props.fallback}
+          ssr={
+            isServer
+              ? {
+                  budget: {
+                    remaining: MAX_SSR_NODES,
+                    values: MAX_SSR_VALUES,
+                    chars: MAX_SSR_CHARS,
+                    warned: false,
+                  },
+                  depth: 0,
+                  ancestors: new Set<string>(),
+                  key: props.spec!.root,
+                }
+              : undefined
+          }
         />
       )}
     </Show>
