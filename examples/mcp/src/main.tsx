@@ -134,8 +134,16 @@ function applyHostContext(ctx: {
 }
 
 function McpAppView() {
-  const { spec, loading, connecting, streaming, error, app, connected } =
-    useJsonRenderApp({ name: "json-render", version: "1.0.0" });
+  const {
+    spec,
+    partialSpec,
+    loading,
+    connecting,
+    streaming,
+    error,
+    app,
+    connected,
+  } = useJsonRenderApp({ name: "json-render", version: "1.0.0" });
 
   useEffect(() => {
     if (!app) return;
@@ -157,9 +165,10 @@ function McpAppView() {
     };
   }, [app, connected]);
 
+  const sourceSpec = spec ?? partialSpec;
   const activeSpec = useMemo(
-    () => (spec ? forceFullWidth(spec) : null),
-    [spec],
+    () => (sourceSpec ? forceFullWidth(sourceSpec) : null),
+    [sourceSpec],
   );
   const errorBanner = error ? (
     <div
@@ -198,6 +207,7 @@ function McpAppView() {
       {errorBanner}
       <ErrorBoundary resetKey={activeSpec}>
         <JSONUIProvider
+          key={spec ? "committed" : "preview"}
           registry={registry}
           initialState={activeSpec.state ?? {}}
         >
@@ -205,7 +215,7 @@ function McpAppView() {
             <Renderer
               spec={activeSpec}
               registry={registry}
-              loading={streaming}
+              loading={!spec && streaming}
             />
           </div>
         </JSONUIProvider>
