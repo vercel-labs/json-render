@@ -35,6 +35,23 @@ describe("unknown prop warnings", () => {
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
+  it("scopes warning deduplication per registry when component names collide", () => {
+    const altCatalog = defineCatalog(schema, {
+      components: { Alert: { props: z.object({ heading: z.string().optional(), body: z.string().optional() }), slots: [] } },
+      actions: {},
+    });
+    const { registry: altRegistry } = defineRegistry(altCatalog, {
+      components: { Alert: () => null },
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mount(registry, { sharedBadProp: 1 });
+    mount(altRegistry, { sharedBadProp: 2 });
+    mount(altRegistry, { sharedBadProp: 3 });
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenNthCalledWith(1, '[json-render] Unknown prop "sharedBadProp" on component "Alert". Valid props: title, description, tone');
+    expect(warn).toHaveBeenNthCalledWith(2, '[json-render] Unknown prop "sharedBadProp" on component "Alert". Valid props: heading, body');
+  });
+
   it("does not warn for valid props with dynamic expressions", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const props = {

@@ -91,10 +91,17 @@ export type ComponentRegistry = Record<string, ComponentRenderer<any>>;
 
 const registryMetadata = new WeakMap<
   ComponentRegistry,
-  Record<string, { slots?: string[]; propKeys?: ReadonlySet<string> }>
+  Record<
+    string,
+    {
+      slots?: string[];
+      propKeys?: ReadonlySet<string>;
+      warnedProps?: Set<string>;
+    }
+  >
 >();
 const MAX_WARNED_UNKNOWN_PROPS = 500;
-const warnedUnknownProps = new Set<string>();
+let warnedUnknownPropCount = 0;
 const EMPTY_ELEMENT_PROPS: Record<string, unknown> = {};
 
 function getPropKeys(props: unknown): ReadonlySet<string> | undefined {
@@ -126,25 +133,29 @@ function buildRegistryMetadata(
 function warnUnknownProps(
   elementType: string,
   rawProps: Record<string, unknown>,
-  propKeys: ReadonlySet<string> | undefined,
+  metadata:
+    | { propKeys?: ReadonlySet<string>; warnedProps?: Set<string> }
+    | undefined,
 ): void {
+  const propKeys = metadata?.propKeys;
   if (
     process.env.NODE_ENV === "production" ||
     !propKeys ||
-    warnedUnknownProps.size >= MAX_WARNED_UNKNOWN_PROPS
+    warnedUnknownPropCount >= MAX_WARNED_UNKNOWN_PROPS
   ) {
     return;
   }
+  const warned = (metadata.warnedProps ??= new Set<string>());
   const unknown = Object.keys(rawProps).filter((key) => {
-    const warningKey = `${elementType}\0${key}`;
     if (
       propKeys.has(key) ||
-      warnedUnknownProps.has(warningKey) ||
-      warnedUnknownProps.size >= MAX_WARNED_UNKNOWN_PROPS
+      warned.has(key) ||
+      warnedUnknownPropCount >= MAX_WARNED_UNKNOWN_PROPS
     ) {
       return false;
     }
-    warnedUnknownProps.add(warningKey);
+    warned.add(key);
+    warnedUnknownPropCount += 1;
     return true;
   });
   if (unknown.length === 0) return;
@@ -718,7 +729,7 @@ function ReactiveElementRenderer({
   );
 
   const metadata = registryMetadata.get(registry)?.[element.type];
-  warnUnknownProps(element.type, rawProps, metadata?.propKeys);
+  warnUnknownProps(element.type, rawProps, metadata);
 
   // Resolve dynamic prop expressions ($state, $item, $index, $bindState, $bindItem, $cond/$then/$else)
   const resolvedProps = shareResolvedValue(
