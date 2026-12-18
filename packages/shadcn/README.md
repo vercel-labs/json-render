@@ -127,7 +127,7 @@ const { registry } = defineRegistry(catalog, {
 
 | Component | Description |
 |-----------|-------------|
-| `Card` | Container card with optional title and description |
+| `Card` | Container card with optional title, description, and `gap` (none/sm/md/lg) |
 | `Stack` | Flex container (horizontal/vertical) with gap (none, sm, md, lg, xl), alignment, justify |
 | `Grid` | Grid layout (1-6 columns, collapses to 1 or 2 on small screens) with gap (sm, md, lg, xl) |
 | `Separator` | Visual separator line |

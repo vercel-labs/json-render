@@ -87,3 +87,38 @@ describe("shadcn-svelte Grid and Stack layout", () => {
     }
   });
 });
+
+function cardContentClasses(props: Record<string, unknown>): string[] {
+  const { container } = render(LayoutHarness, {
+    props: { component: "Card", props },
+  });
+  const className =
+    container
+      .querySelector('[data-slot="card-content"]')
+      ?.getAttribute("class") ?? "";
+  cleanup();
+  return className.split(/\s+/).filter(Boolean);
+}
+
+describe("shadcn-svelte Card spacing", () => {
+  const cardProps = {
+    title: "Overview",
+    description: null,
+    maxWidth: null,
+    centered: null,
+  };
+
+  it("accepts specs without gap and maps the content gap", () => {
+    expect(
+      shadcnComponentDefinitions.Card.props.safeParse(cardProps).success,
+    ).toBe(true);
+    expect(cardContentClasses(cardProps)).toContain("gap-3");
+    const none = cardContentClasses({ ...cardProps, gap: "none" });
+    expect(none).toContain("gap-0");
+    expect(none).not.toContain("gap-3");
+    expect(cardContentClasses({ ...cardProps, gap: "sm" })).toContain(
+      "gap-1.5",
+    );
+    expect(cardContentClasses({ ...cardProps, gap: "lg" })).toContain("gap-5");
+  });
+});
