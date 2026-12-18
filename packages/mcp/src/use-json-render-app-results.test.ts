@@ -7,6 +7,7 @@ import { useJsonRenderApp } from "./use-json-render-app";
 
 type AppSession = {
   ontoolresult?: (result: CallToolResult) => void;
+  onerror?: (error: Error) => void;
 };
 
 const { sessions, callServerTool } = vi.hoisted(() => ({
@@ -17,6 +18,7 @@ const { sessions, callServerTool } = vi.hoisted(() => ({
 vi.mock("@modelcontextprotocol/ext-apps", () => ({
   App: class implements AppSession {
     ontoolresult?: AppSession["ontoolresult"];
+    onerror?: AppSession["onerror"];
     connect = async () => {};
     close = async () => {};
     callServerTool = callServerTool;
@@ -158,6 +160,44 @@ describe("MCP tool result formats", () => {
 
     expect(result.current.spec).toEqual(spec);
     expect(result.current.loading).toBe(false);
+  });
+
+  const fire = (result: CallToolResult) =>
+    act(async () => sessions[0]?.ontoolresult?.(result));
+
+  it("surfaces host transport errors and clears them on the next tool result", async () => {
+    const { result } = renderHook(() => useJsonRenderApp());
+    await act(async () =>
+      sessions[0]?.onerror?.(new Error("bad notification")),
+    );
+    expect([
+      result.current.loading,
+      result.current.connected,
+      result.current.error?.message,
+    ]).toEqual([false, true, "bad notification"]);
+    await fire({ content: [], structuredContent: { spec } });
+    expect([result.current.error, result.current.spec]).toEqual([null, spec]);
+    const updated = { ...spec, state: { updated: true } };
+    let resolve: (r: CallToolResult) => void = () => {};
+    let pending = Promise.resolve();
+    callServerTool.mockReturnValue(
+      new Promise<CallToolResult>((r) => (resolve = r)),
+    );
+    await act(async () => {
+      pending = result.current.callServerTool("refresh-dashboard");
+    });
+    await act(async () =>
+      sessions[0]?.onerror?.(new Error("bad notification")),
+    );
+    await act(async () => {
+      resolve({ content: [], structuredContent: { spec: updated } });
+      await pending;
+    });
+    expect([
+      result.current.error,
+      result.current.loading,
+      result.current.spec,
+    ]).toEqual([null, false, updated]);
   });
 
   it("ignores structured data whose elements are not UI components", async () => {
