@@ -47,7 +47,7 @@ export const shadcnComponentDefinitions = {
   Stack: {
     props: z.object({
       direction: z.enum(["horizontal", "vertical"]).nullable(),
-      gap: z.enum(["none", "sm", "md", "lg"]).nullable(),
+      gap: z.enum(["none", "sm", "md", "lg", "xl"]).nullable(),
       align: z.enum(["start", "center", "end", "stretch"]).nullable(),
       justify: z
         .enum(["start", "center", "end", "between", "around"])
@@ -61,7 +61,7 @@ export const shadcnComponentDefinitions = {
   Grid: {
     props: z.object({
       columns: z.number().nullable(),
-      gap: z.enum(["sm", "md", "lg"]).nullable(),
+      gap: z.enum(["sm", "md", "lg", "xl"]).nullable(),
     }),
     slots: ["default"],
     description: "Grid layout (1-6 columns)",
