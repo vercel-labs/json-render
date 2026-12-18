@@ -16,7 +16,10 @@ export default defineConfig({
     }),
     solid({
       // Only transform files in the solid package to avoid interfering with React JSX
-      include: ["packages/solid/**/*.{ts,tsx}"],
+      include: [
+        "packages/solid/**/*.{ts,tsx}",
+        "packages/devtools-solid/**/*.{ts,tsx}",
+      ],
     }),
   ],
   resolve: {

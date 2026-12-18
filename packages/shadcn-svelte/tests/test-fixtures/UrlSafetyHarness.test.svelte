@@ -18,7 +18,14 @@
 </script>
 
 {#if component === "Link"}
-  <LinkComponent props={{ label: "Docs", href: props.href as string }} {on} />
+  <LinkComponent
+    props={{
+      label: "Docs",
+      href: props.href as string,
+      target: props.target as "_self" | "_blank" | null | undefined,
+    }}
+    {on}
+  />
 {:else if component === "Image"}
   <ImageComponent props={{ src: props.src as string, alt: "Example" }} />
 {:else}

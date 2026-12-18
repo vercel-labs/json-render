@@ -88,8 +88,8 @@ const { registry } = defineRegistry(catalog, {
 
 ### Layout
 - **Card** - Container with optional title, description, maxWidth, centered
-- **Stack** - Flex container with direction, gap, align, justify
-- **Grid** - Grid layout with columns (number) and gap
+- **Stack** - Flex container with direction, gap (none, sm, md, lg, xl), align, justify
+- **Grid** - Grid layout with columns (number) and gap (sm, md, lg, xl); collapses to 1 column on mobile and 2 on small screens
 - **Separator** - Visual divider with orientation
 
 ### Navigation
@@ -122,12 +122,12 @@ const { registry } = defineRegistry(catalog, {
 
 ### Input
 - **Button** - Button with label, variant (primary, secondary, danger), disabled
-- **Link** - Anchor link with label and href
+- **Link** - Anchor link with label, href, target (`_self` or `_blank`); `_blank` opens a new tab with `rel="noopener noreferrer"`
 - **Input** - Text input with label, name, type, placeholder, value, checks
 - **Textarea** - Multi-line input with label, name, placeholder, rows, value, checks
 - **Select** - Dropdown select with label, name, options (string[]), value, checks
 - **Checkbox** - Checkbox with label, name, checked, checks, validateOn
-- **Radio** - Radio group with label, name, options (string[]), value, checks, validateOn
+- **Radio** - Radio group with label, name, options (string[]), value, checks, validateOn, direction (vertical|horizontal)
 - **Switch** - Toggle switch with label, name, checked, checks, validateOn
 - **Slider** - Range slider with label, min, max, step, value
 - **Toggle** - Toggle button with label, pressed, variant
