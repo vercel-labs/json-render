@@ -86,6 +86,29 @@ Layout: {
 
 React specs use `children` for the default slot and a `slots` object for the other names.
 
+## Designing Props for Generated Specs
+
+A model writes most specs, so the props schema is also the input check for every component. `catalog.validate()` rejects a spec whose props don't match the schema. Use that to keep generated values inside the range a component can render:
+
+- Set an upper limit on numbers that size or repeat output, such as widths, heights, and item counts. Without one, a malformed spec can ask a renderer for an arbitrarily large layout.
+- Use `z.enum()` when a prop has a fixed set of values, such as a variant or a size. A value outside the list fails validation instead of reaching the component.
+- Restrict the protocol of props that become links or media sources. `z.url()` accepts any scheme by default, including `javascript:`. The component should still pass the value through `sanitizeUrl` before rendering it, as described under [Security](/docs/renderers#security).
+
+```typescript
+Chart: {
+  props: z.object({
+    title: z.string(),
+    type: z.enum(["bar", "line", "area"]),
+    height: z.number().min(100).max(800).nullable(),
+    points: z.array(z.number()).max(500),
+    sourceUrl: z.url({ protocol: /^https?$/ }).nullable(),
+  }),
+  description: "Chart of one numeric series, up to 500 points",
+}
+```
+
+Validate the spec before rendering it, as shown in the [core API reference](/docs/api/core).
+
 ## Generating AI Prompts
 
 Use the `catalog.prompt()` method to generate a system prompt for AI:
