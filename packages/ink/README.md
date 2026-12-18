@@ -5,10 +5,10 @@ Ink terminal renderer for json-render. Turn JSON specs into interactive terminal
 ## Installation
 
 ```bash
-npm install @json-render/ink @json-render/core ink react
+npm install @json-render/ink @json-render/core ink react zod
 ```
 
-Peer dependencies: `ink ^6.0.0` and `react ^19.0.0`.
+Peer dependencies: `ink ^6.0.0`, `react ^19.0.0` and `zod ^4.0.0`.
 
 ## Quick Start
 
