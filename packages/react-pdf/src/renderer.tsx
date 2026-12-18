@@ -34,6 +34,10 @@ import { ActionProvider } from "./contexts/actions";
 import { ValidationProvider } from "./contexts/validation";
 import { standardComponents } from "./components/standard";
 import { RepeatScopeProvider, useRepeatScope } from "./contexts/repeat-scope";
+import {
+  filterRepeatEntries,
+  splitContainerRepeatVisibility,
+} from "./repeat-visibility";
 
 // =============================================================================
 // Types
@@ -140,10 +144,16 @@ const ElementRenderer = React.memo(function ElementRenderer({
     [ctx, repeatScope],
   );
 
+  const repeatVisibility = splitContainerRepeatVisibility(
+    element,
+    repeatScope !== null,
+    ctx.directives,
+  );
+
   const isVisible =
-    element.visible === undefined
+    repeatVisibility.container === undefined
       ? true
-      : evaluateVisibility(element.visible, fullCtx);
+      : evaluateVisibility(repeatVisibility.container, fullCtx);
 
   const onBindings = element.on;
   const emit = useCallback(
@@ -201,6 +211,7 @@ const ElementRenderer = React.memo(function ElementRenderer({
       registry={registry}
       loading={loading}
       fallback={fallback}
+      itemFilter={repeatVisibility.itemFilter}
     />
   ) : (
     resolvedElement.children?.map((childKey) => {
@@ -250,14 +261,17 @@ function RepeatChildren({
   registry,
   loading,
   fallback,
+  itemFilter,
 }: {
   element: UIElement;
   spec: Spec;
   registry: ComponentRegistry;
   loading?: boolean;
   fallback?: ComponentRenderer;
+  itemFilter?: UIElement["visible"];
 }) {
   const { state } = useStateStore();
+  const { ctx } = useVisibility();
   const parentScope = useRepeatScope();
   const repeat = element.repeat!;
   const statePath = resolveRepeatStatePath(
@@ -272,10 +286,11 @@ function RepeatChildren({
   }
 
   const items = (getByPath(state, statePath) as unknown[] | undefined) ?? [];
+  const entries = filterRepeatEntries(items, statePath, itemFilter, ctx);
 
   return (
     <>
-      {items.map((itemValue, index) => {
+      {entries.map(({ item: itemValue, index }) => {
         const key =
           repeat.key && typeof itemValue === "object" && itemValue !== null
             ? String(
