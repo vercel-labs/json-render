@@ -27,16 +27,22 @@ export type {
   // SpecStream types
   SpecStreamLine,
   SpecStreamCompiler,
+  SpecStreamCompilerOptions,
+  StreamLineOutcome,
+  StreamDiagnostic,
   // Mixed stream types (chat + GenUI)
   MixedStreamCallbacks,
   MixedStreamParser,
+  MixedStreamParserOptions,
   // Splitting a complete text into the segments the transform streams
   SpecTextSegment,
   SpecPatchSegment,
   SpecSegment,
   SplitSpecTextResult,
+  SplitSpecTextOptions,
   // AI SDK stream transform
   StreamChunk,
+  JsonRenderTransformOptions,
   SpecDataPart,
 } from "./types";
 
@@ -55,6 +61,7 @@ export {
   findFormValue,
   // SpecStream - streaming format for building specs (RFC 6902)
   parseSpecStreamLine,
+  classifySpecStreamLine,
   applySpecStreamPatch,
   applySpecPatch,
   nestedToFlat,

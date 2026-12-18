@@ -748,10 +748,9 @@ describe("path helpers on untrusted paths", () => {
       from: "/a/0",
       path: "/a/1/1000000000/x",
     });
-    expect((obj.a as unknown[]).length).toBe(2);
-    expect((obj.a as unknown[])[1]).toEqual([]);
+    expect(obj.a).toEqual([0, {}, []]);
     addByPath(obj, "/a/2", "end");
-    expect(obj.a).toEqual([{}, [], "end"]);
+    expect(obj.a).toEqual([0, {}, "end", []]);
   });
 });
 
