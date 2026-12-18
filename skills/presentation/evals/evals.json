@@ -1,0 +1,41 @@
+{
+  "skill_name": "presentation",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Turn this outline into a json-render presentation: Problem, Approach, Results. Each part has a heading and two paragraphs. Viewers should be able to link to a specific slide.",
+      "expected_output": "A Presentation with three Scene children in order, each with a short title and its text as children. Bind scene with { \"$bindState\": \"/scene\" } so the app can read it and sync it with the URL.",
+      "files": [],
+      "expectations": [
+        "Uses Presentation with Scene children in the order given",
+        "Gives each Scene a title and puts the paragraphs inside the scene",
+        "Binds scene with $bindState for linking",
+        "Does not build its own previous and next buttons or keyboard handling"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "I have a SpatialView map with regions intro, team and plan. Make a guided tour where each step moves the map to one region and shows a caption, without the map re-mounting between steps.",
+      "expected_output": "Put the SpatialView in the Presentation's stage slot, with focus bound to state such as /focus. Each Scene sets that state on enter with { \"on\": { \"enter\": { \"action\": \"setState\", \"params\": { \"statePath\": \"/focus\", \"value\": \"team\" } } } }, and the scenes show as captions over the map.",
+      "files": [],
+      "expectations": [
+        "Places the SpatialView in slots.stage of the Presentation, not inside each scene",
+        "Binds the SpatialView focus to a state path",
+        "Uses on.enter with the setState action on each Scene to move the focus",
+        "Does not add a custom action or new component for the tour"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "How do I add @json-render/presentation to an existing json-render React app?",
+      "expected_output": "npm install @json-render/presentation, then spread presentationComponentDefinitions from @json-render/presentation/catalog into the catalog and presentationComponents from @json-render/presentation into the registry.",
+      "files": [],
+      "expectations": [
+        "Installs @json-render/presentation",
+        "Imports presentationComponentDefinitions from the /catalog entry point",
+        "Imports presentationComponents from the package root for the registry",
+        "Merges them with the existing components instead of replacing them"
+      ]
+    }
+  ]
+}

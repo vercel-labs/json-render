@@ -1,0 +1,104 @@
+---
+title: "@json-render/presentation"
+---
+
+Presentations for json-render. `Presentation` shows `Scene` children one at a time in their order, with previous and next, an overview of all scenes, full screen and keyboard navigation.
+
+## Installation
+
+```bash
+npm install @json-render/presentation @json-render/core @json-render/react zod
+```
+
+## Entry Points
+
+<table>
+<thead>
+<tr>
+<th>Entry Point</th>
+<th>Exports</th>
+<th>Use For</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>@json-render/presentation</code></td>
+<td><code>Presentation</code>, <code>Scene</code>, <code>presentationComponents</code></td>
+<td>React implementations for your registry</td>
+</tr>
+<tr>
+<td><code>@json-render/presentation/catalog</code></td>
+<td><code>presentationComponentDefinitions</code></td>
+<td>Catalog definitions, with no React dependency</td>
+</tr>
+</tbody>
+</table>
+
+## Components
+
+### Presentation
+
+<table>
+<thead>
+<tr>
+<th>Prop</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>scene</code></td>
+<td><code>string | null</code></td>
+<td>Element key of the current scene. Defaults to the first. Bind with <code>{'{ "$bindState": "/scene" }'}</code>.</td>
+</tr>
+<tr>
+<td><code>label</code></td>
+<td><code>string | null</code></td>
+<td>Accessible name of the presentation.</td>
+</tr>
+<tr>
+<td><code>height</code></td>
+<td><code>number | null</code></td>
+<td>Height in pixels, 200 to 4000. Full screen uses the whole screen.</td>
+</tr>
+<tr>
+<td><code>controls</code></td>
+<td><code>boolean | null</code></td>
+<td>Shows previous, next, the scene count, the overview and full screen. Defaults to true.</td>
+</tr>
+<tr>
+<td><code>transitionMs</code></td>
+<td><code>number | null</code></td>
+<td>Fade between scenes, up to 2000. Defaults to 200. Skipped when the user prefers reduced motion.</td>
+</tr>
+</tbody>
+</table>
+
+Slots: <code>children</code> are the scenes; <code>stage</code> holds content that stays across scenes, with each scene shown as a caption over it. Emits <code>change</code> when the scene changes. Keyboard: Right arrow, Space and Page Down go forward, Left arrow and Page Up go back, Home and End jump to the ends, and O opens the overview.
+
+### Scene
+
+<table>
+<thead>
+<tr>
+<th>Prop</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>title</code></td>
+<td><code>string</code></td>
+<td>Names the scene in the overview, and is announced when the scene opens.</td>
+</tr>
+<tr>
+<td><code>summary</code></td>
+<td><code>string | null</code></td>
+<td>A line under the title.</td>
+</tr>
+</tbody>
+</table>
+
+Emits <code>enter</code> when the scene becomes current. Bind <code>on.enter</code> to <code>setState</code> to drive other components, such as the focus of a <code>SpatialView</code> on the stage.
