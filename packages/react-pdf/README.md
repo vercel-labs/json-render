@@ -148,11 +148,16 @@ stream.pipe(res);
 await renderToFile(spec, "./output.pdf");
 ```
 
-All render functions accept an optional second argument with:
+`renderToBuffer(spec, options?)` and `renderToStream(spec, options?)` accept options as their second argument, and `renderToFile(spec, filePath, options?)` accepts options as its third argument:
 
 - `registry` - Custom component registry (merged with standard components)
+- `includeStandard` - Include built-in standard PDF components (default `true`)
 - `state` - Initial state for `$state` / `$cond` dynamic prop resolution
-- `handlers` - Action handlers
+- `functions` - Named functions for `$computed` expressions
+- `directives` - Custom directives for user-defined `$`-prefixed values
+
+`JSONUIProvider` and `createRenderer` outputs also accept `functions` and
+`directives`, including inside repeat visibility filters.
 
 Nested lists can set `repeat.statePath` to `{ "$item": "field" }` to iterate an array on the enclosing repeat item.
 

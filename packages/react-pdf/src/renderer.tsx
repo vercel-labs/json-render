@@ -6,6 +6,8 @@ import React, {
   useMemo,
 } from "react";
 import type {
+  ComputedFunction,
+  DirectiveDefinition,
   UIElement,
   Spec,
   ActionBinding,
@@ -390,6 +392,10 @@ export interface JSONUIProviderProps {
     (value: unknown, args?: Record<string, unknown>) => boolean
   >;
   onStateChange?: (changes: Array<{ path: string; value: unknown }>) => void;
+  /** Named functions for `$computed` expressions. */
+  functions?: Record<string, ComputedFunction>;
+  /** Custom directives for user-defined `$`-prefixed values. */
+  directives?: DirectiveDefinition[];
   children: ReactNode;
 }
 
@@ -400,6 +406,8 @@ export function JSONUIProvider({
   navigate,
   validationFunctions,
   onStateChange,
+  functions,
+  directives,
   children,
 }: JSONUIProviderProps) {
   return (
@@ -408,7 +416,7 @@ export function JSONUIProvider({
       initialState={initialState}
       onStateChange={onStateChange}
     >
-      <VisibilityProvider>
+      <VisibilityProvider functions={functions} directives={directives}>
         <ActionProvider handlers={handlers} navigate={navigate}>
           <ValidationProvider customFunctions={validationFunctions}>
             {children}
@@ -475,6 +483,10 @@ export interface CreateRendererProps {
   state?: Record<string, unknown>;
   onAction?: (actionName: string, params?: Record<string, unknown>) => void;
   onStateChange?: (changes: Array<{ path: string; value: unknown }>) => void;
+  /** Named functions for `$computed` expressions. */
+  functions?: Record<string, ComputedFunction>;
+  /** Custom directives for user-defined `$`-prefixed values. */
+  directives?: DirectiveDefinition[];
   loading?: boolean;
   fallback?: ComponentRenderer;
 }
@@ -507,6 +519,8 @@ export function createRenderer<
     state,
     onAction,
     onStateChange,
+    functions,
+    directives,
     loading,
     fallback,
   }: CreateRendererProps) {
@@ -532,7 +546,7 @@ export function createRenderer<
         initialState={state}
         onStateChange={onStateChange}
       >
-        <VisibilityProvider>
+        <VisibilityProvider functions={functions} directives={directives}>
           <ActionProvider handlers={actionHandlers}>
             <ValidationProvider>
               <Renderer

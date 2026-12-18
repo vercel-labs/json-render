@@ -5,7 +5,10 @@ import React, {
   type ReactNode,
 } from "react";
 import {
+  createDirectiveRegistry,
   evaluateVisibility,
+  type ComputedFunction,
+  type DirectiveDefinition,
   type VisibilityCondition,
   type VisibilityContext as CoreVisibilityContext,
 } from "@json-render/core";
@@ -19,15 +22,28 @@ export interface VisibilityContextValue {
 const VisibilityContext = createContext<VisibilityContextValue | null>(null);
 
 export interface VisibilityProviderProps {
+  /** Named functions for `$computed` expressions. */
+  functions?: Record<string, ComputedFunction>;
+  /** Custom directives for user-defined `$`-prefixed values. */
+  directives?: DirectiveDefinition[];
   children: ReactNode;
 }
 
-export function VisibilityProvider({ children }: VisibilityProviderProps) {
+export function VisibilityProvider({
+  functions,
+  directives,
+  children,
+}: VisibilityProviderProps) {
   const { state } = useStateStore();
 
+  const directiveRegistry = useMemo(
+    () => (directives ? createDirectiveRegistry(directives) : undefined),
+    [directives],
+  );
+
   const ctx: CoreVisibilityContext = useMemo(
-    () => ({ stateModel: state }),
-    [state],
+    () => ({ stateModel: state, functions, directives: directiveRegistry }),
+    [state, functions, directiveRegistry],
   );
 
   const isVisible = useMemo(
