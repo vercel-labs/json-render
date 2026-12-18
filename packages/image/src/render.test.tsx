@@ -1,8 +1,10 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import React from "react";
+import satori from "satori";
 import { describe, it, expect, vi } from "vitest";
 import type { Spec } from "@json-render/core";
-import { renderToSvg, renderToPng } from "./render";
+import { renderToSvg, renderToPng, buildTree } from "./render";
 
 const minimalSpec: Spec = {
   root: "frame",
@@ -46,6 +48,110 @@ describe("renderToSvg", () => {
     const svg = await renderToSvg(minimalSpec, { width: 800, height: 600 });
     expect(svg).toContain('width="800"');
     expect(svg).toContain('height="600"');
+  });
+
+  it("forwards extra satori options", async () => {
+    const textSpec: Spec = {
+      root: "frame",
+      elements: {
+        frame: {
+          type: "Frame",
+          props: { width: 400, height: 200, backgroundColor: "#ffffff" },
+          children: ["text"],
+        },
+        text: {
+          type: "Text",
+          props: { text: "Hello", color: "#000000" },
+          children: [],
+        },
+      },
+    };
+    const fonts = [
+      {
+        name: "Geist",
+        data: await readFile(
+          path.join(process.cwd(), "apps/web/public/Geist-Regular.ttf"),
+        ),
+        weight: 400 as const,
+      },
+    ];
+
+    const svg = await renderToSvg(textSpec, {
+      fonts,
+      satori: { embedFont: false },
+    });
+
+    expect(svg).toContain("<text");
+    expect(svg).not.toContain("<path");
+  });
+
+  it("ignores runtime satori width, height, and fonts overrides", async () => {
+    const validateDimensions = vi.fn();
+    const textSpec: Spec = {
+      root: "frame",
+      elements: {
+        frame: {
+          type: "Frame",
+          props: { width: 400, height: 200, backgroundColor: "#ffffff" },
+          children: ["text"],
+        },
+        text: {
+          type: "Text",
+          props: { text: "Hello", color: "#000000" },
+          children: [],
+        },
+      },
+    };
+    const fonts = [
+      {
+        name: "Geist",
+        data: await readFile(
+          path.join(process.cwd(), "apps/web/public/Geist-Regular.ttf"),
+        ),
+        weight: 400 as const,
+      },
+    ];
+
+    const svg = await renderToSvg(textSpec, {
+      width: 500,
+      height: 300,
+      validateDimensions,
+      fonts,
+      satori: {
+        width: 9999,
+        height: 9999,
+        fonts: [],
+      } as any,
+    });
+
+    expect(validateDimensions).toHaveBeenCalledWith({
+      width: 500,
+      height: 300,
+    });
+    expect(svg).toContain('width="500"');
+    expect(svg).toContain('height="300"');
+    expect(svg).not.toContain('width="9999"');
+    expect(svg).not.toContain('height="9999"');
+    expect(svg).toContain("<path");
+  });
+
+  it("validates dimensions before satori runs", async () => {
+    const validateDimensions = vi.fn(() => {
+      throw new Error("invalid dimensions");
+    });
+
+    await expect(
+      renderToSvg(minimalSpec, {
+        width: 500,
+        height: 300,
+        validateDimensions,
+        satori: { width: 9999, height: 9999 } as any,
+      }),
+    ).rejects.toThrow("invalid dimensions");
+    expect(validateDimensions).toHaveBeenCalledWith({
+      width: 500,
+      height: 300,
+    });
   });
 
   it("ignores non-string text values in Text and Heading", async () => {
@@ -373,6 +479,35 @@ describe("renderToSvg", () => {
       },
     };
     const svg = await renderToSvg(spec, { includeStandard: false });
+    expect(svg).toContain("<svg");
+  });
+});
+
+describe("buildTree", () => {
+  it("builds a tree and root props", async () => {
+    const { tree, rootProps } = await buildTree(minimalSpec);
+
+    expect(React.isValidElement(tree)).toBe(true);
+    expect(rootProps).toMatchObject({
+      width: 400,
+      height: 200,
+      backgroundColor: "#ffffff",
+    });
+  });
+
+  it.each([Number.NaN, -1, 1.5])(
+    "rejects invalid maxNodes %s",
+    async (maxNodes) => {
+      await expect(buildTree(minimalSpec, { maxNodes })).rejects.toThrow(
+        `maxNodes must be a non-negative integer. Got ${String(maxNodes)}.`,
+      );
+    },
+  );
+
+  it("produces a tree that satori can render directly", async () => {
+    const { tree } = await buildTree(minimalSpec);
+    const svg = await satori(tree, { width: 400, height: 200, fonts: [] });
+
     expect(svg).toContain("<svg");
   });
 });

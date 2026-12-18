@@ -16,6 +16,22 @@ import type { ComponentRegistry } from "./types";
 
 export { standardComponents };
 
+/**
+ * Extra options forwarded to Satori, such as `embedFont` or
+ * `loadAdditionalAsset`. `width`, `height`, and `fonts` come from the
+ * top-level `RenderOptions`.
+ */
+export type SatoriExtraOptions = Omit<
+  SatoriOptions,
+  "width" | "height" | "fonts"
+>;
+
+/** Result of building a spec's React element tree. */
+export interface BuildTreeResult {
+  tree: React.ReactElement;
+  rootProps?: Record<string, unknown>;
+}
+
 export interface RenderOptions {
   registry?: ComponentRegistry;
   includeStandard?: boolean;
@@ -32,9 +48,11 @@ export interface RenderOptions {
     props: Record<string, unknown>,
   ) => Record<string, unknown> | Promise<Record<string, unknown>>;
   validateDimensions?: (dimensions: { width: number; height: number }) => void;
+  satori?: SatoriExtraOptions;
 }
 
 const noopEmit = () => {};
+const DEFAULT_MAX_RESOLVED_ENTRIES = 50_000;
 
 interface RenderBudget {
   remaining: number;
@@ -198,16 +216,27 @@ function resolveState(
   };
 }
 
-async function buildTree(
+/**
+ * Build the React element tree for a spec without rendering it through Satori.
+ */
+export async function buildTree(
   spec: Spec,
   options: RenderOptions = {},
-  state: Record<string, unknown> = resolveState(spec, options),
-  textBudget: TextBudget = new TextBudget(),
-): Promise<{
-  tree: React.ReactElement;
-  rootProps?: Record<string, unknown>;
-}> {
+): Promise<BuildTreeResult> {
+  if (
+    options.maxNodes !== undefined &&
+    (!Number.isInteger(options.maxNodes) || options.maxNodes < 0)
+  ) {
+    throw new Error(
+      `maxNodes must be a non-negative integer. Got ${String(options.maxNodes)}.`,
+    );
+  }
+
   const { registry: customRegistry, includeStandard = true } = options;
+  const state = resolveState(spec, options);
+  const textBudget = new TextBudget({
+    maxResolvedEntries: DEFAULT_MAX_RESOLVED_ENTRIES,
+  });
 
   const registry: ComponentRegistry = {
     ...(includeStandard ? standardComponents : {}),
@@ -247,14 +276,13 @@ export async function renderToSvg(
   spec: Spec,
   options: RenderOptions = {},
 ): Promise<string> {
-  const state = resolveState(spec, options);
-  const textBudget = new TextBudget({ maxResolvedEntries: 50_000 });
-  const { tree, rootProps } = await buildTree(spec, options, state, textBudget);
+  const { tree, rootProps } = await buildTree(spec, options);
   const width = options.width ?? (rootProps?.width as number) ?? 1200;
   const height = options.height ?? (rootProps?.height as number) ?? 630;
   options.validateDimensions?.({ width, height });
 
   return satori(tree as React.ReactNode, {
+    ...options.satori,
     width,
     height,
     fonts: options.fonts ?? [],

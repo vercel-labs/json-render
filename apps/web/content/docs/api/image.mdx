@@ -55,6 +55,7 @@ interface RenderOptions {
   width?: number;
   height?: number;
   maxNodes?: number;
+  satori?: SatoriExtraOptions;
 }
 ```
 
@@ -110,10 +111,28 @@ interface RenderOptions {
       <td>unlimited</td>
       <td>Maximum rendered elements, including repeat instances</td>
     </tr>
+    <tr>
+      <td><code>satori</code></td>
+      <td><code>SatoriExtraOptions</code></td>
+      <td><code>{"{}"}</code></td>
+      <td>Extra trusted Satori options such as <code>embedFont</code> or <code>loadAdditionalAsset</code>. <code>width</code>, <code>height</code>, and <code>fonts</code> come from the top-level options; keep <code>embedFont</code> enabled for PNG output</td>
+    </tr>
   </tbody>
 </table>
 
 Repeat instances consume the same shared text and resolved-entry budgets as other elements. Specs that exceed either budget are rejected before Satori runs; `maxNodes` is an additional limit.
+
+### buildTree
+
+Build the React element tree for a spec without rendering it through Satori. It returns `{ tree, rootProps }` and applies the same state resolution, node limit, and text budget checks as `renderToSvg` (validate `width` and `height` yourself before calling Satori).
+
+```typescript
+import satori from 'satori';
+import { buildTree } from '@json-render/image/render';
+
+const { tree, rootProps } = await buildTree(spec, { state });
+const svg = await satori(tree, { width: 1200, height: 630, fonts });
+```
 
 ## Standard Components
 
