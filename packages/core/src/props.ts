@@ -327,10 +327,12 @@ export function resolvePropValue(
 
   // $computed: call a registered function with resolved args
   if (isComputedExpression(value)) {
+    const rawFn = ctx.functions?.[value.$computed];
     const fn =
+      typeof rawFn === "function" &&
       ctx.functions &&
       Object.prototype.hasOwnProperty.call(ctx.functions, value.$computed)
-        ? ctx.functions[value.$computed]
+        ? rawFn
         : undefined;
     if (!fn) {
       warnPropOnce("Unknown $computed function: ", value.$computed);

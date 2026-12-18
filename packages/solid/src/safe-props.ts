@@ -48,6 +48,7 @@ function walkServerProp(
   budget?: ServerValueBudget,
   baseLen = 0,
   baseSegs = 0,
+  skipRootRaw = false,
 ): boolean {
   if (depth > MAX_PROP_DEPTH || (budget && --budget.values < 0)) return true;
   if (typeof value === "string") return Boolean(budget && (budget.chars -= value.length) < 0);
@@ -59,7 +60,7 @@ function walkServerProp(
     if (Array.isArray(value)) {
       return value.some((item) => walkServerProp(item, ancestors, depth + 1, checkUnsafe, budget, baseLen, baseSegs));
     }
-    if (checkUnsafe && "t" in value) {
+    if (checkUnsafe && (!skipRootRaw || depth > 0) && "t" in value) {
       const raw = (value as { t: unknown }).t;
       if (typeof raw === "string" && budget && (budget.chars -= raw.length) < 0) return true;
       const safe = raw == null || typeof raw === "boolean" || typeof raw === "number" || (typeof raw === "string" && !UNSAFE_SOLID_HTML.test(raw));
@@ -85,8 +86,8 @@ function walkServerProp(
 }
 
 /** True when a value contains functions, unsafe Solid SSR raw nodes, or exceeds depth/resource budgets. */
-export const hasUnsafeSolidProp = (value: unknown, budget?: ServerValueBudget): boolean =>
-  walkServerProp(value, new Set(), 0, true, budget);
+export const hasUnsafeSolidProp = (value: unknown, budget?: ServerValueBudget, skipRootRaw = false): boolean =>
+  walkServerProp(value, new Set(), 0, true, budget, 0, 0, skipRootRaw);
 
 /** True when a prop graph exceeds depth, pointer-path, or shared SSR resource budgets. */
 export function exceedsServerPropBudget(value: unknown, budget: ServerValueBudget, basePath = ""): boolean {
