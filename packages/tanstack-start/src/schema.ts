@@ -1,4 +1,8 @@
-import { defineSchema, type PromptContext } from "@json-render/core";
+import {
+  defineSchema,
+  type InferSpec,
+  type PromptContext,
+} from "@json-render/core";
 
 function startAppPromptTemplate(context: PromptContext): string {
   const { catalog, options, formatZodType } = context;
@@ -262,8 +266,4 @@ export const schema = defineSchema(
 );
 
 export type StartSchema = typeof schema;
-export type StartSpec<TCatalog> = typeof schema extends {
-  createCatalog: (catalog: TCatalog) => { _specType: infer S };
-}
-  ? S
-  : never;
+export type StartSpec<TCatalog> = InferSpec<typeof schema.definition, TCatalog>;

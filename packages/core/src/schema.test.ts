@@ -1,7 +1,7 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, expectTypeOf } from "vitest";
 import { z } from "zod";
 import { defineSchema, defineCatalog } from "./schema";
-import type { PromptSection } from "./schema";
+import type { CatalogReferenceKeys, InferSpec, PromptSection } from "./schema";
 import { defineDirective } from "./directives";
 import type { Spec } from "./types";
 
@@ -476,6 +476,29 @@ describe("catalog.prompt", () => {
     expect(prompt).toContain('"count":0');
     expect(prompt).toContain('"active":true');
     expect(prompt).toContain('"variant":"primary"');
+  });
+
+  it("generates literal example props on Zod 4", () => {
+    const catalog = defineCatalog(testSchema, {
+      components: {
+        Badge: {
+          props: z.object({
+            variant: z.literal("primary"),
+            level: z.literal(42),
+            empty: z.literal(null),
+            hidden: z.literal(false),
+          }),
+          description: "",
+          slots: [],
+        },
+      },
+      actions: {},
+    });
+    const prompt = catalog.prompt();
+    expect(prompt).toContain('"variant":"primary"');
+    expect(prompt).toContain('"level":42');
+    expect(prompt).toContain('"empty":null');
+    expect(prompt).toContain('"hidden":false');
   });
 
   it("uses explicit example over Zod-generated values", () => {
@@ -2206,5 +2229,84 @@ describe("catalog.zodSchema", () => {
     const opaquePrompt = opaqueCatalog.prompt();
     expect(opaquePrompt).toContain("STATE WATCHERS:");
     expect(opaquePrompt).not.toContain('"action":"customBuiltIn"');
+  });
+});
+
+describe("InferSpec", () => {
+  const catalog = defineCatalog(testSchema, {
+    components: {
+      Card: {
+        props: z.object({ title: z.string() }),
+        description: "",
+        slots: [],
+      },
+      Button: {
+        props: z.object({ label: z.string() }),
+        description: "",
+        slots: [],
+      },
+    },
+    actions: { go: { description: "Go" } },
+  });
+
+  it("keeps catalog component and action keys", () => {
+    type Spec = InferSpec<typeof testSchema.definition, typeof catalog.data>;
+    type Element = Spec["elements"][string];
+
+    expectTypeOf<Element["type"]>().toEqualTypeOf<"Card" | "Button">();
+    expectTypeOf<Element["props"]>().toEqualTypeOf<Record<string, unknown>>();
+    expectTypeOf<
+      CatalogReferenceKeys<typeof catalog.data.actions>
+    >().toEqualTypeOf<"go">();
+  });
+
+  it("keeps catalog keys in the catalog's own spec type", () => {
+    type OwnElement = (typeof catalog._specType)["elements"][string];
+    type Validated = NonNullable<ReturnType<typeof catalog.validate>["data"]>;
+    type ValidatedElement = Validated["elements"][string];
+
+    expectTypeOf<OwnElement["type"]>().toEqualTypeOf<"Card" | "Button">();
+    expectTypeOf<ValidatedElement["type"]>().toEqualTypeOf<"Card" | "Button">();
+  });
+
+  it("treats optional, numeric, and symbol-only catalogs as open", () => {
+    type Entry = { props: z.ZodType; description: string };
+
+    expectTypeOf<CatalogReferenceKeys<{}>>().toEqualTypeOf<string>();
+    expectTypeOf<
+      CatalogReferenceKeys<{ Text?: Entry }>
+    >().toEqualTypeOf<string>();
+    expectTypeOf<
+      CatalogReferenceKeys<Record<string, Entry>>
+    >().toEqualTypeOf<string>();
+    expectTypeOf<
+      CatalogReferenceKeys<Record<number, Entry>>
+    >().toEqualTypeOf<string>();
+    expectTypeOf<
+      CatalogReferenceKeys<{ [key: symbol]: Entry }>
+    >().toEqualTypeOf<string>();
+  });
+
+  it("falls back to open types for empty and index-signature catalogs", () => {
+    type EmptySpec = InferSpec<
+      typeof testSchema.definition,
+      { components: {}; actions: {} }
+    >;
+    type EmptyElement = EmptySpec["elements"][string];
+    type EmptyProps = EmptyElement["props"];
+    expectTypeOf<EmptyElement["type"]>().toEqualTypeOf<string>();
+    expectTypeOf<EmptyProps>().toEqualTypeOf<Record<string, unknown>>();
+
+    type WideSpec = InferSpec<
+      typeof testSchema.definition,
+      {
+        components: Record<string, { props: z.ZodType<{ title: string }> }>;
+        actions: Record<string, { description: string }>;
+      }
+    >;
+    type WideElement = WideSpec["elements"][string];
+    type WideProps = WideElement["props"];
+    expectTypeOf<WideElement["type"]>().toEqualTypeOf<string>();
+    expectTypeOf<WideProps>().toEqualTypeOf<Record<string, unknown>>();
   });
 });

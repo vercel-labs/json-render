@@ -1,4 +1,8 @@
-import { defineSchema, type PromptContext } from "@json-render/core";
+import {
+  defineSchema,
+  type InferSpec,
+  type PromptContext,
+} from "@json-render/core";
 
 /**
  * Prompt template for Next.js app generation.
@@ -345,8 +349,4 @@ export type NextSchema = typeof schema;
 /**
  * Infer the spec type from a catalog
  */
-export type NextSpec<TCatalog> = typeof schema extends {
-  createCatalog: (catalog: TCatalog) => { _specType: infer S };
-}
-  ? S
-  : never;
+export type NextSpec<TCatalog> = InferSpec<typeof schema.definition, TCatalog>;

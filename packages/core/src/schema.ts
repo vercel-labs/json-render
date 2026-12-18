@@ -36,11 +36,11 @@ export interface SchemaBuilder {
   /** Placeholder for user-provided Zod schema */
   zod(): SchemaType<"zod">;
   /** Reference to catalog key (e.g., 'catalog.components') */
-  ref(path: string): SchemaType<"ref", string>;
+  ref<Path extends string>(path: Path): SchemaType<"ref", Path>;
   /** Props from referenced catalog entry */
-  propsOf(path: string): SchemaType<"propsOf", string>;
+  propsOf<Path extends string>(path: Path): SchemaType<"propsOf", Path>;
   /** Event bindings for the events declared by referenced catalog entries */
-  eventsOf(path: string): SchemaType<"eventsOf", string>;
+  eventsOf<Path extends string>(path: Path): SchemaType<"eventsOf", Path>;
   /** Map of named entries with shared shape */
   map<T extends Record<string, SchemaType>>(
     entryShape: T,
@@ -90,11 +90,13 @@ export interface Schema<TDef extends SchemaDefinition = SchemaDefinition> {
 }
 
 /**
- * Catalog instance with methods
+ * Catalog instance with methods. `TCatalog` defaults to `any` because the
+ * inferred spec type is invariant in it, so a bare `Catalog` accepts any
+ * concrete catalog.
  */
 export interface Catalog<
   TDef extends SchemaDefinition = SchemaDefinition,
-  TCatalog = unknown,
+  TCatalog = any,
 > {
   /** The schema this catalog is based on */
   readonly schema: Schema<TDef>;
@@ -384,6 +386,11 @@ type InferMapEntryField<T> =
               : unknown;
 
 // Spec inference (simplified - will be expanded)
+/**
+ * Infer the spec type from a schema definition. Passing the catalog data keeps
+ * the literal component and action keys in `ref` fields. `props` stays open
+ * because raw specs may hold prop expressions such as `{ "$state": "/path" }`.
+ */
 export type InferSpec<TDef extends SchemaDefinition, TCatalog> = TDef extends {
   spec: SchemaType<"object", infer Shape>;
 }
@@ -415,31 +422,31 @@ type InferSpecField<T, TCatalog> =
               ? Record<string, InferSpecField<Value, TCatalog>>
               : T extends SchemaType<"ref", infer Path>
                 ? InferRefType<Path, TCatalog>
-                : T extends SchemaType<"propsOf", infer Path>
-                  ? InferPropsOfType<Path, TCatalog>
+                : T extends SchemaType<"propsOf">
+                  ? Record<string, unknown>
                   : T extends SchemaType<"eventsOf">
                     ? Record<string, ActionBinding | ActionBinding[]>
                     : T extends SchemaType<"any">
                       ? any
                       : unknown;
 
-type InferRefType<Path, TCatalog> = Path extends "catalog.components"
-  ? TCatalog extends { components: infer C }
-    ? keyof C
-    : string
-  : Path extends "catalog.actions"
-    ? TCatalog extends { actions: infer A }
-      ? keyof A
-      : string
-    : string;
+type StringCatalogKeys<T> = Extract<keyof T, string | number>;
 
-type InferPropsOfType<Path, TCatalog> = Path extends "catalog.components"
-  ? TCatalog extends { components: infer C }
-    ? C extends Record<string, { props: z.ZodType<infer P> }>
-      ? P
-      : Record<string, unknown>
-    : Record<string, unknown>
-  : Record<string, unknown>;
+/**
+ * Keys a catalog reference accepts: the literal catalog keys, or `string` when
+ * the referenced section is empty, optional, or keyed by an index signature.
+ */
+export type CatalogReferenceKeys<T> = [StringCatalogKeys<T>] extends [never]
+  ? string
+  : {} extends Pick<T, StringCatalogKeys<T>>
+    ? string
+    : `${StringCatalogKeys<T>}`;
+
+type InferRefType<Path, TCatalog> = Path extends `catalog.${infer Key}`
+  ? Key extends keyof TCatalog
+    ? CatalogReferenceKeys<TCatalog[Key]>
+    : string
+  : string;
 
 /**
  * Create the schema builder
@@ -1914,8 +1921,10 @@ function generateExampleValue(schema: z.ZodType): unknown {
     case "boolean":
       return true;
     case "ZodLiteral":
-    case "literal":
-      return def.value;
+    case "literal": {
+      const litValues = def.values as unknown[] | undefined;
+      return litValues && litValues.length > 0 ? litValues[0] : def.value;
+    }
     case "ZodEnum":
     case "enum": {
       if (Array.isArray(def.values) && def.values.length > 0)

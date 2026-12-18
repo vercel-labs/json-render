@@ -1,4 +1,4 @@
-import { defineSchema } from "@json-render/core";
+import { defineSchema, type InferSpec } from "@json-render/core";
 
 /**
  * The schema for @json-render/vue
@@ -110,8 +110,4 @@ export type VueSchema = typeof schema;
 /**
  * Infer the spec type from a catalog
  */
-export type VueSpec<TCatalog> = typeof schema extends {
-  createCatalog: (catalog: TCatalog) => { _specType: infer S };
-}
-  ? S
-  : never;
+export type VueSpec<TCatalog> = InferSpec<typeof schema.definition, TCatalog>;

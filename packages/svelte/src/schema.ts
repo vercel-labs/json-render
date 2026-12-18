@@ -1,4 +1,4 @@
-import { defineSchema } from "@json-render/core";
+import { defineSchema, type InferSpec } from "@json-render/core";
 
 /**
  * The schema for @json-render/svelte
@@ -107,8 +107,7 @@ export type SvelteSchema = typeof schema;
 /**
  * Infer the spec type from a catalog
  */
-export type SvelteSpec<TCatalog> = typeof schema extends {
-  createCatalog: (catalog: TCatalog) => { _specType: infer S };
-}
-  ? S
-  : never;
+export type SvelteSpec<TCatalog> = InferSpec<
+  typeof schema.definition,
+  TCatalog
+>;
