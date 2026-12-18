@@ -193,6 +193,16 @@ export function isPropExpression(
 const WARNED_COMPUTED_MAX = 100;
 const warnedComputedFns = new Set<string>();
 
+function warnPropOnce(prefix: string, raw: string): void {
+  const label = raw.length > 64 ? `${raw.slice(0, 64)}...` : raw;
+  const key = `${prefix}${label}`;
+  if (warnedComputedFns.has(key) || warnedComputedFns.size >= WARNED_COMPUTED_MAX) {
+    return;
+  }
+  warnedComputedFns.add(key);
+  console.warn(`${prefix}"${label}"`);
+}
+
 /** @internal Test-only: clear the deduplication set for $computed warnings. */
 export function _resetWarnedComputedFns(): void {
   warnedComputedFns.clear();
@@ -221,7 +231,7 @@ function resolveBindItemPath(
   ctx: PropResolutionContext,
 ): string | undefined {
   if (ctx.repeatBasePath == null) {
-    console.warn(`$bindItem used outside repeat scope: "${itemPath}"`);
+    warnPropOnce("$bindItem used outside repeat scope: ", itemPath);
     return undefined;
   }
   if (itemPath === "") return ctx.repeatBasePath;
@@ -317,14 +327,13 @@ export function resolvePropValue(
 
   // $computed: call a registered function with resolved args
   if (isComputedExpression(value)) {
-    const fn = ctx.functions?.[value.$computed];
+    const fn =
+      ctx.functions &&
+      Object.prototype.hasOwnProperty.call(ctx.functions, value.$computed)
+        ? ctx.functions[value.$computed]
+        : undefined;
     if (!fn) {
-      if (!warnedComputedFns.has(value.$computed)) {
-        if (warnedComputedFns.size < WARNED_COMPUTED_MAX) {
-          warnedComputedFns.add(value.$computed);
-        }
-        console.warn(`Unknown $computed function: "${value.$computed}"`);
-      }
+      warnPropOnce("Unknown $computed function: ", value.$computed);
       return undefined;
     }
     const resolvedArgs: Record<string, unknown> = {};

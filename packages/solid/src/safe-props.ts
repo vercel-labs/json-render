@@ -6,10 +6,11 @@ export interface ServerValueBudget {
   chars: number;
 }
 
-function isSafeSolidRawField(value: unknown): boolean {
-  if (value === null || value === undefined) return true;
-  if (typeof value === "boolean" || typeof value === "number") return true;
-  return typeof value === "string" && !UNSAFE_SOLID_HTML.test(value);
+function isSafeSolidRawField(v: unknown): boolean {
+  if (v === null || v === undefined || typeof v === "boolean" || typeof v === "number") {
+    return true;
+  }
+  return typeof v === "string" && !UNSAFE_SOLID_HTML.test(v);
 }
 
 function walkServerProp(
@@ -19,42 +20,24 @@ function walkServerProp(
   checkUnsafe: boolean,
   budget?: ServerValueBudget,
 ): boolean {
-  if (depth > MAX_PROP_DEPTH) return true;
-  if (budget && --budget.values < 0) return true;
-  if (typeof value === "string") {
-    if (budget && (budget.chars -= value.length) < 0) return true;
-    return false;
-  }
+  if (depth > MAX_PROP_DEPTH || (budget && --budget.values < 0)) return true;
+  if (typeof value === "string") return Boolean(budget && (budget.chars -= value.length) < 0);
   if (typeof value === "function") return checkUnsafe;
   if (typeof value !== "object" || value === null) return false;
   if (ancestors.has(value)) return true;
   ancestors.add(value);
   try {
     if (Array.isArray(value)) {
-      return value.some((item) =>
-        walkServerProp(item, ancestors, depth + 1, checkUnsafe, budget),
-      );
+      return value.some((item) => walkServerProp(item, ancestors, depth + 1, checkUnsafe, budget));
     }
     if (checkUnsafe && "t" in value) {
       const raw = (value as { t: unknown }).t;
-      if (typeof raw === "string" && budget && (budget.chars -= raw.length) < 0) {
-        return true;
-      }
-      if (!isSafeSolidRawField(raw)) {
-        return true;
-      }
+      if (typeof raw === "string" && budget && (budget.chars -= raw.length) < 0) return true;
+      if (!isSafeSolidRawField(raw)) return true;
     }
     for (const key in value) {
       if (budget && (budget.chars -= key.length) < 0) return true;
-      if (
-        walkServerProp(
-          (value as Record<string, unknown>)[key],
-          ancestors,
-          depth + 1,
-          checkUnsafe,
-          budget,
-        )
-      ) {
+      if (walkServerProp((value as Record<string, unknown>)[key], ancestors, depth + 1, checkUnsafe, budget)) {
         return true;
       }
     }
@@ -65,17 +48,11 @@ function walkServerProp(
 }
 
 /** True when a value contains functions, unsafe Solid SSR raw nodes, or exceeds depth/resource budgets. */
-export function hasUnsafeSolidProp(
-  value: unknown,
-  budget?: ServerValueBudget,
-): boolean {
+export function hasUnsafeSolidProp(value: unknown, budget?: ServerValueBudget): boolean {
   return walkServerProp(value, new Set(), 0, true, budget);
 }
 
 /** True when a prop graph exceeds depth or shared SSR resource budgets. */
-export function exceedsServerPropBudget(
-  value: unknown,
-  budget: ServerValueBudget,
-): boolean {
+export function exceedsServerPropBudget(value: unknown, budget: ServerValueBudget): boolean {
   return walkServerProp(value, new Set(), 0, false, budget);
 }

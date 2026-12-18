@@ -12,6 +12,7 @@ import {
   type Component,
 } from "solid-js";
 import { isServer } from "solid-js/web";
+import { exceedsServerPropBudget, hasUnsafeSolidProp } from "./safe-props";
 import type {
   UIElement,
   Spec,
@@ -55,7 +56,6 @@ import { ActionProvider } from "./contexts/actions";
 import { ValidationProvider } from "./contexts/validation";
 import { ConfirmDialog } from "./contexts/actions";
 import { RepeatScopeProvider, useRepeatScope } from "./contexts/repeat-scope";
-import { exceedsServerPropBudget, hasUnsafeSolidProp } from "./safe-props";
 
 /**
  * Props passed to component renderers
@@ -131,7 +131,7 @@ function useDirectives(): DirectiveRegistry | undefined {
 }
 
 interface ServerTraversal {
-  budget: { remaining: number; values: number; chars: number; warned: boolean };
+  budget: { remaining: number; values: number; chars: number; warnings: Set<string> };
   depth: number;
   ancestors: ReadonlySet<string>;
   key: string;
@@ -141,36 +141,33 @@ const MAX_SSR_DEPTH = 64;
 const MAX_SSR_NODES = 10_000;
 const MAX_SSR_VALUES = 100_000;
 const MAX_SSR_CHARS = 1_000_000;
+const MAX_SSR_WARNINGS = 16;
 
-function isServerBudgetExhausted(ssr?: ServerTraversal): boolean {
-  return Boolean(
-    isServer &&
-      ssr &&
-      !(
-        ssr.budget.remaining > 0 &&
-        ssr.budget.values > 0 &&
-        ssr.budget.chars > 0
-      ),
-  );
+const getOwn = <T,>(rec: Record<string, T> | undefined, key: string): T | undefined =>
+  rec && Object.prototype.hasOwnProperty.call(rec, key) ? rec[key] : undefined;
+
+const clipLabel = (v: string): string =>
+  isServer && v.length > 64 ? `${v.slice(0, 64)}...` : v;
+
+const isSsrExhausted = (ssr?: ServerTraversal): boolean =>
+  Boolean(isServer && ssr && !(ssr.budget.remaining > 0 && ssr.budget.values > 0 && ssr.budget.chars > 0));
+
+function warnServer(ssr: ServerTraversal | undefined, msg: string): void {
+  if (isServer && ssr) {
+    if (ssr.budget.warnings.has(msg) || ssr.budget.warnings.size >= MAX_SSR_WARNINGS) return;
+    ssr.budget.warnings.add(msg);
+  }
+  console.warn(msg);
 }
 
 function warnServerStop(ssr: ServerTraversal): null {
-  if (!ssr.budget.warned) {
-    ssr.budget.warned = true;
-    console.warn(
-      "[json-render] Stopped server rendering after exceeding depth, cycle, or resource budget",
-    );
-  }
+  warnServer(ssr, "[json-render] Stopped server rendering after exceeding depth, cycle, or resource budget");
   return null;
 }
 
-function sliceForServer<T>(
-  list: T[],
-  ssr?: ServerTraversal,
-  perItem = 1,
-): T[] {
+function sliceForServer<T>(list: T[], ssr?: ServerTraversal, perItem = 1): T[] {
   if (!isServer || !ssr) return list;
-  if (perItem <= 0 || isServerBudgetExhausted(ssr)) return [];
+  if (perItem <= 0 || isSsrExhausted(ssr)) return [];
   const limit = Math.ceil(ssr.budget.remaining / perItem);
   return list.length > limit ? list.slice(0, limit) : list;
 }
@@ -203,11 +200,12 @@ function useDevtoolsActive() {
 function ElementRenderer(props: ElementRendererProps) {
   const ssr = isServer ? props.ssr : undefined;
   if (ssr) {
-    if (isServerBudgetExhausted(ssr)) {
-      return warnServerStop(ssr);
-    }
+    if (isSsrExhausted(ssr)) return warnServerStop(ssr);
     ssr.budget.remaining -= 1;
+    if (typeof props.element.type !== "string") return warnServerStop(ssr);
+    ssr.budget.chars -= props.element.type.length + ssr.key.length;
     if (
+      isSsrExhausted(ssr) ||
       ssr.depth > MAX_SSR_DEPTH ||
       ssr.ancestors.has(ssr.key) ||
       exceedsServerPropBudget(props.element.props, ssr.budget) ||
@@ -217,14 +215,8 @@ function ElementRenderer(props: ElementRendererProps) {
       return warnServerStop(ssr);
     }
   }
-
   const nextSsr = ssr
-    ? {
-        budget: ssr.budget,
-        depth: ssr.depth + 1,
-        ancestors: new Set([...ssr.ancestors, ssr.key]),
-        key: ssr.key,
-      }
+    ? { budget: ssr.budget, depth: ssr.depth + 1, ancestors: new Set([...ssr.ancestors, ssr.key]), key: ssr.key }
     : undefined;
 
   const repeatScope = useRepeatScope();
@@ -362,10 +354,11 @@ function ElementRenderer(props: ElementRendererProps) {
     <Show when={isVisible()}>
       <ErrorBoundary
         fallback={(err) => {
-          console.error(
-            `[json-render] Rendering error in <${props.element.type}>:`,
-            err,
-          );
+          const msg = `[json-render] Rendering error in <${clipLabel(props.element.type)}>:`;
+          if (!ssr || (!ssr.budget.warnings.has(msg) && ssr.budget.warnings.size < MAX_SSR_WARNINGS)) {
+            ssr?.budget.warnings.add(msg);
+            console.error(msg, err);
+          }
           return null;
         }}
       >
@@ -406,14 +399,12 @@ function ElementRendererContent(props: ElementRendererContentProps) {
   const devtoolsActive = useDevtoolsActive();
   // Get the component renderer
   const Comp = () =>
-    props.registry[props.resolvedElement.type] ?? props.fallback;
+    getOwn(props.registry, props.resolvedElement.type) ?? props.fallback;
 
-  if (
-    isServer &&
-    hasUnsafeSolidProp(props.resolvedElement.props, props.ssr?.budget)
-  ) {
-    console.warn(
-      `[json-render] Refusing to render unsafe or over-budget props for <${props.resolvedElement.type}> on the server`,
+  if (isServer && hasUnsafeSolidProp(props.resolvedElement.props, props.ssr?.budget)) {
+    warnServer(
+      props.ssr,
+      `[json-render] Refusing to render unsafe or over-budget props for <${clipLabel(props.resolvedElement.type)}> on the server`,
     );
     return null;
   }
@@ -422,9 +413,7 @@ function ElementRendererContent(props: ElementRendererContentProps) {
     <Show
       when={Comp()}
       fallback={(() => {
-        console.warn(
-          `No renderer for component type: ${props.resolvedElement.type}`,
-        );
+        warnServer(props.ssr, `No renderer for component type: ${clipLabel(props.resolvedElement.type)}`);
         return null;
       })()}
     >
@@ -442,32 +431,27 @@ function ElementRendererContent(props: ElementRendererContentProps) {
               ssr={props.ssr}
             />
           ) : (
-            <For
-              each={sliceForServer(props.resolvedElement.children ?? [], props.ssr)}
-            >
+            <For each={sliceForServer(props.resolvedElement.children ?? [], props.ssr)}>
               {(childKey) => {
-                if (isServerBudgetExhausted(props.ssr)) {
-                  return null;
-                }
+                if (isSsrExhausted(props.ssr)) return null;
                 if (typeof childKey !== "string") {
                   if (isServer && props.ssr) props.ssr.budget.remaining -= 1;
                   return null;
                 }
-                const childElement = () => props.spec.elements[childKey];
+                const childElement = () => getOwn(props.spec.elements, childKey);
                 if (isServer && props.ssr && !childElement()) {
                   props.ssr.budget.remaining -= 1;
                   props.ssr.budget.chars -= childKey.length;
-                  if (isServerBudgetExhausted(props.ssr)) {
-                    return warnServerStop(props.ssr);
-                  }
+                  if (isSsrExhausted(props.ssr)) return warnServerStop(props.ssr);
                 }
                 return (
                   <Show
                     when={childElement()}
                     fallback={(() => {
                       if (!props.loading) {
-                        console.warn(
-                          `[json-render] Missing element "${childKey}" referenced as child of "${props.resolvedElement.type}". This element will not render.`,
+                        warnServer(
+                          props.ssr,
+                          `[json-render] Missing element "${clipLabel(childKey)}" referenced as child of "${clipLabel(props.resolvedElement.type)}". This element will not render.`,
                         );
                       }
                       return null;
@@ -541,9 +525,7 @@ function RepeatChildren(props: RepeatChildrenProps) {
       parentScope?.basePath,
     );
     if (resolved === undefined) {
-      console.warn(
-        "[json-render/solid] $item in repeat.statePath used outside of a repeat scope",
-      );
+      warnServer(props.ssr, "[json-render/solid] $item in repeat.statePath used outside of a repeat scope");
     }
     return resolved;
   };
@@ -552,8 +534,7 @@ function RepeatChildren(props: RepeatChildrenProps) {
     sliceForServer(
       statePath() === undefined
         ? []
-        : ((getByPath(stateStore.state, statePath()!) as unknown[] | undefined) ??
-          []),
+        : ((getByPath(stateStore.state, statePath()!) as unknown[] | undefined) ?? []),
       props.ssr,
       (props.element.children ?? []).length,
     );
@@ -561,9 +542,7 @@ function RepeatChildren(props: RepeatChildrenProps) {
   return (
     <For each={items()}>
       {(itemValue, index) => {
-        if (isServerBudgetExhausted(props.ssr)) {
-          return null;
-        }
+        if (isSsrExhausted(props.ssr)) return null;
         const key = () => {
           const r = repeat();
           return r.key && typeof itemValue === "object" && itemValue !== null
@@ -579,28 +558,25 @@ function RepeatChildren(props: RepeatChildrenProps) {
           >
             <For each={sliceForServer(props.element.children ?? [], props.ssr)}>
               {(childKey) => {
-                if (isServerBudgetExhausted(props.ssr)) {
-                  return null;
-                }
+                if (isSsrExhausted(props.ssr)) return null;
                 if (typeof childKey !== "string") {
                   if (isServer && props.ssr) props.ssr.budget.remaining -= 1;
                   return null;
                 }
-                const childElement = () => props.spec.elements[childKey];
+                const childElement = () => getOwn(props.spec.elements, childKey);
                 if (isServer && props.ssr && !childElement()) {
                   props.ssr.budget.remaining -= 1;
                   props.ssr.budget.chars -= childKey.length;
-                  if (isServerBudgetExhausted(props.ssr)) {
-                    return warnServerStop(props.ssr);
-                  }
+                  if (isSsrExhausted(props.ssr)) return warnServerStop(props.ssr);
                 }
                 return (
                   <Show
                     when={childElement()}
                     fallback={(() => {
                       if (!props.loading) {
-                        console.warn(
-                          `[json-render] Missing element "${childKey}" referenced as child of "${props.element.type}" (repeat). This element will not render.`,
+                        warnServer(
+                          props.ssr,
+                          `[json-render] Missing element "${clipLabel(childKey)}" referenced as child of "${clipLabel(props.element.type)}" (repeat). This element will not render.`,
                         );
                       }
                       return null;
@@ -633,8 +609,8 @@ function RepeatChildren(props: RepeatChildrenProps) {
 export function Renderer(props: RendererProps) {
   const rootElement = createMemo(() => {
     const spec = props.spec;
-    if (!spec || !spec.root) return undefined;
-    return spec.elements[spec.root];
+    if (!spec || typeof spec.root !== "string") return undefined;
+    return getOwn(spec.elements, spec.root);
   });
 
   return (
@@ -650,12 +626,7 @@ export function Renderer(props: RendererProps) {
           ssr={
             isServer
               ? {
-                  budget: {
-                    remaining: MAX_SSR_NODES,
-                    values: MAX_SSR_VALUES,
-                    chars: MAX_SSR_CHARS,
-                    warned: false,
-                  },
+                  budget: { remaining: MAX_SSR_NODES, values: MAX_SSR_VALUES, chars: MAX_SSR_CHARS, warnings: new Set() },
                   depth: 0,
                   ancestors: new Set<string>(),
                   key: props.spec!.root,
