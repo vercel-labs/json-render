@@ -2,12 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render, waitFor } from "@solidjs/testing-library";
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
 import { createStateStore, markDevtoolsActive, type Spec } from "@json-render/core";
-import {
-  JSONUIProvider,
-  Renderer,
-  type ComponentRegistry,
-  type ComponentRenderProps,
-} from "./renderer";
+import { JSONUIProvider, Renderer, type ComponentRegistry, type ComponentRenderProps } from "./renderer";
 import { useStateStore } from "./contexts/state";
 
 const registry: ComponentRegistry = {
