@@ -91,9 +91,57 @@ export type ComponentRegistry = Record<string, ComponentRenderer<any>>;
 
 const registryMetadata = new WeakMap<
   ComponentRegistry,
-  Record<string, { slots?: string[] }>
+  Record<string, { slots?: string[]; propKeys?: ReadonlySet<string> }>
 >();
+const MAX_WARNED_UNKNOWN_PROPS = 500;
+const warnedUnknownProps = new Set<string>();
 const EMPTY_ELEMENT_PROPS: Record<string, unknown> = {};
+
+function getPropKeys(props: unknown): ReadonlySet<string> | undefined {
+  const obj = props as {
+    shape?: unknown;
+    def?: { catchall?: { def?: { type?: string } } };
+  } | null;
+  const catchallType = obj?.def?.catchall?.def?.type;
+  if (catchallType !== undefined && catchallType !== "never") {
+    return undefined;
+  }
+  const shape = obj?.shape;
+  return shape && typeof shape === "object" && !Array.isArray(shape)
+    ? new Set(Object.keys(shape))
+    : undefined;
+}
+
+function buildRegistryMetadata(
+  components: Record<string, { slots?: string[]; props?: unknown }>,
+): Record<string, { slots?: string[]; propKeys?: ReadonlySet<string> }> {
+  return Object.fromEntries(
+    Object.entries(components).map(([name, { slots, props }]) => [
+      name,
+      { slots, propKeys: getPropKeys(props) },
+    ]),
+  );
+}
+
+function warnUnknownProps(
+  elementType: string,
+  rawProps: Record<string, unknown>,
+  propKeys: ReadonlySet<string> | undefined,
+): void {
+  if (process.env.NODE_ENV === "production" || !propKeys) return;
+  const unknown = Object.keys(rawProps).filter((key) => {
+    const warningKey = `${elementType}\0${key}`;
+    if (propKeys.has(key) || warnedUnknownProps.has(warningKey)) return false;
+    if (warnedUnknownProps.size < MAX_WARNED_UNKNOWN_PROPS) {
+      warnedUnknownProps.add(warningKey);
+    }
+    return true;
+  });
+  if (unknown.length === 0) return;
+  console.warn(
+    `[json-render] Unknown prop${unknown.length > 1 ? "s" : ""} ${unknown.map((key) => `"${key}"`).join(", ")} on component "${elementType}". Valid props: ${[...propKeys].join(", ") || "(none)"}`,
+  );
+}
 
 /**
  * Props for the Renderer component
@@ -659,6 +707,9 @@ function ReactiveElementRenderer({
     stableBindingsRef,
   );
 
+  const metadata = registryMetadata.get(registry)?.[element.type];
+  warnUnknownProps(element.type, rawProps, metadata?.propKeys);
+
   // Resolve dynamic prop expressions ($state, $item, $index, $bindState, $bindItem, $cond/$then/$else)
   const resolvedProps = shareResolvedValue(
     stableResolvedPropsRef.current,
@@ -679,7 +730,6 @@ function ReactiveElementRenderer({
     return null;
   }
 
-  const metadata = registryMetadata.get(registry)?.[resolvedElement.type];
   if (resolvedElement.slots && metadata?.slots) {
     const availableSlots = new Set(metadata.slots);
     for (const slotName of Object.keys(resolvedElement.slots)) {
@@ -1139,10 +1189,12 @@ export function defineRegistry<C extends Catalog>(
     }
   }
   const catalogComponents = (
-    catalog.data as { components?: Record<string, { slots?: string[] }> }
+    catalog.data as {
+      components?: Record<string, { slots?: string[]; props?: unknown }>;
+    }
   ).components;
   if (catalogComponents) {
-    registryMetadata.set(registry, catalogComponents);
+    registryMetadata.set(registry, buildRegistryMetadata(catalogComponents));
   }
 
   // Build action helpers
@@ -1276,10 +1328,12 @@ export function createRenderer<
   const registry: ComponentRegistry =
     components as unknown as ComponentRegistry;
   const catalogComponents = (
-    catalog.data as { components?: Record<string, { slots?: string[] }> }
+    catalog.data as {
+      components?: Record<string, { slots?: string[]; props?: unknown }>;
+    }
   ).components;
   if (catalogComponents) {
-    registryMetadata.set(registry, catalogComponents);
+    registryMetadata.set(registry, buildRegistryMetadata(catalogComponents));
   }
 
   // Return the renderer component
