@@ -128,13 +128,23 @@ function warnUnknownProps(
   rawProps: Record<string, unknown>,
   propKeys: ReadonlySet<string> | undefined,
 ): void {
-  if (process.env.NODE_ENV === "production" || !propKeys) return;
+  if (
+    process.env.NODE_ENV === "production" ||
+    !propKeys ||
+    warnedUnknownProps.size >= MAX_WARNED_UNKNOWN_PROPS
+  ) {
+    return;
+  }
   const unknown = Object.keys(rawProps).filter((key) => {
     const warningKey = `${elementType}\0${key}`;
-    if (propKeys.has(key) || warnedUnknownProps.has(warningKey)) return false;
-    if (warnedUnknownProps.size < MAX_WARNED_UNKNOWN_PROPS) {
-      warnedUnknownProps.add(warningKey);
+    if (
+      propKeys.has(key) ||
+      warnedUnknownProps.has(warningKey) ||
+      warnedUnknownProps.size >= MAX_WARNED_UNKNOWN_PROPS
+    ) {
+      return false;
     }
+    warnedUnknownProps.add(warningKey);
     return true;
   });
   if (unknown.length === 0) return;
