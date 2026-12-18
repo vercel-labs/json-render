@@ -37,6 +37,7 @@ export const shadcnComponentDefinitions = {
       description: z.string().nullable(),
       maxWidth: z.enum(["sm", "md", "lg", "full"]).nullable(),
       centered: z.boolean().nullable(),
+      className: z.string().nullish().describe("Additional CSS classes"),
       gap: z.enum(["none", "sm", "md", "lg"]).nullish(),
     }),
     slots: ["default"],
@@ -53,6 +54,7 @@ export const shadcnComponentDefinitions = {
       justify: z
         .enum(["start", "center", "end", "between", "around"])
         .nullable(),
+      className: z.string().nullish().describe("Additional CSS classes"),
     }),
     slots: ["default"],
     description: "Flex container for layouts",
@@ -63,6 +65,7 @@ export const shadcnComponentDefinitions = {
     props: z.object({
       columns: z.number().nullable(),
       gap: z.enum(["sm", "md", "lg", "xl"]).nullable(),
+      className: z.string().nullish().describe("Additional CSS classes"),
     }),
     slots: ["default"],
     description: "Grid layout (1-6 columns)",

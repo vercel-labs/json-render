@@ -34,6 +34,7 @@
     "grid min-w-0 [:where(&)>*]:min-w-0",
     colsMap[n] ?? "grid-cols-1",
     gapMap[props.gap ?? "md"] ?? "gap-3",
+    props.className,
   )}
 >
   {@render children?.()}
