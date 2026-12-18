@@ -165,6 +165,24 @@ describe("MCP tool result formats", () => {
   const fire = (result: CallToolResult) =>
     act(async () => sessions[0]?.ontoolresult?.(result));
 
+  it("keeps the spec when an error result has a text JSON spec", async () => {
+    const { result } = renderHook(() => useJsonRenderApp());
+    await fire({ content: [{ type: "text", text: JSON.stringify(spec) }] });
+    await fire({
+      isError: true,
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify({ ...spec, state: { error: true } }),
+        },
+      ],
+    });
+    expect([result.current.spec, result.current.loading]).toEqual([
+      spec,
+      false,
+    ]);
+  });
+
   it("surfaces host transport errors and clears them on the next tool result", async () => {
     const { result } = renderHook(() => useJsonRenderApp());
     await act(async () =>

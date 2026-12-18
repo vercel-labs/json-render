@@ -239,7 +239,7 @@ Options for the image tool, shared by the `image` and `ui+image` modes and by `r
 
 ### registerJsonRenderTool
 
-Register a json-render tool on an existing `McpServer`. Use this when you need to add json-render to a server that has other tools. Returns a `Promise<void>`, so await it before connecting a transport.
+Register a json-render tool on an existing `McpServer`. Use this when you need to add json-render to a server that has other tools. Returns a `Promise<void>`, so await it before connecting a transport. A valid result carries the spec in `structuredContent` as `{ spec }` next to a short text summary.
 
 ```typescript
 import { registerJsonRenderTool } from "@json-render/mcp";
@@ -334,7 +334,7 @@ These exports run inside the sandboxed iframe rendered by the MCP host.
 
 ### useJsonRenderApp
 
-React hook that connects to the MCP host, listens for tool input and tool results, and maintains the current json-render spec.
+React hook that connects to the MCP host, listens for tool input and tool results, and maintains the current json-render spec. It reads a JSON spec from the first text block, or from `structuredContent` when the text block is only a summary, and ignores error results.
 
 ```tsx
 import { useJsonRenderApp } from "@json-render/mcp/app";
@@ -348,20 +348,21 @@ function McpAppView({ registry }) {
 
   const current = partialSpec ?? spec;
 
-  if (error) return <div>Error: {error.message}</div>;
-  if (!current) return <div>Waiting...</div>;
+  if (!current) return <div>{error ? `Error: ${error.message}` : "Waiting..."}</div>;
 
   return (
-    <JSONUIProvider registry={registry} initialState={current.state ?? {}}>
+    <>{error && <div>Error: {error.message}</div>}
+    <JSONUIProvider registry={registry} initialState={spec?.state ?? {}}>
       <Renderer spec={current} registry={registry} loading={loading} />
     </JSONUIProvider>
+    </>
   );
 }
 ```
 
 #### Streaming
 
-Hosts that send partial tool input stream `ui/notifications/tool-input-partial` while the model fills the arguments. The hook exposes the latest partial spec as `partialSpec` and sets `streaming` to `true` until the tool result arrives, the host cancels the call with `ui/notifications/tool-cancelled`, or the connection closes. `spec` keeps the last completed result, so cancelling a streamed call clears `partialSpec`, sets `streaming` and `loading` to `false`, and falls back to `spec`. Render `partialSpec ?? spec` to show the interface during generation.
+Hosts that send partial tool input stream `ui/notifications/tool-input-partial` while the model fills the arguments. The hook exposes the latest partial spec as `partialSpec` and sets `streaming` to `true` until the tool result arrives, the host cancels the call with `ui/notifications/tool-cancelled`, or the connection closes. `spec` keeps the last completed result, so cancelling a streamed call clears `partialSpec`, sets `streaming` and `loading` to `false`, and falls back to `spec`. Render `partialSpec ?? spec` to show the interface during generation, while keeping `JSONUIProvider`'s `initialState` bound to `spec?.state ?? {}` so previews do not overwrite live state.
 
 #### UseJsonRenderAppReturn
 
