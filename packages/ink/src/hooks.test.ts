@@ -1,5 +1,6 @@
-import { describe, it, expect } from "vitest";
-import { flatToTree } from "./hooks";
+import { describe, it, expect, afterEach, vi } from "vitest";
+import { act, renderHook } from "@testing-library/react";
+import { flatToTree, useUIStream } from "./hooks";
 
 describe("flatToTree", () => {
   it("converts array of elements to tree structure", () => {
@@ -130,5 +131,55 @@ describe("flatToTree", () => {
 
     expect(tree.elements["parent"]!.children).toHaveLength(4);
     expect(tree.elements["parent"]!.children).toEqual(["a", "b", "c", "d"]);
+  });
+});
+
+function streamResponse(text: string): Response {
+  return new Response(
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(text));
+        controller.close();
+      },
+    }),
+  );
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("useUIStream", () => {
+  it("applies a line closed with an extra brace", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const element = JSON.stringify({
+      op: "add",
+      path: "/elements/title",
+      value: { type: "Text", props: { text: "Hello" } },
+    });
+    const root = JSON.stringify({
+      op: "replace",
+      path: "/root",
+      value: "title",
+    });
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValue(streamResponse(`${element}}\n${root}\n`));
+
+    const { result } = renderHook(() =>
+      useUIStream({ api: "/generate", fetch }),
+    );
+
+    await act(async () => {
+      await result.current.send("Build a title");
+    });
+
+    expect(result.current.spec).toEqual({
+      root: "title",
+      elements: { title: { type: "Text", props: { text: "Hello" } } },
+    });
+    expect(warn).toHaveBeenCalledWith(
+      "[json-render] Recovered malformed JSONL line: Stripped 1 trailing '}'",
+    );
   });
 });
