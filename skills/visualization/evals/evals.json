@@ -1,0 +1,41 @@
+{
+  "skill_name": "visualization",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Write a json-render spec for an org chart: a board that governs a company, and two teams that report to the company. Make the governance link look different from the reporting links.",
+      "expected_output": "A Graph with layout \"layered\" and three or four GraphNode children. edges reference nodes by element key, each with a short label in words, and the governance edge uses a different line or emphasis than the reporting edges. legend lists each line and emphasis combination with its meaning.",
+      "files": [],
+      "expectations": [
+        "Uses Graph with GraphNode children, not nested cards or a custom SVG",
+        "Defines edges on the Graph with source and target set to element keys",
+        "Gives every edge a label in words",
+        "Uses a distinct line or emphasis for the governance edge and lists both kinds in legend"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "I need the nodes of a json-render graph in exact positions, like a floor plan of services. How do I do that with @json-render/visualization?",
+      "expected_output": "Set layout: \"grid\" on the Graph and give each GraphNode col and row. Edges are still routed automatically around the nodes.",
+      "files": [],
+      "expectations": [
+        "Sets layout to grid on the Graph",
+        "Places each GraphNode with col and row",
+        "Does not invent x and y props on GraphNode",
+        "Notes that edges are routed automatically"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Add a roadmap with three phases to a json-render page: the first is finished, the second is in progress, and the third hasn't started.",
+      "expected_output": "A Timeline whose children are three Milestone elements with a title, an optional label for the date or phase, and status done, current and upcoming.",
+      "files": [],
+      "expectations": [
+        "Uses Timeline with Milestone children",
+        "Sets status to done, current and upcoming in that order",
+        "Gives each milestone a title",
+        "Does not build the roadmap from generic cards or a Graph"
+      ]
+    }
+  ]
+}
