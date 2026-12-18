@@ -127,15 +127,19 @@ AI generates JSON specs like this:
 Render the spec:
 
 ```tsx
-import { Renderer, type Spec } from "@json-render/react";
+import { JSONUIProvider, Renderer, type Spec } from "@json-render/react";
 import { registry } from "./registry";
 
 export function GeneratedUI({ spec }: { spec: Spec }) {
-  return <Renderer spec={spec} registry={registry} />;
+  return (
+    <JSONUIProvider registry={registry} initialState={spec.state}>
+      <Renderer spec={spec} registry={registry} />
+    </JSONUIProvider>
+  );
 }
 ```
 
-Add `StateProvider`, `VisibilityProvider`, and `ActionProvider` for data binding, conditional visibility, and actions, as shown in the [quick start](https://json-render.dev/docs/quick-start).
+`JSONUIProvider` supplies the state, visibility, action, and validation contexts for `Renderer` and rendered components. The [quick start](https://json-render.dev/docs/quick-start) shows wiring the individual providers and custom handlers.
 
 ## Generate with AI
 
@@ -160,7 +164,7 @@ export async function POST(req: Request) {
 On the client, `useUIStream` sends prompts and builds the spec as chunks arrive:
 
 ```tsx
-import { Renderer, useUIStream } from "@json-render/react";
+import { JSONUIProvider, Renderer, useUIStream } from "@json-render/react";
 import { registry } from "./registry";
 
 export function GeneratedUI() {
@@ -171,7 +175,9 @@ export function GeneratedUI() {
       <button disabled={isStreaming} onClick={() => send("Show revenue")}>
         Generate
       </button>
-      <Renderer spec={spec} registry={registry} />
+      <JSONUIProvider registry={registry} initialState={spec?.state}>
+        <Renderer spec={spec} registry={registry} loading={isStreaming} />
+      </JSONUIProvider>
     </>
   );
 }

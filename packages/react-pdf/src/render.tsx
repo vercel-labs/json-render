@@ -14,6 +14,10 @@ import {
   type PropResolutionContext,
 } from "@json-render/core";
 import { standardComponents } from "./components/standard";
+import {
+  filterRepeatEntries,
+  splitContainerRepeatVisibility,
+} from "./repeat-visibility";
 
 // Re-export the standard components for use in custom registries
 export { standardComponents };
@@ -47,8 +51,13 @@ function renderElement(
     repeatBasePath,
   };
 
-  if (element.visible !== undefined) {
-    if (!evaluateVisibility(element.visible, ctx)) {
+  const repeatVisibility = splitContainerRepeatVisibility(
+    element,
+    repeatBasePath !== undefined,
+    ctx.directives,
+  );
+  if (repeatVisibility.container !== undefined) {
+    if (!evaluateVisibility(repeatVisibility.container, ctx)) {
       return null;
     }
   }
@@ -74,8 +83,14 @@ function renderElement(
 
     const items =
       (getByPath(stateModel, statePath) as unknown[] | undefined) ?? [];
+    const entries = filterRepeatEntries(
+      items,
+      statePath,
+      repeatVisibility.itemFilter,
+      ctx,
+    );
 
-    const itemChildren = items.map((item, index) => {
+    const itemChildren = entries.map(({ item, index }) => {
       const key =
         repeat.key && typeof item === "object" && item !== null
           ? String((item as Record<string, unknown>)[repeat.key!] ?? index)
