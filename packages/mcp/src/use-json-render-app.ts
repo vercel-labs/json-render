@@ -146,17 +146,13 @@ function isElementSpec(spec: Spec): boolean {
   );
 }
 
-/**
- * Extract a spec from a tool result. A UI spec in the first text block wins so
- * a tool can keep sending its spec as JSON text, while `structuredContent`
- * from a successful result covers hosts that wrap the spec in structured data.
- * Text JSON that is not a UI spec never shadows a structured spec.
- */
+/** Extract a spec from a successful tool result, or `null` for errors. A UI spec in the first text block wins; otherwise `structuredContent` supplies it, including when text is a summary. */
 function parseSpecFromToolResult(result: {
   content?: ToolResultContent[];
   structuredContent?: unknown;
   isError?: boolean;
 }): Spec | null {
+  if (result.isError) return null;
   const text = result.content?.find((item) => item.type === "text")?.text;
   if (text) {
     let parsed: Spec | null = null;
@@ -167,7 +163,6 @@ function parseSpecFromToolResult(result: {
     }
     if (parsed && isElementSpec(parsed)) return parsed;
   }
-  if (result.isError) return null;
   const spec = readSpec(result.structuredContent);
   if (!spec || !isElementSpec(spec)) {
     return null;

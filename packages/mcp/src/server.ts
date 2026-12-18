@@ -71,6 +71,22 @@ async function getExtApps() {
   return import("@modelcontextprotocol/ext-apps/server");
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function summarizeSpec(spec: unknown): string {
+  if (
+    isRecord(spec) &&
+    typeof spec.root === "string" &&
+    isRecord(spec.elements)
+  ) {
+    const count = Object.keys(spec.elements).length;
+    return `Rendered UI (${count} ${count === 1 ? "element" : "elements"}).`;
+  }
+  return "Rendered UI.";
+}
+
 /**
  * Register a json-render tool on an existing MCP server.
  *
@@ -103,8 +119,9 @@ export async function registerJsonRenderTool(
           }
         : {
             content: [
-              { type: "text" as const, text: JSON.stringify(outcome.spec) },
+              { type: "text" as const, text: summarizeSpec(outcome.spec) },
             ],
+            structuredContent: { spec: outcome.spec },
           };
     },
   );

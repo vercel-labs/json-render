@@ -76,12 +76,13 @@ import { JSONUIProvider, Renderer } from "@json-render/react";
 function McpAppView({ registry }) {
   const { spec, partialSpec, loading, error } = useJsonRenderApp();
   const current = partialSpec ?? spec;
-  if (error) return <div>Error: {error.message}</div>;
-  if (!current) return <div>Waiting...</div>;
+  if (!current) return <div>{error ? `Error: ${error.message}` : "Waiting..."}</div>;
   return (
-    <JSONUIProvider registry={registry} initialState={current.state ?? {}}>
+    <>{error && <div>Error: {error.message}</div>}
+    <JSONUIProvider registry={registry} initialState={spec?.state ?? {}}>
       <Renderer spec={current} registry={registry} loading={loading} />
     </JSONUIProvider>
+    </>
   );
 }
 ```
@@ -89,7 +90,7 @@ function McpAppView({ registry }) {
 ## Architecture
 
 1. `createMcpApp()` creates an `McpServer` and registers the tools for its `mode`: a `render-ui` tool with a `ui://` HTML resource, a `render-image` tool, or both
-2. The tools are registered with a catalog-derived `inputSchema` (components, props, events, actions, visibility) and a concise description of the spec format; invalid specs return `isError: true` with validation messages
+2. The tools are registered with a catalog-derived `inputSchema` (components, props, events, actions, visibility) and a concise description of the spec format; invalid specs return `isError: true` with validation messages, and valid results return `structuredContent: { spec }` with a short text summary
 3. The image tool validates resolved props against the original component schemas for every instance, including repeats and custom components, before invoking its renderer. `Text.text` and `Heading.text` must resolve to strings. It renders specs with `@json-render/image`. PNG returns an MCP image content block, and SVG returns a text block that contains the SVG string. Fonts are required for text, each image dimension is capped at 2048 pixels, and the rendered tree is capped at 2000 elements
 4. The HTML resource is a Vite-bundled single-file React app with json-render renderers
 5. Inside the iframe, `useJsonRenderApp()` connects to the host via `postMessage` and renders specs
@@ -107,7 +108,7 @@ function McpAppView({ registry }) {
 
 ## Client API (`@json-render/mcp/app`)
 
-- `useJsonRenderApp(options?)` - React hook, returns `{ spec, partialSpec, streaming, loading, connected, error, callServerTool }`
+- `useJsonRenderApp(options?)` - React hook, returns `{ spec, partialSpec, streaming, loading, connected, connecting, error, app, callServerTool }`; reads specs from the first text block or `structuredContent` and ignores error results
 - `buildAppHtml(options)` - generate HTML from bundled JS/CSS
 
 ## Building the iframe HTML

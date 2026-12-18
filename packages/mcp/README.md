@@ -70,13 +70,14 @@ function McpAppView({ registry }) {
   const { spec, partialSpec, loading, connected, error } = useJsonRenderApp();
   const current = partialSpec ?? spec;
 
-  if (error) return <div>Error: {error.message}</div>;
-  if (!current) return <div>Waiting for spec...</div>;
+  if (!current) return <div>{error ? `Error: ${error.message}` : "Waiting for spec..."}</div>;
 
   return (
-    <JSONUIProvider registry={registry} initialState={current.state ?? {}}>
+    <>{error && <div>Error: {error.message}</div>}
+    <JSONUIProvider registry={registry} initialState={spec?.state ?? {}}>
       <Renderer spec={current} registry={registry} loading={loading} />
     </JSONUIProvider>
+    </>
   );
 }
 ```
@@ -258,7 +259,7 @@ Options for the image tool, used by the `image` and `ui+image` modes and by `reg
 
 #### `registerJsonRenderTool(server, options)`
 
-Register a json-render tool on an existing `McpServer`. Returns a `Promise<void>` that resolves once the tool is registered. The `inputSchema` comes from the catalog, and `description` is optional: when omitted, a concise description is generated from the catalog. Invalid specs return `isError: true` with the validation messages.
+Register a json-render tool on an existing `McpServer`. Returns a `Promise<void>` that resolves once the tool is registered. The `inputSchema` comes from the catalog, and `description` is optional: when omitted, a concise description is generated from the catalog. Invalid specs return `isError: true` with the validation messages. A valid result carries the spec in `structuredContent` as `{ spec }` next to a short text summary.
 
 #### `registerJsonRenderResource(server, options)`
 
@@ -284,7 +285,7 @@ Default catalog for the image tool. It combines the `@json-render/image` schema 
 
 React hook for the iframe-side app. Connects to the MCP host, receives tool input and tool results, and maintains the current json-render spec.
 
-The hook accepts a spec directly or wrapped as `{ spec }`. It looks for a JSON spec in the first text block, then checks `structuredContent` from a successful tool result. `partialSpec` holds the latest spec from streaming tool input, and `streaming` is `true` until the tool result arrives, the host cancels the call (`ui/notifications/tool-cancelled`), or the connection closes. Render `partialSpec ?? spec` to show the interface while it is generated.
+The hook accepts a spec directly or wrapped as `{ spec }`. It reads a JSON spec from the first text block, or from `structuredContent` when the text block is only a summary. Error results are ignored. `partialSpec` holds the latest spec from streaming tool input, and `streaming` is `true` until the tool result arrives, the host cancels the call (`ui/notifications/tool-cancelled`), or the connection closes. Render `partialSpec ?? spec` to show the interface while it is generated.
 
 Returns `{ spec, partialSpec, streaming, loading, connected, connecting, error, app, callServerTool }`.
 

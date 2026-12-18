@@ -28,6 +28,9 @@ const one = (
   elements: { a: { type, props, children: [], ...extra } },
 });
 
+const specOf = (r: { structuredContent?: unknown }) =>
+  (r.structuredContent as { spec?: any })?.spec;
+
 function refsIn(node: unknown, into: string[] = []): string[] {
   if (Array.isArray(node)) {
     for (const item of node) refsIn(item, into);
@@ -142,7 +145,11 @@ async function connect(catalog: Catalog, description?: string) {
       (res.content as { type: string; text?: string }[]).find(
         (c) => c.type === "text",
       )?.text ?? "";
-    return { isError: res.isError === true, text };
+    return {
+      isError: res.isError === true,
+      text,
+      structuredContent: res.structuredContent as { spec?: unknown },
+    };
   };
   return {
     client,
@@ -225,7 +232,10 @@ describe("@json-render/mcp server", () => {
 
       const ok = await call(validSpec);
       expect(ok.isError).toBe(false);
-      expect(JSON.parse(ok.text)).toEqual(validSpec);
+      expect([ok.structuredContent?.spec, ok.text]).toEqual([
+        validSpec,
+        "Rendered UI (2 elements).",
+      ]);
 
       const bogus = await call({
         ...validSpec,
@@ -241,13 +251,30 @@ describe("@json-render/mcp server", () => {
     }
   });
 
+  it("returns structuredContent with a concise text summary", async () => {
+    const { call, close } = await connect(reproCatalog);
+    try {
+      const spec = one("Text", { text: "Hello" });
+      const res = await call(spec);
+      expect([res.structuredContent, res.text]).toEqual([
+        { spec },
+        "Rendered UI (1 element).",
+      ]);
+    } finally {
+      await close();
+    }
+  });
+
   it("accepts a JSON-stringified spec", async () => {
     const { client, call, close } = await connect(reproCatalog);
     try {
       const spec = one("Button", { label: "Go" });
       const parsed = await call(JSON.stringify(spec));
       expect(parsed.isError).toBe(false);
-      expect(JSON.parse(parsed.text)).toEqual(spec);
+      expect([parsed.structuredContent?.spec, parsed.text]).toEqual([
+        spec,
+        "Rendered UI (1 element).",
+      ]);
 
       const invalidJson = await call("{bad");
       expect(invalidJson.isError).toBe(true);
@@ -320,13 +347,14 @@ describe("@json-render/mcp server", () => {
         ),
       );
       expect(nullPlaceholders.isError).toBe(false);
-      expect(JSON.parse(nullPlaceholders.text).elements.a.on.press).toEqual([
+      expect(specOf(nullPlaceholders).elements.a.on.press).toEqual([
         {
           action: "validateForm",
           confirm: { title: "Confirm", message: "Proceed?" },
         },
         { action: "setState", params: { statePath: "/x", value: null } },
       ]);
+      expect(nullPlaceholders.text).toBe("Rendered UI (1 element).");
 
       const rejected = [
         one("Text", { text: 123 }),
@@ -429,13 +457,14 @@ describe("@json-render/mcp server", () => {
       ).toBe(false);
       const omitted = await call(one("Card", { title: "Overview" }));
       expect(omitted.isError).toBe(false);
-      expect(JSON.parse(omitted.text).elements.a.props).toEqual({
+      expect(specOf(omitted).elements.a.props).toEqual({
         title: "Overview",
         description: null,
         maxWidth: null,
         centered: null,
         className: null,
       });
+      expect(omitted.text).toBe("Rendered UI (1 element).");
       expect((await call(one("Button", {}))).isError).toBe(true);
       expect(
         (
@@ -491,9 +520,10 @@ describe("@json-render/mcp server", () => {
       };
       const ok = await call(spec);
       expect(ok.isError).toBe(false);
-      expect(JSON.parse(ok.text).elements.a.props).toEqual(
+      expect([specOf(ok).elements.a.props, ok.text]).toEqual([
         spec.elements.a.props,
-      );
+        "Rendered UI (1 element).",
+      ]);
     } finally {
       await close();
     }
@@ -626,10 +656,11 @@ describe("@json-render/mcp server", () => {
         ),
       );
       expect(ok.isError).toBe(false);
-      expect(JSON.parse(ok.text).elements.a).toMatchObject({
+      expect(specOf(ok).elements.a).toMatchObject({
         props: { title: null, mode: "configured", rows: [{ align: null }] },
         on: { press: { action: "pin", params: { id: null } } },
       });
+      expect(ok.text).toBe("Rendered UI (1 element).");
 
       const bad = await call(
         one(
@@ -707,7 +738,10 @@ describe("@json-render/mcp server", () => {
     try {
       const res = await rawSpec.call("hello");
       expect(res.isError).toBe(false);
-      expect(JSON.parse(res.text)).toBe("hello");
+      expect([res.structuredContent?.spec, res.text]).toEqual([
+        "hello",
+        "Rendered UI.",
+      ]);
     } finally {
       await rawSpec.close();
     }
@@ -747,10 +781,11 @@ describe("@json-render/mcp server", () => {
         },
       });
       expect(ok.isError).toBe(false);
-      expect(JSON.parse(ok.text)).toMatchObject({
+      expect(ok.structuredContent?.spec).toMatchObject({
         theme: "dark",
         elements: { b: { meta: { id: 1 } } },
       });
+      expect(ok.text).toBe("Rendered UI (1 element).");
       const missingRequired = await extendedFlat.call({
         root: "b",
         elements: { b: { type: "Box", props: {}, children: [] } },
@@ -784,11 +819,12 @@ describe("@json-render/mcp server", () => {
         }),
       );
       expect(res.isError).toBe(false);
-      expect(JSON.parse(res.text).elements.a.props).toEqual({
+      expect(specOf(res).elements.a.props).toEqual({
         config: { $state: "/cfg" },
         enabled: { $state: "/on" },
         parsed: 42,
       });
+      expect(res.text).toBe("Rendered UI (1 element).");
     } finally {
       await permissive.close();
     }
@@ -858,7 +894,10 @@ describe("@json-render/mcp server", () => {
         | { type: string; text?: string }[]
         | undefined;
       expect(called.result?.isError).toBeUndefined();
-      expect(JSON.parse(content?.[0]?.text ?? "")).toEqual(spec);
+      expect([
+        (called.result?.structuredContent as { spec?: unknown })?.spec,
+        content?.[0]?.text,
+      ]).toEqual([spec, "Rendered UI (1 element)."]);
 
       const resource = await post(
         "resources/read",
