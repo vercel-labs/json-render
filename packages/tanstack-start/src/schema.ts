@@ -141,7 +141,7 @@ function startAppPromptTemplate(context: PromptContext): string {
     "Every child and named-slot key must reference an existing element",
     "Escape route-key slashes as ~1 in JSON Patch paths",
     "Use Link for navigation between routes",
-    "Use repeat for lists and include realistic state data",
+    "Use repeat for lists backed by state",
     "Create a cohesive application with consistent layouts",
     ...customRules,
   ];

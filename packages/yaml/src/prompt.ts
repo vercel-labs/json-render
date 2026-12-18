@@ -344,9 +344,6 @@ export function yamlPrompt(
     "CRITICAL: You MUST include state whenever your UI displays data via these expressions or uses repeat to iterate over arrays.",
   );
   lines.push(
-    "Include realistic sample data. For lists: 3-5 items with relevant fields. Never leave arrays empty.",
-  );
-  lines.push(
     'When content comes from the state model, use { "$state": "/some/path" } dynamic props instead of hardcoding values.',
   );
   lines.push(

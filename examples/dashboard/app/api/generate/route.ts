@@ -6,7 +6,11 @@ import { headers } from "next/headers";
 
 export const maxDuration = 30;
 
-const SYSTEM_PROMPT = dashboardCatalog.prompt();
+const SYSTEM_PROMPT = dashboardCatalog.prompt({
+  customRules: [
+    "Include realistic sample data in state for charts, metrics, and tables when the user prompt does not provide specific data.",
+  ],
+});
 
 const DEFAULT_MODEL = "anthropic/claude-haiku-4.5";
 
