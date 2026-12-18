@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ReactElement, ReactNode } from "react";
-import { render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StateProvider, ValidationProvider } from "@json-render/react";
 import type { EventHandle } from "@json-render/react";
 
@@ -305,14 +305,22 @@ function renderRadio(props: Partial<ShadcnProps<"Radio">>) {
 }
 
 describe("Radio", () => {
-  it("accepts specs without direction and renders a vertical group", () => {
+  it("accepts specs without direction, keeps vertical layout, and preserves both-axis arrow navigation", async () => {
     expect(
       shadcnComponentDefinitions.Radio.props.safeParse(radioProps).success,
     ).toBe(true);
     renderRadio({});
     const group = screen.getByRole("radiogroup");
-    expect(group.getAttribute("aria-orientation")).toBe("vertical");
+    expect(group.getAttribute("aria-orientation")).toBeNull();
     expect(group.className).toBe("grid gap-3");
+    const [first, second] = screen.getAllByRole("radio");
+    act(() => {
+      first!.focus();
+    });
+    fireEvent.keyDown(first!, { key: "ArrowRight" });
+    await waitFor(() => expect(document.activeElement).toBe(second));
+    fireEvent.keyDown(second!, { key: "ArrowUp" });
+    await waitFor(() => expect(document.activeElement).toBe(first));
   });
 
   it("renders options horizontally when direction is horizontal", () => {

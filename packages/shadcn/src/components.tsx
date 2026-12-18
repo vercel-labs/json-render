@@ -917,17 +917,14 @@ export const shadcnComponents = {
       bindings?.value ?? "",
       hasValidation ? { checks: props.checks ?? [], validateOn } : undefined,
     );
-    const orientation =
-      props.direction === "horizontal" ? "horizontal" : "vertical";
-
     return (
       <div className="space-y-2">
         {props.label && <Label>{props.label}</Label>}
         <RadioGroup
           value={value}
-          orientation={orientation}
+          orientation={props.direction ?? undefined}
           className={
-            orientation === "horizontal"
+            props.direction === "horizontal"
               ? "flex flex-wrap items-center gap-4"
               : undefined
           }
