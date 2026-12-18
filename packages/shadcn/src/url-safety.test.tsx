@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { shadcnComponents } from "./components";
+import { shadcnComponentDefinitions } from "./catalog";
 
 const blocked = [
   "javascript:alert(1)",
@@ -69,6 +70,40 @@ describe("shadcn-react URL props", () => {
       link.props.onClick({ preventDefault });
       expect(preventDefault).not.toHaveBeenCalled();
     }
+  });
+
+  it("accepts Link specs without target in catalog validation", () => {
+    const result = shadcnComponentDefinitions.Link.props.safeParse({
+      label: "Docs",
+      href: "https://example.com",
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it("sets Link target and rel only for allowlisted targets", () => {
+    const cases = [
+      ["_blank", "_blank", "noopener noreferrer"],
+      ["_self", "_self", undefined],
+      ["evil_tab", undefined, undefined],
+      [null, undefined, undefined],
+    ] as const;
+
+    for (const [target, expectedTarget, expectedRel] of cases) {
+      const link = renderComponent("Link", {
+        label: "Docs",
+        href: "https://example.com",
+        target,
+      });
+      expect(link.props.target).toBe(expectedTarget);
+      expect(link.props.rel).toBe(expectedRel);
+    }
+
+    const omitted = renderComponent("Link", {
+      label: "Docs",
+      href: "https://example.com",
+    });
+    expect(omitted.props.target).toBeUndefined();
+    expect(omitted.props.rel).toBeUndefined();
   });
 
   it("rejects unsafe Image and Avatar sources", () => {

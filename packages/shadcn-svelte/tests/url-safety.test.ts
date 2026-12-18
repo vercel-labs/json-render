@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import { shadcnComponentDefinitions } from "../src/catalog.js";
 import UrlSafetyHarness from "./test-fixtures/UrlSafetyHarness.test.svelte";
 
 const blocked = [
@@ -54,6 +55,41 @@ describe("shadcn-svelte URL props", () => {
         screen.getByRole("link", { name: "Docs" }).getAttribute("href"),
       ).toBe(href);
       expect(container.innerHTML).not.toContain('href="#"');
+      unmount();
+    }
+  });
+
+  it("accepts Link specs without target in catalog validation", () => {
+    const result = shadcnComponentDefinitions.Link.props.safeParse({
+      label: "Docs",
+      href: "https://example.com",
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it("sets Link target and rel only for allowlisted targets", () => {
+    const cases = [
+      ["_blank", "_blank", "noopener noreferrer"],
+      ["_self", "_self", null],
+      ["evil_tab", null, null],
+      [null, null, null],
+      [undefined, null, null],
+    ] as const;
+
+    for (const [target, expectedTarget, expectedRel] of cases) {
+      const { unmount } = render(UrlSafetyHarness, {
+        props: {
+          component: "Link",
+          props: {
+            href: "https://example.com",
+            ...(target === undefined ? {} : { target }),
+          },
+        },
+      });
+
+      const link = screen.getByRole("link", { name: "Docs" });
+      expect(link.getAttribute("target")).toBe(expectedTarget);
+      expect(link.getAttribute("rel")).toBe(expectedRel);
       unmount();
     }
   });
