@@ -21,6 +21,7 @@ import TestServerItem from "./fixtures/TestServerItem.svelte";
 import TestServerList from "./fixtures/TestServerList.svelte";
 import TestServerLayout from "./fixtures/TestServerLayout.svelte";
 import TestServerError from "./fixtures/TestServerError.svelte";
+import TestServerElement from "./fixtures/TestServerElement.svelte";
 
 const catalog = defineCatalog(schema, {
   components: {
@@ -200,6 +201,37 @@ describe("server renderer", () => {
     });
     expect(calls).toBe(1);
     expect(tree?.status).toBe("render");
+  });
+
+  it("passes element identity and repeat index to components", () => {
+    const spec = specWith({
+      root: element("List", {}, { children: ["top", "item"] }),
+      top: element("Probe"),
+      item: element(
+        "List",
+        {},
+        {
+          repeat: { statePath: "/rows", key: "id" },
+          visible: [{ $item: "keep", eq: true }],
+          children: ["probe"],
+        },
+      ),
+      probe: element("Probe"),
+    });
+    const html = serverHtml(spec, {
+      components: { List: TestServerList, Probe: TestServerElement },
+      catalog: undefined,
+      state: {
+        rows: [
+          { id: "a", keep: true },
+          { id: "b", keep: false },
+          { id: "c", keep: true },
+        ],
+      },
+    });
+    expect(html).toContain("<i>Probe:top:-:false</i>");
+    expect(html).toContain("<i>Probe:probe:0:true</i>");
+    expect(html).toContain("<i>Probe:probe:2:true</i>");
   });
 
   it("strips client features into static HTML", () => {
