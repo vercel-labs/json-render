@@ -32,6 +32,26 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
+      "worker": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.server.mjs",
+        "require": "./dist/index.server.js"
+      },
+      "browser": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.mjs",
+        "require": "./dist/index.js"
+      },
+      "deno": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.server.mjs",
+        "require": "./dist/index.server.js"
+      },
+      "node": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.server.mjs",
+        "require": "./dist/index.server.js"
+      },
       "types": "./dist/index.d.ts",
       "import": "./dist/index.mjs",
       "require": "./dist/index.js"
