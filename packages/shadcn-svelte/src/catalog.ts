@@ -355,6 +355,7 @@ export const shadcnComponentDefinitions = {
       value: z.string().nullable(),
       checks: validationCheckSchema,
       validateOn: validateOnSchema,
+      direction: z.enum(["vertical", "horizontal"]).nullish(),
     }),
     events: ["change"],
     description:

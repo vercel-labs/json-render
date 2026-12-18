@@ -1,9 +1,11 @@
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/svelte";
+import { shadcnComponentDefinitions } from "../src/catalog.js";
 import ButtonHarness from "./test-fixtures/ButtonHarness.test.svelte";
 import InputStateHarness from "./test-fixtures/InputStateHarness.test.svelte";
 import InputValidationHarness from "./test-fixtures/InputValidationHarness.test.svelte";
 import DialogHarness from "./test-fixtures/DialogHarness.test.svelte";
+import RadioHarness from "./test-fixtures/RadioHarness.test.svelte";
 
 // bits-ui schedules a 24ms body-scroll-lock cleanup when a Dialog unmounts.
 // Let it run while jsdom still exists instead of after the environment teardown.
@@ -53,5 +55,33 @@ describe("shadcn-svelte component behavior", () => {
     expect(onStateChange).toHaveBeenCalledWith([
       { path: "/dialog/open", value: false },
     ]);
+  });
+
+  const radioProps = {
+    label: "Result",
+    name: "result",
+    options: ["Pass", "Fail"],
+    value: null,
+    checks: null,
+    validateOn: null,
+  };
+
+  it("accepts specs without direction and defaults to vertical", () => {
+    expect(
+      shadcnComponentDefinitions.Radio.props.safeParse(radioProps).success,
+    ).toBe(true);
+    render(RadioHarness, { props: { props: radioProps } });
+    const group = screen.getByRole("radiogroup");
+    expect(group.getAttribute("data-orientation")).toBe("vertical");
+    expect(group.className).toBe("grid gap-3 w-full");
+  });
+
+  it("lays options out horizontally when direction is horizontal", () => {
+    render(RadioHarness, {
+      props: { props: { ...radioProps, direction: "horizontal" } },
+    });
+    const group = screen.getByRole("radiogroup");
+    expect(group.getAttribute("data-orientation")).toBe("horizontal");
+    expect(group.className).toBe("w-full flex flex-wrap items-center gap-4");
   });
 });
