@@ -1045,9 +1045,15 @@ export const shadcnComponents = {
 
   Link: ({ props, on }: BaseComponentProps<ShadcnProps<"Link">>) => {
     const href = sanitizeUrl(props.href);
+    const target =
+      props.target === "_blank" || props.target === "_self"
+        ? props.target
+        : undefined;
     return (
       <a
         href={href ?? "#"}
+        target={target}
+        rel={target === "_blank" ? "noopener noreferrer" : undefined}
         className="text-primary underline-offset-4 hover:underline text-sm font-medium"
         onClick={(e) => {
           if (href === undefined) e.preventDefault();

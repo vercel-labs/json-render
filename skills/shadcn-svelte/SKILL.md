@@ -102,7 +102,7 @@ Then render in your Svelte component:
 
 ### Input
 - **Button** - Button with label, variant (primary, secondary, danger), disabled
-- **Link** - Anchor link with label and href
+- **Link** - Anchor link with label, href, target (`_self` or `_blank`); `_blank` opens a new tab with `rel="noopener noreferrer"`
 - **Input** - Text input with label, name, type, placeholder, value, checks
 - **Textarea** - Multi-line input with label, name, placeholder, rows, value, checks
 - **Select** - Dropdown select with label, name, options (string[]), value, checks
