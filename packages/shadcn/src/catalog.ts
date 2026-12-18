@@ -77,6 +77,7 @@ export const shadcnComponentDefinitions = {
       orientation: z.enum(["horizontal", "vertical"]).nullable(),
     }),
     description: "Visual separator line",
+    example: { orientation: "horizontal" },
   },
 
   Tabs: {
@@ -94,6 +95,12 @@ export const shadcnComponentDefinitions = {
     events: ["change"],
     description:
       "Tab navigation. Use { $bindState } on value for active tab binding.",
+    example: {
+      tabs: [
+        { label: "Overview", value: "overview" },
+        { label: "Settings", value: "settings" },
+      ],
+    },
   },
 
   Accordion: {
@@ -108,6 +115,13 @@ export const shadcnComponentDefinitions = {
     }),
     description:
       "Collapsible sections. Items as [{title, content}]. Type 'single' (default) or 'multiple'.",
+    example: {
+      items: [
+        { title: "Shipping", content: "Ships in 2-3 days." },
+        { title: "Returns", content: "30-day return policy." },
+      ],
+      type: "single",
+    },
   },
 
   Collapsible: {
@@ -117,6 +131,7 @@ export const shadcnComponentDefinitions = {
     }),
     slots: ["default"],
     description: "Collapsible section with trigger. Children render inside.",
+    example: { title: "Advanced settings", defaultOpen: false },
   },
 
   Dialog: {
@@ -128,6 +143,7 @@ export const shadcnComponentDefinitions = {
     slots: ["default"],
     description:
       "Modal dialog. Set openPath to a boolean state path. Use setState to toggle.",
+    example: { title: "Edit profile", openPath: "/dialog/open" },
   },
 
   Drawer: {
@@ -139,6 +155,7 @@ export const shadcnComponentDefinitions = {
     slots: ["default"],
     description:
       "Bottom sheet drawer. Set openPath to a boolean state path. Use setState to toggle.",
+    example: { title: "Filters", openPath: "/drawer/open" },
   },
 
   Carousel: {
@@ -151,6 +168,12 @@ export const shadcnComponentDefinitions = {
       ),
     }),
     description: "Horizontally scrollable carousel of cards.",
+    example: {
+      items: [
+        { title: "Slide 1", description: "First slide" },
+        { title: "Slide 2", description: "Second slide" },
+      ],
+    },
   },
 
   // ==========================================================================
@@ -201,6 +224,7 @@ export const shadcnComponentDefinitions = {
     }),
     description:
       "Image component. Renders an img tag when src is provided, otherwise a placeholder.",
+    example: { src: "/hero.png", alt: "Product preview" },
   },
 
   Avatar: {
@@ -255,6 +279,7 @@ export const shadcnComponentDefinitions = {
       rounded: z.boolean().nullable(),
     }),
     description: "Loading placeholder skeleton",
+    example: { width: "100%", height: "1rem", rounded: true },
   },
 
   Spinner: {
@@ -263,6 +288,7 @@ export const shadcnComponentDefinitions = {
       label: z.string().nullable(),
     }),
     description: "Loading spinner indicator",
+    example: { size: "md", label: "Loading" },
   },
 
   Tooltip: {
@@ -271,6 +297,7 @@ export const shadcnComponentDefinitions = {
       text: z.string(),
     }),
     description: "Hover tooltip. Shows content on hover over text.",
+    example: { text: "Help", content: "Opens the help center" },
   },
 
   Popover: {
@@ -279,6 +306,7 @@ export const shadcnComponentDefinitions = {
       content: z.string(),
     }),
     description: "Popover that appears on click of trigger.",
+    example: { trigger: "Details", content: "Additional item information." },
   },
 
   // ==========================================================================
@@ -318,6 +346,12 @@ export const shadcnComponentDefinitions = {
     }),
     description:
       "Multi-line text input. Use { $bindState } on value for binding. Use checks for validation. validateOn controls timing (default: blur).",
+    example: {
+      label: "Message",
+      name: "message",
+      placeholder: "Write your message",
+      rows: 4,
+    },
   },
 
   Select: {
@@ -333,6 +367,11 @@ export const shadcnComponentDefinitions = {
     events: ["change"],
     description:
       "Dropdown select input. Use { $bindState } on value for binding. Use checks for validation. validateOn controls timing (default: change).",
+    example: {
+      label: "Country",
+      name: "country",
+      options: ["United States", "Canada"],
+    },
   },
 
   Checkbox: {
@@ -346,6 +385,7 @@ export const shadcnComponentDefinitions = {
     events: ["change"],
     description:
       "Checkbox input. Use { $bindState } on checked for binding. Use checks for validation. validateOn controls timing (default: change).",
+    example: { label: "Subscribe", name: "subscribe" },
   },
 
   Radio: {
@@ -361,6 +401,7 @@ export const shadcnComponentDefinitions = {
     events: ["change"],
     description:
       "Radio button group. Use { $bindState } on value for binding. Use checks for validation. validateOn controls timing (default: change).",
+    example: { label: "Plan", name: "plan", options: ["Free", "Pro"] },
   },
 
   Switch: {
@@ -374,6 +415,7 @@ export const shadcnComponentDefinitions = {
     events: ["change"],
     description:
       "Toggle switch. Use { $bindState } on checked for binding. Use checks for validation. validateOn controls timing (default: change).",
+    example: { label: "Notifications", name: "notifications" },
   },
 
   Slider: {
@@ -386,6 +428,7 @@ export const shadcnComponentDefinitions = {
     }),
     events: ["change"],
     description: "Range slider input. Use { $bindState } on value for binding.",
+    example: { label: "Volume", min: 0, max: 100, step: 1 },
   },
 
   // ==========================================================================
@@ -412,6 +455,7 @@ export const shadcnComponentDefinitions = {
     events: ["press"],
     description:
       'Anchor link. Set target to "_blank" to open a new tab with rel="noopener noreferrer". Bind on.press for click handler.',
+    example: { label: "Learn more", href: "https://example.com" },
   },
 
   DropdownMenu: {
@@ -428,6 +472,13 @@ export const shadcnComponentDefinitions = {
     events: ["select"],
     description:
       "Dropdown menu with trigger button and selectable items. Use { $bindState } on value for selected item binding.",
+    example: {
+      label: "Actions",
+      items: [
+        { label: "Edit", value: "edit" },
+        { label: "Delete", value: "delete" },
+      ],
+    },
   },
 
   Toggle: {
@@ -439,6 +490,7 @@ export const shadcnComponentDefinitions = {
     events: ["change"],
     description:
       "Toggle button. Use { $bindState } on pressed for state binding.",
+    example: { label: "Bold", pressed: false },
   },
 
   ToggleGroup: {
@@ -455,6 +507,13 @@ export const shadcnComponentDefinitions = {
     events: ["change"],
     description:
       "Group of toggle buttons. Type 'single' (default) or 'multiple'. Use { $bindState } on value.",
+    example: {
+      items: [
+        { label: "List", value: "list" },
+        { label: "Grid", value: "grid" },
+      ],
+      type: "single",
+    },
   },
 
   ButtonGroup: {
@@ -470,6 +529,12 @@ export const shadcnComponentDefinitions = {
     events: ["change"],
     description:
       "Segmented button group. Use { $bindState } on selected for selected value.",
+    example: {
+      buttons: [
+        { label: "Day", value: "day" },
+        { label: "Week", value: "week" },
+      ],
+    },
   },
 
   Pagination: {
@@ -480,6 +545,7 @@ export const shadcnComponentDefinitions = {
     events: ["change"],
     description:
       "Page navigation. Use { $bindState } on page for current page number.",
+    example: { totalPages: 5, page: 1 },
   },
 };
 
