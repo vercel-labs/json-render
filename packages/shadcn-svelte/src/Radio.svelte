@@ -35,7 +35,6 @@
   );
 
   const value = $derived(bound.current ?? localValue);
-  const orientation = $derived(props.direction === "horizontal" ? "horizontal" : "vertical");
 
   function choose(next: string) {
     localValue = next;
@@ -51,8 +50,8 @@
   {/if}
   <RadioGroup
     {value}
-    orientation={orientation}
-    class={orientation === "horizontal" ? "flex flex-wrap items-center gap-4" : undefined}
+    orientation={props.direction ?? undefined}
+    class={props.direction === "horizontal" ? "flex flex-wrap items-center gap-4" : undefined}
     onValueChange={choose}
     name={props.name}
   >
