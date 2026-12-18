@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { ReactElement, ReactNode } from "react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { StateProvider, ValidationProvider } from "@json-render/react";
 import type { EventHandle } from "@json-render/react";
 
 import { shadcnComponents } from "./components";
-import type { ShadcnProps } from "./catalog";
+import { shadcnComponentDefinitions, type ShadcnProps } from "./catalog";
 
 const noop = () => {};
 
@@ -276,5 +278,55 @@ describe("min-w-0 child cascade", () => {
     expect(
       compareSpecificity(specificity(".host>*"), specificity(".min-w-9")),
     ).toBe(0);
+  });
+});
+
+const radioProps = {
+  label: "Result",
+  name: "result",
+  options: ["Pass", "Fail"],
+  value: null,
+  checks: null,
+  validateOn: null,
+};
+
+function renderRadio(props: Partial<ShadcnProps<"Radio">>) {
+  return render(
+    <StateProvider>
+      <ValidationProvider>
+        <shadcnComponents.Radio
+          props={{ ...radioProps, ...props }}
+          emit={noop}
+          on={eventHandle}
+        />
+      </ValidationProvider>
+    </StateProvider>,
+  );
+}
+
+describe("Radio", () => {
+  it("accepts specs without direction, keeps vertical layout, and preserves both-axis arrow navigation", async () => {
+    expect(
+      shadcnComponentDefinitions.Radio.props.safeParse(radioProps).success,
+    ).toBe(true);
+    renderRadio({});
+    const group = screen.getByRole("radiogroup");
+    expect(group.getAttribute("aria-orientation")).toBeNull();
+    expect(group.className).toBe("grid gap-3");
+    const [first, second] = screen.getAllByRole("radio");
+    act(() => {
+      first!.focus();
+    });
+    fireEvent.keyDown(first!, { key: "ArrowRight" });
+    await waitFor(() => expect(document.activeElement).toBe(second));
+    fireEvent.keyDown(second!, { key: "ArrowUp" });
+    await waitFor(() => expect(document.activeElement).toBe(first));
+  });
+
+  it("renders options horizontally when direction is horizontal", () => {
+    renderRadio({ direction: "horizontal" });
+    const group = screen.getByRole("radiogroup");
+    expect(group.getAttribute("aria-orientation")).toBe("horizontal");
+    expect(group.className).toBe("flex flex-wrap items-center gap-4");
   });
 });
