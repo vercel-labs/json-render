@@ -80,7 +80,7 @@ describe("server conditions", () => {
     expect(fn).not.toContain("<script");
   });
 
-  it("bounds DAG, cycle, repeat, prop, repeat-path, and unknown-type log expansion during SSR", () => {
+  it("bounds DAG, cycle, repeat, prop, repeat-path, visibility, and log expansion during SSR", () => {
     const { stdout, stderr } = runNode(
       "module",
       `${SSR_PRELUDE}
@@ -93,10 +93,13 @@ describe("server conditions", () => {
       for (let i = 0; i < 25; i++) dag["n" + i] = { type: "Box", props: {}, children: ["n" + (i + 1), "n" + (i + 1)] };
       const dagRepeat = { n14: { type: "Box", props: {}, repeat: { statePath: "/a".repeat(2000) }, children: ["leaf"] }, leaf: { type: "Box", props: {}, children: [] } };
       for (let i = 0; i < 14; i++) dagRepeat["n" + i] = { type: "Box", props: {}, children: ["n" + (i + 1), "n" + (i + 1)] };
+      const dagVis = { n14: { type: "Box", props: {}, visible: { $state: "/bigNum", gt: 0 }, children: [] } };
+      for (let i = 0; i < 14; i++) dagVis["n" + i] = { type: "Box", props: {}, children: ["n" + (i + 1), "n" + (i + 1)] };
       const hugeType = "X".repeat(50_000);
       console.log(JSON.stringify({
         dag: count({ root: "n0", elements: dag }),
         dagRepeat: count({ root: "n0", elements: dagRepeat }, {}),
+        dagVis: count({ root: "n0", elements: dagVis }, { bigNum: " ".repeat(200_000) + "42" }),
         cycle: count({ root: "a", elements: { a: { type: "Box", props: {}, children: ["b"] }, b: { type: "Box", props: {}, children: ["a"] } } }),
         repeat: count({ root: "r", elements: { r: { type: "Box", props: {}, repeat: { statePath: "/items" }, children: ["c"] }, c: { type: "Box", props: {}, children: [] } } }, { items: Array(15000).fill(1) }),
         heavyProps: count({ root: "r", elements: { r: { type: "Box", props: {}, repeat: { statePath: "/items" }, children: ["c"] }, c: { type: "Box", props: { data: { $state: "/big" } }, children: [] } } }, { items: Array(500).fill(1), big: Array(1000).fill(1) }),
@@ -104,9 +107,10 @@ describe("server conditions", () => {
         unknownType: count({ root: "r", elements: { r: { type: "Box", props: {}, repeat: { statePath: "/items" }, children: ["u"] }, u: { type: hugeType, props: {}, children: [] } } }, { items: Array(500).fill(1) }),
       }));`,
     );
-    const { dag, dagRepeat, cycle, repeat, heavyProps, heavyText, unknownType } = JSON.parse(stdout);
+    const { dag, dagRepeat, dagVis, cycle, repeat, heavyProps, heavyText, unknownType } = JSON.parse(stdout);
     expect(dag).toBeLessThanOrEqual(10_000);
     expect(dagRepeat).toBeLessThan(300);
+    expect(dagVis).toBeLessThan(30);
     expect(cycle).toBe(2);
     expect(repeat).toBeLessThanOrEqual(10_000);
     expect(heavyProps).toBeLessThan(200);
