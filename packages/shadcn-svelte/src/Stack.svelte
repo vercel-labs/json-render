@@ -41,6 +41,7 @@
     gapMap[props.gap ?? "md"] ?? "gap-3",
     alignMap[props.align ?? "start"] ?? "items-start",
     justifyMap[props.justify ?? "start"] ?? "",
+    props.className,
   )}
 >
   {@render children?.()}
