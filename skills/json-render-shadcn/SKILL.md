@@ -127,7 +127,7 @@ const { registry } = defineRegistry(catalog, {
 - **Textarea** - Multi-line input with label, name, placeholder, rows, value, checks
 - **Select** - Dropdown select with label, name, options (string[]), value, checks
 - **Checkbox** - Checkbox with label, name, checked, checks, validateOn
-- **Radio** - Radio group with label, name, options (string[]), value, checks, validateOn
+- **Radio** - Radio group with label, name, options (string[]), value, checks, validateOn, direction (vertical|horizontal)
 - **Switch** - Toggle switch with label, name, checked, checks, validateOn
 - **Slider** - Range slider with label, min, max, step, value
 - **Toggle** - Toggle button with label, pressed, variant

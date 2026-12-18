@@ -182,7 +182,7 @@ const { registry } = defineRegistry(catalog, {
 | `Textarea` | Multi-line text input with validation and `validateOn` |
 | `Select` | Dropdown select with validation and `validateOn` |
 | `Checkbox` | Checkbox input with validation and `validateOn` |
-| `Radio` | Radio button group with validation and `validateOn` |
+| `Radio` | Radio button group with validation, `validateOn`, and `direction` (vertical/horizontal) |
 | `Switch` | Toggle switch with validation and `validateOn` |
 | `Slider` | Range slider |
 | `Toggle` | Toggle button |

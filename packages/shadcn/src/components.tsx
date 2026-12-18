@@ -908,12 +908,17 @@ export const shadcnComponents = {
       bindings?.value ?? "",
       hasValidation ? { checks: props.checks ?? [], validateOn } : undefined,
     );
-
     return (
       <div className="space-y-2">
         {props.label && <Label>{props.label}</Label>}
         <RadioGroup
           value={value}
+          orientation={props.direction ?? undefined}
+          className={
+            props.direction === "horizontal"
+              ? "flex flex-wrap items-center gap-4"
+              : undefined
+          }
           onValueChange={(v) => {
             setValue(v);
             if (hasValidation && validateOn === "change") validate();
