@@ -128,8 +128,8 @@ const { registry } = defineRegistry(catalog, {
 | Component | Description |
 |-----------|-------------|
 | `Card` | Container card with optional title and description |
-| `Stack` | Flex container (horizontal/vertical) with gap, alignment, justify |
-| `Grid` | Grid layout (1-6 columns) |
+| `Stack` | Flex container (horizontal/vertical) with gap (none, sm, md, lg, xl), alignment, justify |
+| `Grid` | Grid layout (1-6 columns, collapses to 1 or 2 on small screens) with gap (sm, md, lg, xl) |
 | `Separator` | Visual separator line |
 
 ### Navigation
@@ -177,12 +177,12 @@ const { registry } = defineRegistry(catalog, {
 | Component | Description |
 |-----------|-------------|
 | `Button` | Clickable button with variants |
-| `Link` | Anchor link |
+| `Link` | Anchor link with optional `target` (`_blank` opens a new tab with `rel="noopener noreferrer"`) |
 | `Input` | Text input with label, validation, and `validateOn` timing |
 | `Textarea` | Multi-line text input with validation and `validateOn` |
 | `Select` | Dropdown select with validation and `validateOn` |
 | `Checkbox` | Checkbox input with validation and `validateOn` |
-| `Radio` | Radio button group with validation and `validateOn` |
+| `Radio` | Radio button group with validation, `validateOn`, and `direction` (vertical/horizontal) |
 | `Switch` | Toggle switch with validation and `validateOn` |
 | `Slider` | Range slider |
 | `Toggle` | Toggle button |
