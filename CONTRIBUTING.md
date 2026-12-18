@@ -104,7 +104,7 @@ Do not add `--port` flags to dev scripts; portless assigns the ports.
 
 ### Adding a public package
 
-A new public `@json-render/*` package needs:
+A new public `@json-render/*` package needs the following. `pnpm test` runs `tests/conventions`, which checks every public package for a README, an API page and a skill, declared imports, and Tailwind classes only with a Tailwind dependency:
 
 - A README at `packages/<name>/README.md`.
 - A row in the root README package table.
