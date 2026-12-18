@@ -5,7 +5,7 @@
   import StackComponent from "../../src/Stack.svelte";
 
   interface Props {
-    component: "Grid" | "Stack" | "Card";
+    component: "Card" | "Grid" | "Stack";
     props: Record<string, unknown>;
   }
 
@@ -18,10 +18,10 @@
   });
 </script>
 
-{#if component === "Grid"}
-  <GridComponent props={props as ShadcnProps<"Grid">} emit={() => {}} {on} />
-{:else if component === "Stack"}
-  <StackComponent props={props as ShadcnProps<"Stack">} emit={() => {}} {on} />
-{:else}
+{#if component === "Card"}
   <CardComponent props={props as ShadcnProps<"Card">} emit={() => {}} {on} />
+{:else if component === "Grid"}
+  <GridComponent props={props as ShadcnProps<"Grid">} emit={() => {}} {on} />
+{:else}
+  <StackComponent props={props as ShadcnProps<"Stack">} emit={() => {}} {on} />
 {/if}

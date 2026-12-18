@@ -8,7 +8,7 @@ afterEach(() => {
 });
 
 function renderClasses(
-  component: "Grid" | "Stack",
+  component: "Card" | "Grid" | "Stack",
   props: Record<string, unknown>,
 ): string[] {
   const { container } = render(LayoutHarness, { props: { component, props } });
@@ -64,6 +64,27 @@ describe("shadcn-svelte Grid and Stack layout", () => {
         justify: "start",
       }),
     ).toContain("gap-6");
+  });
+
+  it("accepts and forwards className on Grid, Stack, and Card", () => {
+    const cases = [
+      ["Grid", { columns: 2, gap: "md", className: "custom-grid" }, "custom-grid"],
+      [
+        "Stack",
+        { direction: "vertical", gap: "md", align: "start", justify: "start", className: "custom-stack" },
+        "custom-stack",
+      ],
+      [
+        "Card",
+        { title: "Overview", description: null, maxWidth: null, centered: null, className: "custom-card" },
+        "custom-card",
+      ],
+    ] as const;
+
+    for (const [component, props, expectedClass] of cases) {
+      expect(shadcnComponentDefinitions[component].props.safeParse(props).success).toBe(true);
+      expect(renderClasses(component, props)).toContain(expectedClass);
+    }
   });
 });
 
