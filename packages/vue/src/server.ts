@@ -9,12 +9,14 @@ import {
 import {
   evaluateStaticSpec,
   StaticEvalError,
+  toServerElementInfo,
   type Catalog,
   type ComputedFunction,
   type DirectiveDefinition,
   type InferCatalogComponents,
   type InferComponentProps,
   type ResolvedNode,
+  type ServerComponentProps,
   type Spec,
   type StateModel,
   type StaticEvalCatalog,
@@ -22,10 +24,7 @@ import {
   type StaticEvalOptions,
 } from "@json-render/core";
 
-/** Props passed to a server component. */
-export interface ServerComponentProps<P = Record<string, unknown>> {
-  props: P;
-}
+export type { ServerComponentProps, ServerElementInfo } from "@json-render/core";
 
 /** A component that renders static spec content on the server. */
 export type ServerComponent<P = Record<string, unknown>> = Component<
@@ -125,7 +124,11 @@ function materialize(
       slots[name] = () => rendered;
     }
   }
-  const vnodeProps = { key: node.key, props: node.props };
+  const vnodeProps = {
+    key: node.key,
+    props: node.props,
+    element: toServerElementInfo(node),
+  };
   return slots ? h(Component, vnodeProps, slots) : h(Component, vnodeProps);
 }
 

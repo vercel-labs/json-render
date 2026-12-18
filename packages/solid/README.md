@@ -266,5 +266,5 @@ const components = {
 const html = renderToString(() => renderSpec(spec, { components, catalog }));
 ```
 
-- Components receive `{ props, children, slots }` via `createComponent`. Children and slots resolve lazily inside the parent Solid `Context.Provider`, while static errors are reported eagerly.
+- Components receive `{ props, element, children, slots }` via `createComponent`, where `element` is `{ key, type, repeatIndex? }` (`repeatIndex` only on repeated children, keeping the original array index after filtering). Children and slots resolve lazily inside the parent Solid `Context.Provider`, while static errors are reported eagerly.
 - Fatal evaluation errors always throw `StaticEvalError`; element errors throw unless `onError` returns fallback output or `null`.

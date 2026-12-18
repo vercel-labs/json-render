@@ -7,19 +7,23 @@ import {
 import {
   evaluateStaticSpec,
   StaticEvalError,
+  toServerElementInfo,
   type Catalog,
   type InferCatalogComponents,
   type InferComponentProps,
   type ResolvedNode,
+  type ServerComponentProps as CoreServerComponentProps,
   type Spec,
   type StaticEvalIssue,
   type StaticEvalOptions,
   type StaticEvalResult,
 } from "@json-render/core";
 
+export type { ServerElementInfo } from "@json-render/core";
+
 /** Props passed to a server component. */
-export interface ServerComponentProps<P = Record<string, unknown>> {
-  props: P;
+export interface ServerComponentProps<P = Record<string, unknown>>
+  extends CoreServerComponentProps<P> {
   children?: ReactNode;
   slots?: Record<string, ReactNode>;
 }
@@ -83,9 +87,10 @@ function materialize(
     node.children === undefined
       ? undefined
       : node.children.map((child) => materialize(child, components, onError));
+  const element = toServerElementInfo(node);
   const props = slots
-    ? { key: node.key, props: node.props, slots }
-    : { key: node.key, props: node.props };
+    ? { key: node.key, props: node.props, slots, element }
+    : { key: node.key, props: node.props, element };
   return children === undefined
     ? createElement(Component, props)
     : createElement(Component, props, children);

@@ -16,7 +16,9 @@ import { schema } from "./schema";
 import {
   renderSpec,
   ServerRenderer,
+  type ServerComponentProps,
   type ServerComponents,
+  type ServerElementInfo,
   type ServerRenderOptions,
 } from "./server";
 
@@ -278,6 +280,41 @@ describe("server renderer", () => {
         components: labelComponents,
       }),
     ).toBe("<ul>Name</ul>");
+  });
+
+  it("passes element identity and repeat index to components", () => {
+    const seen: ServerElementInfo[] = [];
+    const Probe = ({ element: info }: ServerComponentProps) => {
+      seen.push(info);
+      return `${info.type}:${info.key}:${info.repeatIndex ?? "-"}`;
+    };
+    const spec = specWith({
+      root: element("List", {}, { children: ["top", "item"] }),
+      top: element("Probe"),
+      item: element(
+        "List",
+        {},
+        {
+          repeat: { statePath: "/rows", key: "id" },
+          visible: [{ $item: "keep", eq: true }],
+          children: ["probe"],
+        },
+      ),
+      probe: element("Probe"),
+    });
+    const html = render(spec, {
+      components: { List: ({ children }) => text(children), Probe },
+      state: {
+        rows: [
+          { id: "a", keep: true },
+          { id: "b", keep: false },
+          { id: "c", keep: true },
+        ],
+      },
+    });
+    expect(html).toBe("Probe:top:-Probe:probe:0Probe:probe:2");
+    expect(seen.map((info) => info.repeatIndex)).toEqual([undefined, 0, 2]);
+    expect("repeatIndex" in seen[0]!).toBe(false);
   });
 
   it("renders real Solid SSR HTML from the built ESM and CJS entries", () => {

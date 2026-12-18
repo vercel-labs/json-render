@@ -2,18 +2,22 @@ import { createComponent, type Component, type JSX } from "solid-js";
 import {
   evaluateStaticSpec,
   StaticEvalError,
+  toServerElementInfo,
   type Catalog,
   type InferCatalogComponents,
   type InferComponentProps,
   type ResolvedNode,
+  type ServerComponentProps as CoreServerComponentProps,
   type Spec,
   type StaticEvalIssue,
   type StaticEvalOptions,
 } from "@json-render/core";
 
+export type { ServerElementInfo } from "@json-render/core";
+
 /** Props passed to a server component. */
-export interface ServerComponentProps<P = Record<string, unknown>> {
-  props: P;
+export interface ServerComponentProps<P = Record<string, unknown>>
+  extends CoreServerComponentProps<P> {
   children?: JSX.Element;
   slots?: Record<string, JSX.Element>;
 }
@@ -116,6 +120,7 @@ function materialize(
   }
   const componentProps: ServerComponentProps<Record<string, unknown>> = {
     props: node.props,
+    element: toServerElementInfo(node),
   };
   if (node.children !== undefined) {
     const kids = node.children;

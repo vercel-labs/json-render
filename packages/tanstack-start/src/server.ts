@@ -4,6 +4,7 @@ export { createStartApp } from "./create-app";
 export { renderPage } from "./render-page";
 export type {
   ServerComponentProps,
+  ServerElementInfo,
   ServerComponent,
   ServerComponents,
   ServerRegistry,

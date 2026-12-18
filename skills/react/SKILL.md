@@ -323,8 +323,8 @@ const Card = ({ props, children }: BaseComponentProps<{ title?: string }>) => (
 
 Use `@json-render/react/server` to render specs inside React Server Components or Node SSR with no `"use client"` boundary or client runtime overhead:
 
-- Exports: `renderSpec(spec, options)`, `<ServerRenderer spec={spec} ... />`, `materializeSpec(result, options)`, and types `ServerComponentProps`, `ServerComponent`, `ServerComponents<C>`, `ServerRegistry`, `ServerRenderOptions`, `ServerRendererProps`.
-- Type component maps with `satisfies ServerComponents<typeof catalog>`. Components receive `{ props, children, slots }` only (no `emit` or `on`), supporting sync Server Components, `async` Server Components, and `"use client"` islands.
+- Exports: `renderSpec(spec, options)`, `<ServerRenderer spec={spec} ... />`, `materializeSpec(result, options)`, and types `ServerComponentProps`, `ServerElementInfo`, `ServerComponent`, `ServerComponents<C>`, `ServerRegistry`, `ServerRenderOptions`, `ServerRendererProps`.
+- Type component maps with `satisfies ServerComponents<typeof catalog>`. Components receive `{ props, element, children, slots }` only (no `emit` or `on`), where `element` is `{ key, type, repeatIndex? }` with `repeatIndex` present only on repeated children, supporting sync Server Components, `async` Server Components, and `"use client"` islands.
 - Supports read-only expressions (`$state`, `$cond`, `$item`, `$index`, `$computed`, `$template`), `visible`, `repeat`, named `slots`, directives, and optional post-resolution `catalog` validation.
 - Rejects `on`, `watch`, `$bindState`, and `$bindItem` by default (`clientFeatures: "error"`); pass `clientFeatures: "strip"` to keep static output.
 - Throws `StaticEvalError` by default on element errors; pass `onError` to return fallback JSX or `null` to drop only the failing subtree.

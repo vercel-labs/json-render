@@ -6,14 +6,18 @@ import {
   type InferCatalogComponents,
   type InferComponentProps,
   type ResolvedNode,
+  type ServerComponentProps as CoreServerComponentProps,
   type Spec,
   type StaticEvalIssue,
   type StaticEvalOptions,
 } from "@json-render/core";
 
+export type { ServerElementInfo } from "@json-render/core";
+export { toServerElementInfo } from "@json-render/core";
+
 /** Props passed to a server component. */
-export interface ServerComponentProps<P = Record<string, unknown>> {
-  props: P;
+export interface ServerComponentProps<P = Record<string, unknown>>
+  extends CoreServerComponentProps<P> {
   children?: Snippet;
   renderSlot?: Snippet<[string]>;
 }
