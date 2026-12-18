@@ -12,7 +12,7 @@ import {
   type Component,
 } from "solid-js";
 import { isServer } from "solid-js/web";
-import { exceedsServerPropBudget, hasUnsafeSolidProp } from "./safe-props";
+import { chargeServerPath, exceedsServerPropBudget, hasUnsafeSolidProp } from "./safe-props";
 import type {
   UIElement,
   Spec,
@@ -35,6 +35,8 @@ import {
   isDevtoolsActive,
   subscribeDevtoolsActive,
   createDirectiveRegistry,
+  TextBudget,
+  TextBudgetError,
   type PropResolutionContext,
   type VisibilityContext as CoreVisibilityContext,
 } from "@json-render/core";
@@ -131,7 +133,7 @@ function useDirectives(): DirectiveRegistry | undefined {
 }
 
 interface ServerTraversal {
-  budget: { remaining: number; values: number; chars: number; warnings: Set<string> };
+  budget: { remaining: number; values: number; chars: number; warnings: Set<string>; text: TextBudget };
   depth: number;
   ancestors: ReadonlySet<string>;
   key: string;
@@ -152,6 +154,13 @@ const clipLabel = (v: string): string =>
 const isSsrExhausted = (ssr?: ServerTraversal): boolean =>
   Boolean(isServer && ssr && !(ssr.budget.remaining > 0 && ssr.budget.values > 0 && ssr.budget.chars > 0));
 
+function checkServerPath(path: string, ssr?: ServerTraversal): boolean {
+  if (!isServer || !ssr) return true;
+  if (chargeServerPath(path, ssr.budget)) return true;
+  warnServerStop(ssr);
+  return false;
+}
+
 function warnServer(ssr: ServerTraversal | undefined, msg: string): void {
   if (isServer && ssr) {
     if (ssr.budget.warnings.has(msg) || ssr.budget.warnings.size >= MAX_SSR_WARNINGS) return;
@@ -166,10 +175,26 @@ function warnServerStop(ssr: ServerTraversal): null {
 }
 
 function sliceForServer<T>(list: T[], ssr?: ServerTraversal, perItem = 1): T[] {
+  if (!Array.isArray(list)) return [];
   if (!isServer || !ssr) return list;
   if (perItem <= 0 || isSsrExhausted(ssr)) return [];
   const limit = Math.ceil(ssr.budget.remaining / perItem);
   return list.length > limit ? list.slice(0, limit) : list;
+}
+
+function resolveChild(spec: Spec, childKey: unknown, ssr?: ServerTraversal): UIElement | null | undefined {
+  if (isSsrExhausted(ssr)) return null;
+  if (typeof childKey !== "string") {
+    if (isServer && ssr) ssr.budget.remaining -= 1;
+    return null;
+  }
+  const el = getOwn(spec.elements, childKey);
+  if (!el && isServer && ssr) {
+    ssr.budget.remaining -= 1;
+    ssr.budget.chars -= childKey.length;
+    if (isSsrExhausted(ssr)) return warnServerStop(ssr);
+  }
+  return el;
 }
 
 interface ElementRendererProps {
@@ -198,28 +223,28 @@ function useDevtoolsActive() {
  * Element renderer component.
  */
 function ElementRenderer(props: ElementRendererProps) {
+  const repeatScope = useRepeatScope();
   const ssr = isServer ? props.ssr : undefined;
   if (ssr) {
     if (isSsrExhausted(ssr)) return warnServerStop(ssr);
     ssr.budget.remaining -= 1;
-    if (typeof props.element.type !== "string") return warnServerStop(ssr);
-    ssr.budget.chars -= props.element.type.length + ssr.key.length;
-    if (
-      isSsrExhausted(ssr) ||
-      ssr.depth > MAX_SSR_DEPTH ||
-      ssr.ancestors.has(ssr.key) ||
-      exceedsServerPropBudget(props.element.props, ssr.budget) ||
-      (props.element.visible !== undefined &&
-        exceedsServerPropBudget(props.element.visible, ssr.budget))
-    ) {
+    const el = props.element;
+    const bp = repeatScope?.basePath ?? "";
+    if (typeof el.type !== "string" || typeof el.props !== "object" || el.props === null || Array.isArray(el.props)) {
       return warnServerStop(ssr);
     }
+    ssr.budget.chars -= el.type.length + ssr.key.length;
+    if (
+      isSsrExhausted(ssr) || ssr.depth > MAX_SSR_DEPTH || ssr.ancestors.has(ssr.key) ||
+      exceedsServerPropBudget(el.props, ssr.budget, bp) ||
+      (el.visible !== undefined && exceedsServerPropBudget(el.visible, ssr.budget, bp)) ||
+      (el.repeat !== undefined && exceedsServerPropBudget(el.repeat, ssr.budget, bp))
+    ) return warnServerStop(ssr);
   }
   const nextSsr = ssr
     ? { budget: ssr.budget, depth: ssr.depth + 1, ancestors: new Set([...ssr.ancestors, ssr.key]), key: ssr.key }
     : undefined;
 
-  const repeatScope = useRepeatScope();
   const { ctx } = useVisibility();
   const { execute } = useActions();
   const stateStore = useStateStore();
@@ -240,17 +265,26 @@ function ElementRenderer(props: ElementRendererProps) {
       ...(repeatItem !== undefined ? { repeatItem } : {}),
       ...(repeatIndex !== undefined ? { repeatIndex } : {}),
       ...(repeatBasePath !== undefined ? { repeatBasePath } : {}),
+      ...(ssr ? { textBudget: ssr.budget.text } : {}),
       functions,
       directives,
     };
   });
 
   // Evaluate visibility (now supports $item/$index inside repeat scopes)
-  const isVisible = createMemo(() =>
-    props.element.visible === undefined
-      ? true
-      : evaluateVisibility(props.element.visible, fullCtx()),
-  );
+  const isVisible = createMemo(() => {
+    if (props.element.visible === undefined) return true;
+    try {
+      return evaluateVisibility(props.element.visible, fullCtx());
+    } catch (err) {
+      if (ssr && err instanceof TextBudgetError) {
+        ssr.budget.remaining = 0;
+        warnServerStop(ssr);
+        return false;
+      }
+      throw err;
+    }
+  });
 
   // Create emit function that resolves events to action bindings.
   const emit = async (eventName: string) => {
@@ -337,23 +371,49 @@ function ElementRenderer(props: ElementRendererProps) {
 
   // Resolve $bindState/$bindItem expressions → bindings map (prop name → state path)
   const elementBindings = createMemo(() => {
+    if (ssr && (isSsrExhausted(ssr) || !isVisible())) return undefined;
     const rawProps = props.element.props as Record<string, unknown>;
-    return resolveBindings(rawProps, fullCtx());
+    try {
+      return resolveBindings(rawProps, fullCtx());
+    } catch (err) {
+      if (ssr && err instanceof TextBudgetError) {
+        ssr.budget.remaining = 0;
+        warnServerStop(ssr);
+        return undefined;
+      }
+      throw err;
+    }
   });
 
   // Resolve dynamic prop expressions ($state, $item, $index, $bindState, $bindItem, $cond/$then/$else)
   const resolvedElement = createMemo(() => {
+    if (ssr && (isSsrExhausted(ssr) || !isVisible())) return props.element;
     const rawProps = props.element.props as Record<string, unknown>;
-    const resolvedProps = resolveElementProps(rawProps, fullCtx());
-    return resolvedProps !== props.element.props
-      ? { ...props.element, props: resolvedProps }
-      : props.element;
+    try {
+      const resolvedProps = resolveElementProps(rawProps, fullCtx());
+      return resolvedProps !== props.element.props
+        ? { ...props.element, props: resolvedProps }
+        : props.element;
+    } catch (err) {
+      if (ssr && err instanceof TextBudgetError) {
+        ssr.budget.remaining = 0;
+        warnServerStop(ssr);
+        return props.element;
+      }
+      throw err;
+    }
   });
+
+  if (isSsrExhausted(ssr)) return null;
 
   return (
     <Show when={isVisible()}>
       <ErrorBoundary
         fallback={(err) => {
+          if (ssr && err instanceof TextBudgetError) {
+            ssr.budget.remaining = 0;
+            return warnServerStop(ssr);
+          }
           const msg = `[json-render] Rendering error in <${clipLabel(props.element.type)}>:`;
           if (!ssr || (!ssr.budget.warnings.has(msg) && ssr.budget.warnings.size < MAX_SSR_WARNINGS)) {
             ssr?.budget.warnings.add(msg);
@@ -433,17 +493,9 @@ function ElementRendererContent(props: ElementRendererContentProps) {
           ) : (
             <For each={sliceForServer(props.resolvedElement.children ?? [], props.ssr)}>
               {(childKey) => {
-                if (isSsrExhausted(props.ssr)) return null;
-                if (typeof childKey !== "string") {
-                  if (isServer && props.ssr) props.ssr.budget.remaining -= 1;
-                  return null;
-                }
-                const childElement = () => getOwn(props.spec.elements, childKey);
-                if (isServer && props.ssr && !childElement()) {
-                  props.ssr.budget.remaining -= 1;
-                  props.ssr.budget.chars -= childKey.length;
-                  if (isSsrExhausted(props.ssr)) return warnServerStop(props.ssr);
-                }
+                const ssrChild = isServer ? resolveChild(props.spec, childKey, props.ssr) : undefined;
+                if (ssrChild === null) return null;
+                const childElement = () => (isServer ? ssrChild : getOwn(props.spec.elements, childKey));
                 return (
                   <Show
                     when={childElement()}
@@ -519,30 +571,29 @@ function RepeatChildren(props: RepeatChildrenProps) {
   const stateStore = useStateStore();
   const repeat = () => props.element.repeat!;
   const parentScope = useRepeatScope();
-  const statePath = () => {
-    const resolved = resolveRepeatStatePath(
-      repeat().statePath,
-      parentScope?.basePath,
-    );
+  const statePath = createMemo(() => {
+    const raw = repeat().statePath;
+    const rawStr = typeof raw === "string" ? raw : raw && typeof raw === "object" && typeof raw.$item === "string" ? raw.$item : undefined;
+    if (isServer && (rawStr === undefined || !checkServerPath(rawStr, props.ssr))) return undefined;
+    const resolved = resolveRepeatStatePath(raw, parentScope?.basePath);
     if (resolved === undefined) {
       warnServer(props.ssr, "[json-render/solid] $item in repeat.statePath used outside of a repeat scope");
+      return undefined;
     }
-    return resolved;
-  };
+    return resolved === rawStr || checkServerPath(resolved, props.ssr) ? resolved : undefined;
+  });
 
-  const items = () =>
-    sliceForServer(
-      statePath() === undefined
-        ? []
-        : ((getByPath(stateStore.state, statePath()!) as unknown[] | undefined) ?? []),
-      props.ssr,
-      (props.element.children ?? []).length,
-    );
+  const items = () => {
+    const path = statePath();
+    const raw = path === undefined ? undefined : getByPath(stateStore.state, path);
+    return sliceForServer(Array.isArray(raw) ? raw : [], props.ssr, Array.isArray(props.element.children) ? props.element.children.length : 0);
+  };
 
   return (
     <For each={items()}>
       {(itemValue, index) => {
         if (isSsrExhausted(props.ssr)) return null;
+        if (isServer && !checkServerPath(resolveRepeatItemStatePath(statePath()!, index()), props.ssr)) return null;
         const key = () => {
           const r = repeat();
           return r.key && typeof itemValue === "object" && itemValue !== null
@@ -558,17 +609,9 @@ function RepeatChildren(props: RepeatChildrenProps) {
           >
             <For each={sliceForServer(props.element.children ?? [], props.ssr)}>
               {(childKey) => {
-                if (isSsrExhausted(props.ssr)) return null;
-                if (typeof childKey !== "string") {
-                  if (isServer && props.ssr) props.ssr.budget.remaining -= 1;
-                  return null;
-                }
-                const childElement = () => getOwn(props.spec.elements, childKey);
-                if (isServer && props.ssr && !childElement()) {
-                  props.ssr.budget.remaining -= 1;
-                  props.ssr.budget.chars -= childKey.length;
-                  if (isSsrExhausted(props.ssr)) return warnServerStop(props.ssr);
-                }
+                const ssrChild = isServer ? resolveChild(props.spec, childKey, props.ssr) : undefined;
+                if (ssrChild === null) return null;
+                const childElement = () => (isServer ? ssrChild : getOwn(props.spec.elements, childKey));
                 return (
                   <Show
                     when={childElement()}
@@ -626,7 +669,13 @@ export function Renderer(props: RendererProps) {
           ssr={
             isServer
               ? {
-                  budget: { remaining: MAX_SSR_NODES, values: MAX_SSR_VALUES, chars: MAX_SSR_CHARS, warnings: new Set() },
+                  budget: {
+                    remaining: MAX_SSR_NODES,
+                    values: MAX_SSR_VALUES,
+                    chars: MAX_SSR_CHARS,
+                    warnings: new Set(),
+                    text: new TextBudget({ maxTotalChars: MAX_SSR_CHARS, maxResolvedEntries: MAX_SSR_VALUES }),
+                  },
                   depth: 0,
                   ancestors: new Set<string>(),
                   key: props.spec!.root,
