@@ -64,6 +64,8 @@ export {
   classifySpecStreamLine,
   applySpecStreamPatch,
   applySpecPatch,
+  applySpecPatchImmutable,
+  cloneAlongPath,
   nestedToFlat,
   compileSpecStream,
   createSpecStreamCompiler,

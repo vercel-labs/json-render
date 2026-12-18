@@ -9,11 +9,8 @@ import type {
   SpecDataPart,
 } from "@json-render/core";
 import {
-  setByPath,
-  getByPath,
-  addByPath,
-  removeByPath,
   createMixedStreamParser,
+  createSpecStreamCompiler,
   applySpecPatch,
   nestedToFlat,
   SPEC_DATA_PART_TYPE,
@@ -63,144 +60,6 @@ function parseLine(line: string): ParsedLine {
   } catch {
     return null;
   }
-}
-
-/**
- * Set a value at a spec path (for add/replace operations).
- */
-function setSpecValue(newSpec: Spec, path: string, value: unknown): void {
-  if (path === "/root") {
-    newSpec.root = value as string;
-    return;
-  }
-
-  if (path === "/state") {
-    newSpec.state = value as Record<string, unknown>;
-    return;
-  }
-
-  if (path.startsWith("/state/")) {
-    if (!newSpec.state) newSpec.state = {};
-    const statePath = path.slice("/state".length); // e.g. "/posts"
-    setByPath(newSpec.state as Record<string, unknown>, statePath, value);
-    return;
-  }
-
-  if (path.startsWith("/elements/")) {
-    const pathParts = path.slice("/elements/".length).split("/");
-    const elementKey = pathParts[0];
-    if (!elementKey) return;
-
-    if (pathParts.length === 1) {
-      newSpec.elements[elementKey] = value as UIElement;
-    } else {
-      const element = newSpec.elements[elementKey];
-      if (element) {
-        const propPath = "/" + pathParts.slice(1).join("/");
-        const newElement = { ...element };
-        setByPath(
-          newElement as unknown as Record<string, unknown>,
-          propPath,
-          value,
-        );
-        newSpec.elements[elementKey] = newElement;
-      }
-    }
-  }
-}
-
-/**
- * Remove a value at a spec path.
- */
-function removeSpecValue(newSpec: Spec, path: string): void {
-  if (path === "/state") {
-    delete newSpec.state;
-    return;
-  }
-
-  if (path.startsWith("/state/") && newSpec.state) {
-    const statePath = path.slice("/state".length);
-    removeByPath(newSpec.state as Record<string, unknown>, statePath);
-    return;
-  }
-
-  if (path.startsWith("/elements/")) {
-    const pathParts = path.slice("/elements/".length).split("/");
-    const elementKey = pathParts[0];
-    if (!elementKey) return;
-
-    if (pathParts.length === 1) {
-      const { [elementKey]: _, ...rest } = newSpec.elements;
-      newSpec.elements = rest;
-    } else {
-      const element = newSpec.elements[elementKey];
-      if (element) {
-        const propPath = "/" + pathParts.slice(1).join("/");
-        const newElement = { ...element };
-        removeByPath(
-          newElement as unknown as Record<string, unknown>,
-          propPath,
-        );
-        newSpec.elements[elementKey] = newElement;
-      }
-    }
-  }
-}
-
-/**
- * Get a value at a spec path.
- */
-function getSpecValue(spec: Spec, path: string): unknown {
-  if (path === "/root") return spec.root;
-  if (path === "/state") return spec.state;
-  if (path.startsWith("/state/") && spec.state) {
-    const statePath = path.slice("/state".length);
-    return getByPath(spec.state as Record<string, unknown>, statePath);
-  }
-  return getByPath(spec as unknown as Record<string, unknown>, path);
-}
-
-/**
- * Apply an RFC 6902 JSON patch to the current spec.
- * Supports add, remove, replace, move, copy, and test operations.
- */
-function applyPatch(spec: Spec, patch: JsonPatch): Spec {
-  const newSpec = {
-    ...spec,
-    elements: { ...spec.elements },
-    ...(spec.state ? { state: { ...spec.state } } : {}),
-  };
-
-  switch (patch.op) {
-    case "add":
-    case "replace": {
-      setSpecValue(newSpec, patch.path, patch.value);
-      break;
-    }
-    case "remove": {
-      removeSpecValue(newSpec, patch.path);
-      break;
-    }
-    case "move": {
-      if (!patch.from) break;
-      const moveValue = getSpecValue(newSpec, patch.from);
-      removeSpecValue(newSpec, patch.from);
-      setSpecValue(newSpec, patch.path, moveValue);
-      break;
-    }
-    case "copy": {
-      if (!patch.from) break;
-      const copyValue = getSpecValue(newSpec, patch.from);
-      setSpecValue(newSpec, patch.path, copyValue);
-      break;
-    }
-    case "test": {
-      // test is a no-op for rendering purposes (validation only)
-      break;
-    }
-  }
-
-  return newSpec;
 }
 
 /**
@@ -276,11 +135,13 @@ export function useUIStream({
 
       // Start with previous spec if provided, otherwise empty spec
       const previousSpec = context?.previousSpec as Spec | undefined;
-      let currentSpec: Spec =
+      const compiler = createSpecStreamCompiler<Spec>(
         previousSpec && previousSpec.root
-          ? { ...previousSpec, elements: { ...previousSpec.elements } }
-          : { root: "", elements: {} };
-      setSpec(currentSpec);
+          ? previousSpec
+          : { root: "", elements: {} },
+        { onDiagnostic: () => {} },
+      );
+      setSpec(compiler.getResult());
 
       try {
         const response = await fetch(api, {
@@ -289,7 +150,7 @@ export function useUIStream({
           body: JSON.stringify({
             prompt,
             context,
-            currentSpec,
+            currentSpec: compiler.getResult(),
           }),
           signal: controller.signal,
         });
@@ -339,8 +200,7 @@ export function useUIStream({
               setUsage(result.usage);
             } else {
               setRawLines((prev) => [...prev, trimmed]);
-              currentSpec = applyPatch(currentSpec, result.patch);
-              setSpec({ ...currentSpec });
+              setSpec(compiler.applyPatch(result.patch));
             }
           }
         }
@@ -354,14 +214,13 @@ export function useUIStream({
               setUsage(result.usage);
             } else {
               setRawLines((prev) => [...prev, trimmed]);
-              currentSpec = applyPatch(currentSpec, result.patch);
-              setSpec({ ...currentSpec });
+              setSpec(compiler.applyPatch(result.patch));
             }
           }
         }
 
         if (controller.signal.aborted) return;
-        onCompleteRef.current?.(currentSpec);
+        onCompleteRef.current?.(compiler.getResult());
       } catch (err) {
         if (controller.signal.aborted || (err as Error).name === "AbortError") {
           return;
@@ -777,7 +636,10 @@ export function useChatUI({
 
       // Mutable state for accumulating the assistant response
       let accumulatedText = "";
-      let currentSpec: Spec = { root: "", elements: {} };
+      const compiler = createSpecStreamCompiler<Spec>(
+        { root: "", elements: {} },
+        { onDiagnostic: () => {} },
+      );
       let hasSpec = false;
 
       try {
@@ -815,21 +677,10 @@ export function useChatUI({
         const parser = createMixedStreamParser({
           onPatch(patch) {
             hasSpec = true;
-            applySpecPatch(currentSpec, patch);
+            const snapshot = compiler.applyPatch(patch);
             setMessages((prev) =>
               prev.map((m) =>
-                m.id === assistantId
-                  ? {
-                      ...m,
-                      spec: {
-                        root: currentSpec.root,
-                        elements: { ...currentSpec.elements },
-                        ...(currentSpec.state
-                          ? { state: { ...currentSpec.state } }
-                          : {}),
-                      },
-                    }
-                  : m,
+                m.id === assistantId ? { ...m, spec: snapshot } : m,
               ),
             );
           },
@@ -857,15 +708,7 @@ export function useChatUI({
           id: assistantId,
           role: "assistant",
           text: accumulatedText,
-          spec: hasSpec
-            ? {
-                root: currentSpec.root,
-                elements: { ...currentSpec.elements },
-                ...(currentSpec.state
-                  ? { state: { ...currentSpec.state } }
-                  : {}),
-              }
-            : null,
+          spec: hasSpec ? compiler.getResult() : null,
         };
         onCompleteRef.current?.(finalMessage);
       } catch (err) {
