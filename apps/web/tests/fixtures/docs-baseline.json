@@ -311,9 +311,9 @@
       "title": "@json-render/core",
       "metadataTitle": "@json-render/core API | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/api/core\")\n\n# @json-render/core\n",
-      "sourceSha256": "ced0ce7cec65a7b58a66f6d518071a1a038cbbeddf7d5a1e5295768cd485c82a",
+      "sourceSha256": "de7000c9ca3730ea27372575b9a3a95ae2a8fb9c01c19d4e0a5ed91338da4927",
       "bodySha256": "a3c08cb3bad9a941fb2dd196e410f25c0ade3fce27004d5efdfd0f7f86477b09",
-      "markdownSha256": "05857d57d53cd902515245184931c575598fffb46e113c1d971988926b6a7248",
+      "markdownSha256": "54e12ae3b3a4eb5f8d610f68321a4601ab06036b35209cd6decc0d618ce12ad2",
       "headings": [
         {
           "title": "experimental_composeSpec",

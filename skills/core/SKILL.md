@@ -67,7 +67,13 @@ export const catalog = defineCatalog(schema, {
 ```typescript
 const systemPrompt = catalog.prompt(); // Uses schema's promptTemplate
 const systemPrompt = catalog.prompt({ customRules: ["Rule 1", "Rule 2"] });
+const systemPrompt = catalog.prompt({
+  components: { include: ["Card", "Text"] },
+  sections: { exclude: ["examples"] },
+});
 ```
+
+`components` filters which catalog components reach the prompt and `sections` filters the named parts (`format`, `examples`, `state`, `components`, `actions`, `rules`). Both take `include` and `exclude`, `include` wins, and unknown names log a warning and are ignored.
 
 ## SpecStream Utilities
 
