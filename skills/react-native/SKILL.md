@@ -119,6 +119,8 @@ Any prop value can be a data-driven expression resolved at render time:
 - **`{ "$bindItem": "field" }`** - two-way binding to a repeat item field. Use inside repeat scopes.
 - Nested lists use `{ "repeat": { "statePath": { "$item": "comments" } } }` inside an enclosing repeat.
 - **`{ "$cond": <condition>, "$then": <value>, "$else": <value> }`** - conditional value
+- **`{ "$computed": "fn", "args": { ... } }`** - calls registered functions with resolved args
+- **Filtered lists**: put `repeat` and an `$item` or `$index` visible condition on the same container to render only matching items. Filtered items keep their original array indices. Inside a nested repeat, the container's `visible` condition reads the outer repeat scope and gates the inner container.
 
 ```json
 {
@@ -131,6 +133,17 @@ Any prop value can be a data-driven expression resolved at render time:
 ```
 
 Components do not use a `statePath` prop for two-way binding. Use `{ "$bindState": "/path" }` on the natural value prop instead.
+
+Register `functions` for `$computed` expressions and `directives` for custom `$`-prefixed values on `VisibilityProvider` or `JSONUIProvider`, or pass them as props to the component returned by `createRenderer` (not the factory options). Both resolve in props, visibility conditions, and `useIsVisible`.
+
+```tsx
+<VisibilityProvider
+  functions={{ fullName: (args) => `${args.first} ${args.last}` }}
+  directives={[double]}
+>
+  <Renderer spec={spec} registry={registry} />
+</VisibilityProvider>
+```
 
 ## Built-in Actions
 
