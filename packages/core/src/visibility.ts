@@ -370,10 +370,21 @@ export interface VisibilityContext {
  * the context. Everything else is returned unchanged, so a plain object
  * operand keeps its identity for `eq`/`neq`.
  */
+function chargeVisibilityValue(
+  value: unknown,
+  ctx: VisibilityContext,
+): unknown {
+  if (typeof value === "string" && ctx.textBudget) {
+    ctx.textBudget.charge(value.length);
+  }
+  return value;
+}
+
 function resolveOperand(value: unknown, ctx: VisibilityContext): unknown {
-  return isPropExpression(value, ctx.directives)
+  const resolved = isPropExpression(value, ctx.directives)
     ? resolvePropValue(value, ctx)
     : value;
+  return chargeVisibilityValue(resolved, ctx);
 }
 
 /**
@@ -401,19 +412,19 @@ function resolveConditionValue(
   if (isIndexCondition(cond)) {
     return ctx.repeatIndex;
   }
+  let value: unknown;
   if (isItemCondition(cond)) {
     if (ctx.repeatItem === undefined) return undefined;
-    return cond.$item === ""
-      ? ctx.repeatItem
-      : getByPath(ctx.repeatItem, cond.$item);
+    value =
+      cond.$item === ""
+        ? ctx.repeatItem
+        : getByPath(ctx.repeatItem, cond.$item);
+  } else if (isValueCondition(cond)) {
+    value = resolvePropValue(cond.$value, ctx);
+  } else {
+    value = getByPath(ctx.stateModel, (cond as StateCondition).$state);
   }
-  // `$value` resolves any prop expression: literals, `$state`, `$item`,
-  // `$index`, `$computed`, `$template`, and custom directives.
-  if (isValueCondition(cond)) {
-    return resolvePropValue(cond.$value, ctx);
-  }
-  // StateCondition
-  return getByPath(ctx.stateModel, (cond as StateCondition).$state);
+  return chargeVisibilityValue(value, ctx);
 }
 
 type OrderedOperator = "gt" | "gte" | "lt" | "lte";
