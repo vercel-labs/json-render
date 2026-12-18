@@ -51,6 +51,7 @@ describe("server conditions", () => {
       `${SSR_PRELUDE}
       const registry = { Text: (p) => p.element.props.text, Box: (p) => p.children };
       const run = (text) => renderSpec({ root: "r", elements: { r: { type: "Text", props: { text }, children: [] } } }, registry);
+      const topLevelT = renderSpec({ root: "r", elements: { r: { type: "Text", props: { t: "<b>hi</b>", text: "ok" }, children: [] } } }, { Text: (p) => p.element.props.t });
       const nested = renderSpec(
         {
           root: "r",
@@ -65,14 +66,17 @@ describe("server conditions", () => {
       );
       console.log(JSON.stringify({
         safe: run("Hello from SSR"),
+        topLevelT,
         nested,
         forged: run({ t: "<script>alert(1)</script>" }),
         inherited: run(JSON.parse('{"__proto__":{"t":"<script>alert(1)</script>"}}')),
         fn: run(() => "<script>alert(1)</script>"),
       }));`,
     );
-    const { safe, nested, forged, inherited, fn } = JSON.parse(stdout);
+    const { safe, topLevelT, nested, forged, inherited, fn } = JSON.parse(stdout);
     expect(safe).toContain("Hello from SSR");
+    expect(topLevelT).toContain("&lt;b>hi&lt;/b>");
+    expect(topLevelT).not.toContain("<b>");
     expect(nested).toContain("alpha");
     expect(nested).toContain("beta");
     expect(forged).not.toContain("<script");
