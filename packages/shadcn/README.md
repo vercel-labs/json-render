@@ -177,7 +177,7 @@ const { registry } = defineRegistry(catalog, {
 | Component | Description |
 |-----------|-------------|
 | `Button` | Clickable button with variants |
-| `Link` | Anchor link |
+| `Link` | Anchor link with optional `target` (`_blank` opens a new tab with `rel="noopener noreferrer"`) |
 | `Input` | Text input with label, validation, and `validateOn` timing |
 | `Textarea` | Multi-line text input with validation and `validateOn` |
 | `Select` | Dropdown select with validation and `validateOn` |

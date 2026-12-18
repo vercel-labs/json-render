@@ -402,9 +402,11 @@ export const shadcnComponentDefinitions = {
     props: z.object({
       label: z.string(),
       href: z.string(),
+      target: z.enum(["_self", "_blank"]).nullish(),
     }),
     events: ["press"],
-    description: "Anchor link. Bind on.press for click handler.",
+    description:
+      'Anchor link. Set target to "_blank" to open a new tab with rel="noopener noreferrer". Bind on.press for click handler.',
   },
 
   DropdownMenu: {
