@@ -1,4 +1,10 @@
 const UNSAFE_SOLID_HTML = /[<>&"'`]/;
+const MAX_PROP_DEPTH = 64;
+
+export interface ServerValueBudget {
+  values: number;
+  chars: number;
+}
 
 function isSafeSolidRawField(value: unknown): boolean {
   if (value === null || value === undefined) return true;
@@ -6,25 +12,70 @@ function isSafeSolidRawField(value: unknown): boolean {
   return typeof value === "string" && !UNSAFE_SOLID_HTML.test(value);
 }
 
-/** True when a value is a function or contains Solid SSR raw nodes with unsafe markup. */
+function walkServerProp(
+  value: unknown,
+  ancestors: Set<object>,
+  depth: number,
+  checkUnsafe: boolean,
+  budget?: ServerValueBudget,
+): boolean {
+  if (depth > MAX_PROP_DEPTH) return true;
+  if (budget && --budget.values < 0) return true;
+  if (typeof value === "string") {
+    if (budget && (budget.chars -= value.length) < 0) return true;
+    return false;
+  }
+  if (typeof value === "function") return checkUnsafe;
+  if (typeof value !== "object" || value === null) return false;
+  if (ancestors.has(value)) return true;
+  ancestors.add(value);
+  try {
+    if (Array.isArray(value)) {
+      return value.some((item) =>
+        walkServerProp(item, ancestors, depth + 1, checkUnsafe, budget),
+      );
+    }
+    if (checkUnsafe && "t" in value) {
+      const raw = (value as { t: unknown }).t;
+      if (typeof raw === "string" && budget && (budget.chars -= raw.length) < 0) {
+        return true;
+      }
+      if (!isSafeSolidRawField(raw)) {
+        return true;
+      }
+    }
+    for (const key in value) {
+      if (budget && (budget.chars -= key.length) < 0) return true;
+      if (
+        walkServerProp(
+          (value as Record<string, unknown>)[key],
+          ancestors,
+          depth + 1,
+          checkUnsafe,
+          budget,
+        )
+      ) {
+        return true;
+      }
+    }
+    return false;
+  } finally {
+    ancestors.delete(value);
+  }
+}
+
+/** True when a value contains functions, unsafe Solid SSR raw nodes, or exceeds depth/resource budgets. */
 export function hasUnsafeSolidProp(
   value: unknown,
-  seen: WeakSet<object>,
+  budget?: ServerValueBudget,
 ): boolean {
-  if (typeof value === "function") return true;
-  if (typeof value !== "object" || value === null) return false;
-  if (seen.has(value)) return false;
-  seen.add(value);
-  if (Array.isArray(value)) {
-    return value.some((item) => hasUnsafeSolidProp(item, seen));
-  }
-  if ("t" in value && !isSafeSolidRawField((value as { t: unknown }).t)) {
-    return true;
-  }
-  for (const key in value) {
-    if (hasUnsafeSolidProp((value as Record<string, unknown>)[key], seen)) {
-      return true;
-    }
-  }
-  return false;
+  return walkServerProp(value, new Set(), 0, true, budget);
+}
+
+/** True when a prop graph exceeds depth or shared SSR resource budgets. */
+export function exceedsServerPropBudget(
+  value: unknown,
+  budget: ServerValueBudget,
+): boolean {
+  return walkServerProp(value, new Set(), 0, false, budget);
 }

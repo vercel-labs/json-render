@@ -55,7 +55,7 @@ function resolveErrors(
   }
   if (
     Object.values(node.props).some((value) =>
-      hasUnsafeSolidProp(value, new WeakSet()),
+      hasUnsafeSolidProp(value),
     )
   ) {
     const issue: StaticEvalIssue = {
