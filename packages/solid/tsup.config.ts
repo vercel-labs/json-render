@@ -18,4 +18,13 @@ export default defineConfig([
     clean: false,
     external: ["solid-js", "solid-js/web", "@json-render/core"],
   },
+  {
+    entry: { "index.server": "src/index.ts" },
+    format: ["cjs", "esm"],
+    dts: false,
+    sourcemap: true,
+    clean: false,
+    esbuildPlugins: [solidPlugin({ solid: { generate: "ssr" } })],
+    external: ["solid-js", "solid-js/web", "@json-render/core"],
+  },
 ]);

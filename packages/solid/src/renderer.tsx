@@ -11,6 +11,7 @@ import {
   type JSX,
   type Component,
 } from "solid-js";
+import { isServer } from "solid-js/web";
 import type {
   UIElement,
   Spec,
@@ -54,6 +55,7 @@ import { ActionProvider } from "./contexts/actions";
 import { ValidationProvider } from "./contexts/validation";
 import { ConfirmDialog } from "./contexts/actions";
 import { RepeatScopeProvider, useRepeatScope } from "./contexts/repeat-scope";
+import { hasUnsafeSolidProp } from "./safe-props";
 
 /**
  * Props passed to component renderers
@@ -331,6 +333,13 @@ function ElementRendererContent(props: ElementRendererContentProps) {
   // Get the component renderer
   const Comp = () =>
     props.registry[props.resolvedElement.type] ?? props.fallback;
+
+  if (isServer && hasUnsafeSolidProp(props.resolvedElement.props, new WeakSet())) {
+    console.warn(
+      `[json-render] Refusing to render unsafe props for <${props.resolvedElement.type}> on the server`,
+    );
+    return null;
+  }
 
   return (
     <Show
