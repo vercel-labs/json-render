@@ -35,9 +35,10 @@ The root element is a `Card`. Every component maps to a Chat SDK card element.
     </tr>
   </thead>
   <tbody>
-    <tr><td><code>Card</code></td><td>The card itself. An inner <code>Card</code> renders as a titled section, since cards cannot nest.</td></tr>
+    <tr><td><code>Card</code></td><td>The card itself. An inner <code>Card</code> renders as a titled section with its <code>imageUrl</code>, since cards cannot nest.</td></tr>
     <tr><td><code>Section</code></td><td><code>section</code></td></tr>
     <tr><td><code>Text</code></td><td><code>text</code>, with markdown content</td></tr>
+    <tr><td><code>Link</code></td><td><code>link</code>, an inline link inside a card or section</td></tr>
     <tr><td><code>Fields</code> and <code>Field</code></td><td><code>fields</code> and <code>field</code></td></tr>
     <tr><td><code>Table</code></td><td><code>table</code></td></tr>
     <tr><td><code>Chart</code></td><td><code>chart</code>, as a pie, bar, line, or area chart</td></tr>
@@ -185,7 +186,7 @@ for (const part of message.parts) {
     <tr><td><code>fields</code> and <code>field</code></td><td><code>Fields</code> and <code>Field</code></td></tr>
     <tr><td><code>table</code>, <code>chart</code></td><td><code>Table</code>, <code>Chart</code>. Pie segments carry over, and series values follow the categories order.</td></tr>
     <tr><td><code>actions</code> and its controls</td><td><code>Actions</code> with <code>Button</code>, <code>LinkButton</code>, <code>Select</code>, and <code>RadioSelect</code></td></tr>
-    <tr><td><code>link</code></td><td><code>Text</code> with a markdown link, or the plain label when the URL is unsafe</td></tr>
+    <tr><td><code>link</code></td><td><code>Link</code>, escaped <code>Text</code> when the URL is not http, https, or mailto, or dropped when the label is empty. Custom web registries should render <code>Link</code>.</td></tr>
     <tr><td><code>text_input</code></td><td>Dropped, because a posted card has no such component</td></tr>
   </tbody>
 </table>

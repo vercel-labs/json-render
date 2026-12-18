@@ -37,7 +37,7 @@ chat.onNewMention(async (thread, message) => {
 
 ## Components
 
-`Card` is the root. Inside it you can use `Section`, `Text`, `Fields` and `Field`, `Table`, `Chart` (pie, bar, line, area), `Divider`, `Image`, and `Actions` with `Button`, `LinkButton`, `Select` and `RadioSelect`. Each one maps to a Chat SDK card element.
+`Card` is the root. Inside it you can use `Section`, `Text`, `Link`, `Fields` and `Field`, `Table`, `Chart` (pie, bar, line, area), `Divider`, `Image`, and `Actions` with `Button`, `LinkButton`, `Select` and `RadioSelect`. Each one maps to a Chat SDK card element. An inner `Card` renders as a titled section and includes its `imageUrl` as an image.
 
 `Button` also accepts `actionType`, `disabled`, `tooltip` and `visibleTo`; `LinkButton` accepts `style`, `tooltip` and `visibleTo`. `Select` and `RadioSelect` take `id`, `label`, `options`, `initialOption`, `optional` and `dispatchAction`, and `Select` also takes `placeholder`.
 

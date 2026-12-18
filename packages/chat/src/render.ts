@@ -60,6 +60,17 @@ export class CardSpecError extends Error {
   }
 }
 
+const safeUrl = (value: unknown, protocol: RegExp) => {
+  const safe = sanitizeUrl(value);
+  try {
+    return safe && protocol.test(new URL(safe).protocol) ? safe : undefined;
+  } catch {
+    return undefined;
+  }
+};
+const safeHttpUrl = (value: unknown) => safeUrl(value, /^https?:$/);
+const safeNavUrl = (value: unknown) => safeUrl(value, /^(https?|mailto):$/);
+
 // Children of Actions that carry an action id, which Slack must see once.
 const CONTROL_TYPES = new Set(["Button", "Select", "RadioSelect"]);
 
@@ -70,6 +81,7 @@ const CARD_CHILDREN = [
   "Card",
   "Section",
   "Text",
+  "Link",
   "Image",
   "Divider",
   "Fields",
@@ -270,15 +282,22 @@ function toChild(key: string, elements: Record<string, Element>): CardChild {
   switch (el.type) {
     case "Section":
       return build.section(el.children.map((k) => toChild(k, elements)));
-    case "Card":
+    case "Card": {
       // Chat cards cannot nest, so an inner Card becomes a titled Section.
+      const safeImageUrl = safeHttpUrl(p.imageUrl);
       return build.section([
         ...(p.title ? [build.text(p.title, "bold")] : []),
         ...(p.subtitle ? [build.text(p.subtitle, "muted")] : []),
+        ...(safeImageUrl
+          ? [build.image(safeImageUrl, p.title || "Card image")]
+          : []),
         ...el.children.map((k) => toChild(k, elements)),
       ]);
+    }
     case "Text":
       return build.text(p.content, p.style ?? undefined);
+    case "Link":
+      return build.link({ label: p.label, url: safeNavUrl(p.url)! });
     case "Divider":
       return build.divider();
     case "Image":
@@ -398,7 +417,7 @@ const hasContent = (el: Element) =>
   Boolean(
     el.props.title ||
     el.props.subtitle ||
-    sanitizeUrl(el.props.imageUrl) ||
+    safeHttpUrl(el.props.imageUrl) ||
     el.children.length,
   );
 
@@ -437,6 +456,10 @@ function prune(elements: Record<string, Element>, rootKey: string) {
         return false;
       if (
         (target.type === "Image" && !sanitizeUrl(target.props.url)) ||
+        (target.type === "Link" &&
+          (typeof target.props.label !== "string" ||
+            !target.props.label.length ||
+            !safeNavUrl(target.props.url))) ||
         (target.type === "LinkButton" && !sanitizeUrl(target.props.url))
       )
         return false;
@@ -475,7 +498,7 @@ function buildCard(
   return build.card({
     title: root.props.title ?? undefined,
     subtitle: root.props.subtitle ?? undefined,
-    imageUrl: sanitizeUrl(root.props.imageUrl) ?? undefined,
+    imageUrl: safeHttpUrl(root.props.imageUrl),
     children: keys.map((k) => toChild(k, elements)),
   });
 }

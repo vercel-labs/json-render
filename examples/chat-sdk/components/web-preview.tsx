@@ -498,6 +498,14 @@ export function WebPreview({
             {renderMarkdown(String(props.content ?? ""))}
           </p>
         );
+      case "Link":
+        return (
+          <p className="wb-text">
+            <a href={props.url} target="_blank" rel="noreferrer">
+              {props.label}
+            </a>
+          </p>
+        );
       case "Divider":
         return <hr className="wb-divider" />;
       case "Image":
