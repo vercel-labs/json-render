@@ -1,4 +1,5 @@
 import {
+  children as resolveChildren,
   createContext,
   useContext,
   createMemo,
@@ -11,6 +12,7 @@ import {
   type JSX,
   type Component,
 } from "solid-js";
+import { insert, isServer } from "solid-js/web";
 import type {
   UIElement,
   Spec,
@@ -386,7 +388,7 @@ function ElementRendererContent(props: ElementRendererContentProps) {
             </For>
           );
 
-        const rendered = () => (
+        const rendered = resolveChildren(() => (
           <Component
             element={props.resolvedElement}
             emit={props.emit}
@@ -396,19 +398,34 @@ function ElementRendererContent(props: ElementRendererContentProps) {
           >
             {children()}
           </Component>
-        );
+        ));
+        let mounted = false;
 
         return (
           <Show
-            when={devtoolsActive() && props.elementKey}
-            fallback={rendered()}
+            when={!isServer && devtoolsActive() && props.elementKey}
+            fallback={(() => {
+              mounted = true;
+              return rendered();
+            })()}
           >
-            <span
-              data-jr-key={props.elementKey}
-              style={{ display: "contents" }}
-            >
-              {rendered()}
-            </span>
+            {(() => {
+              const span = (
+                <span
+                  data-jr-key={props.elementKey}
+                  style={{ display: "contents" }}
+                />
+              ) as HTMLSpanElement;
+              if (!mounted) {
+                mounted = true;
+                insert(span, rendered);
+              } else {
+                createEffect(() => {
+                  insert(span, rendered);
+                });
+              }
+              return span;
+            })()}
           </Show>
         );
       }}
