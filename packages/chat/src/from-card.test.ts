@@ -337,7 +337,9 @@ describe("cardToSpec", () => {
     ).toEqual(["https://vercel.com/dashboard"]);
     expect(byType(spec, "Text").map((text) => text.props.content)).toEqual([
       "Docs",
-      "[Safe](https://example.com/docs)",
+    ]);
+    expect(byType(spec, "Link").map((link) => link.props)).toEqual([
+      { label: "Safe", url: "https://example.com/docs" },
     ]);
   });
 
@@ -692,19 +694,34 @@ describe("cardToSpec charts", () => {
 });
 
 describe("cardToSpec links", () => {
-  it("escapes link labels and targets", () => {
+  it("turns safe links into Link elements that round trip through toCard", () => {
+    const original = card([
+      { type: "link", label: "a[b]\\c", url: "https://example.com/a(1) b" },
+      { type: "link", label: "Docs", url: "https://example.com/docs" },
+      { type: "link", label: "Email", url: "mailto:ops@example.com" },
+    ]);
+    const spec = cardToSpec(original);
+    expect(byType(spec, "Link").map((link) => link.props)).toEqual([
+      { label: "a[b]\\c", url: "https://example.com/a(1) b" },
+      { label: "Docs", url: "https://example.com/docs" },
+      { label: "Email", url: "mailto:ops@example.com" },
+    ]);
+    expect(toCard(spec)).toEqual(original);
+  });
+
+  it("falls back to escaped text for unsafe links and drops empty labels", () => {
     const spec = cardToSpec(
       card([
-        { type: "link", label: "a[b]\\c", url: "https://example.com/a(1) b" },
         { type: "link", label: "a*b_c", url: "javascript:alert(1)" },
-        { type: "link", label: "Docs", url: "https://example.com/docs" },
+        { type: "link", label: "No URL" } as unknown as CardChild,
+        { type: "link", label: "", url: "https://example.com/docs" },
       ]),
     );
 
+    expect(byType(spec, "Link")).toEqual([]);
     expect(byType(spec, "Text").map((text) => text.props.content)).toEqual([
-      "[a\\[b\\]\\\\c](https://example.com/a%281%29%20b)",
       "a\\*b\\_c",
-      "[Docs](https://example.com/docs)",
+      "No URL",
     ]);
   });
 });

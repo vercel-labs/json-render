@@ -41,7 +41,7 @@ export const httpUrl = z
     "must be an http or https URL",
   );
 
-/** A URL that opens a page or starts an email from a link button. */
+/** A URL that opens a page or starts an email from a link or link button. */
 export const navUrl = z
   .string()
   .url()
@@ -278,6 +278,15 @@ export const standardComponentDefinitions = {
     slots: [],
     description: "Image from a public https URL.",
     example: { url: "https://picsum.photos/600/300", alt: "Preview" },
+  },
+  Link: {
+    props: z.object({
+      label: z.string().min(1),
+      url: navUrl,
+    }),
+    slots: [],
+    description: "Inline link inside a card or section.",
+    example: { label: "View docs", url: "https://json-render.dev" },
   },
   Actions: {
     props: z.object({}),

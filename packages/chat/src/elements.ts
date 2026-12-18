@@ -10,6 +10,7 @@ import type {
   FieldsElement,
   ImageElement,
   LinkButtonElement,
+  LinkElement,
   ModalElement,
   NumberInputElement,
   RadioSelectElement,
@@ -47,6 +48,10 @@ export const image = (url: string, alt?: string): ImageElement => ({
   url,
   alt,
 });
+
+export const link = (
+  options: Pick<LinkElement, "label" | "url">,
+): LinkElement => ({ type: "link", ...options });
 
 export const divider = (): DividerElement => ({ type: "divider" });
 

@@ -38,9 +38,9 @@ chat.onNewMention(async (thread, message) => {
 
 ## Spec structure
 
-Same flat tree as other renderers: `root` plus `elements`, with optional `state`. The root must be a `Card`. An inner `Card` renders as a titled section, because chat cards cannot nest.
+Same flat tree as other renderers: `root` plus `elements`, with optional `state`. The root must be a `Card`. An inner `Card` renders as a titled section with its `imageUrl`, because chat cards cannot nest.
 
-Standard components: `Card`, `Section`, `Text` (markdown), `Fields` with `Field`, `Table`, `Chart` (`pie` with `segments`, or `bar`, `line`, `area` with `categories` and `series[].values`), `Divider`, `Image`, and `Actions` with `Button`, `LinkButton`, `Select` and `RadioSelect`.
+Standard components: `Card`, `Section`, `Text` (markdown), `Link`, `Fields` with `Field`, `Table`, `Chart` (`pie` with `segments`, or `bar`, `line`, `area` with `categories` and `series[].values`), `Divider`, `Image`, and `Actions` with `Button`, `LinkButton`, `Select` and `RadioSelect`.
 
 ```json
 {
@@ -129,7 +129,7 @@ for (const part of message.parts) {
 }
 ```
 
-`cardToSpec` is pure and safe in the browser, since the renderer imports `chat` for types only. It sanitizes every URL with `sanitizeUrl`, drops `Image` elements without an http or https URL, omits empty `Fields`, `Actions` and `Section` groups, drops `text_input`, and stops at `maxElements` (1000 by default). Keys are deterministic: `card`, then `el_1`, `el_2`, and so on. A card round trips, so `toCard(cardToSpec(card))` renders the same card, except for what the catalog cannot express: the card width hint, table layout options, a link button's own id, and `callbackUrl`.
+`cardToSpec` is pure and safe in the browser, since the renderer imports `chat` for types only. It sanitizes every URL with `sanitizeUrl`, turns links with http, https, or mailto URLs into `Link` elements, falls back to escaped `Text` for other URLs, and drops links without a label, drops `Image` elements without an http or https URL, omits empty `Fields`, `Actions` and `Section` groups, drops `text_input`, and stops at `maxElements` (1000 by default). Keys are deterministic: `card`, then `el_1`, `el_2`, and so on. A card round trips, so `toCard(cardToSpec(card))` renders the same card, except for what the catalog cannot express: the card width hint, table layout options, a link button's own id, and `callbackUrl`.
 
 Send a control interaction with `sendAction` from the same hook, passing the `data-card` part id as `messageId`. The adapter checks `actionId`, `value`, and `values` against the card it issued to that user and answers a tampered payload with a 403.
 
