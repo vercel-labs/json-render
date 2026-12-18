@@ -1178,4 +1178,66 @@ describe("comparison operand schemas", () => {
       }).success,
     ).toBe(false);
   });
+
+  it("bounds deeply nested, cyclic, and DAG-shaped $and/$or conditions", () => {
+    let deep: unknown = true;
+    for (let i = 0; i < 5_000; i += 1) {
+      deep = { $and: [deep] };
+    }
+    expect(VisibilityConditionSchema.safeParse(deep).success).toBe(false);
+    expect(VisibilityConditionStrictSchema.safeParse(deep).success).toBe(false);
+
+    const cyclic: Record<string, unknown> = {};
+    cyclic.$or = [cyclic];
+    expect(VisibilityConditionSchema.safeParse(cyclic).success).toBe(false);
+    expect(VisibilityConditionStrictSchema.safeParse(cyclic).success).toBe(
+      false,
+    );
+
+    let dag: unknown = true;
+    for (let i = 0; i < 30; i += 1) {
+      dag = { $or: [dag, dag] };
+    }
+    expect(VisibilityConditionSchema.safeParse(dag).success).toBe(false);
+    expect(VisibilityConditionStrictSchema.safeParse(dag).success).toBe(false);
+  });
+
+  it("rejects mixed single-condition and logical shapes and normalizes loose output", () => {
+    let deep: unknown = true;
+    for (let i = 0; i < 5_000; i += 1) {
+      deep = { $and: [deep] };
+    }
+    expect(
+      VisibilityConditionSchema.safeParse({ $state: "/ok", $and: [deep] })
+        .success,
+    ).toBe(false);
+    expect(
+      VisibilityConditionSchema.safeParse({ $state: "/ok", $or: ["bad"] })
+        .success,
+    ).toBe(false);
+    expect(
+      VisibilityConditionSchema.safeParse({ $and: [true], $or: [deep] })
+        .success,
+    ).toBe(false);
+    expect(
+      VisibilityConditionSchema.safeParse([{ $state: "/ok", $and: [deep] }])
+        .success,
+    ).toBe(false);
+
+    const parsed = VisibilityConditionSchema.parse({
+      $state: "/ok",
+      extra: "ignored",
+    } as never);
+    expect(parsed).toEqual({ $state: "/ok" });
+    expect(evaluateVisibility(parsed, { stateModel: { ok: true } })).toBe(true);
+
+    const parsedAnd = VisibilityConditionSchema.parse({
+      $and: [{ $state: "/ok", extra: 1 }],
+      extra: 2,
+    } as never);
+    expect(parsedAnd).toEqual({ $and: [{ $state: "/ok" }] });
+    expect(evaluateVisibility(parsedAnd, { stateModel: { ok: true } })).toBe(
+      true,
+    );
+  });
 });
