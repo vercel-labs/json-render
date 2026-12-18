@@ -184,6 +184,13 @@ export const shadcnComponents = {
             ? "max-w-md sm:min-w-[360px]"
             : "w-full";
     const centeredClass = props.centered ? "mx-auto" : "";
+    const cardGapClass = {
+      none: "gap-0",
+      sm: "gap-1.5",
+      md: "gap-3",
+      lg: "gap-5",
+    } as const;
+    const contentGapClass = cardGapClass[props.gap ?? "md"] ?? cardGapClass.md;
 
     return (
       <Card className={cn(maxWidthClass, centeredClass, props.className)}>
@@ -195,7 +202,9 @@ export const shadcnComponents = {
             )}
           </CardHeader>
         )}
-        <CardContent className="flex flex-col gap-3">{children}</CardContent>
+        <CardContent className={cn("flex flex-col", contentGapClass)}>
+          {children}
+        </CardContent>
       </Card>
     );
   },

@@ -37,6 +37,7 @@ export const shadcnComponentDefinitions = {
       description: z.string().nullable(),
       maxWidth: z.enum(["sm", "md", "lg", "full"]).nullable(),
       centered: z.boolean().nullable(),
+      gap: z.enum(["none", "sm", "md", "lg"]).nullish(),
       className: z.string().nullable().describe("Additional CSS classes"),
     }),
     slots: ["default"],
