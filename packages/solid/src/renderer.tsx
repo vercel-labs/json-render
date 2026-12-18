@@ -461,7 +461,7 @@ function ElementRendererContent(props: ElementRendererContentProps) {
   const Comp = () =>
     getOwn(props.registry, props.resolvedElement.type) ?? props.fallback;
 
-  if (isServer && hasUnsafeSolidProp(props.resolvedElement.props, props.ssr?.budget)) {
+  if (isServer && hasUnsafeSolidProp(props.resolvedElement.props, props.ssr?.budget, true)) {
     warnServer(
       props.ssr,
       `[json-render] Refusing to render unsafe or over-budget props for <${clipLabel(props.resolvedElement.type)}> on the server`,
