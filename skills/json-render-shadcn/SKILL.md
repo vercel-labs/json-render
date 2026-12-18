@@ -88,8 +88,8 @@ const { registry } = defineRegistry(catalog, {
 
 ### Layout
 - **Card** - Container with optional title, description, maxWidth, centered
-- **Stack** - Flex container with direction, gap, align, justify
-- **Grid** - Grid layout with columns (number) and gap
+- **Stack** - Flex container with direction, gap (none, sm, md, lg, xl), align, justify
+- **Grid** - Grid layout with columns (number) and gap (sm, md, lg, xl); collapses to 1 column on mobile and 2 on small screens
 - **Separator** - Visual divider with orientation
 
 ### Navigation
