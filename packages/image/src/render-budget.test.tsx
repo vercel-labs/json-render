@@ -1,7 +1,7 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
 import satori from "satori";
 import type { Spec } from "@json-render/core";
-import { renderToSvg } from "./render";
+import { buildTree, renderToSvg } from "./render";
 
 vi.mock("satori", () => ({ default: vi.fn(async () => "<svg />") }));
 
@@ -211,6 +211,42 @@ describe("repeat budgets", () => {
     };
 
     await expect(renderToSvg(spec)).rejects.toThrow(/character budget/);
+    expect(satori).not.toHaveBeenCalled();
+  });
+
+  it("enforces the shared text budget in buildTree and ignores satori options", async () => {
+    const spec: Spec = {
+      root: "frame",
+      state: {
+        big: "x".repeat(1024 * 1024),
+        items: Array(9).fill(null),
+      },
+      elements: {
+        frame: {
+          type: "Frame",
+          props: { width: 400, height: 200 },
+          children: ["text"],
+        },
+        text: {
+          type: "Text",
+          props: { text: { $state: "/big" } },
+          repeat: { statePath: "/items" },
+          children: [],
+        },
+      },
+    };
+    const loadAdditionalAsset = vi.fn(async () => "");
+
+    await expect(buildTree(spec, { maxNodes: 2000 })).rejects.toThrow(
+      /character budget/,
+    );
+    await expect(
+      renderToSvg(spec, {
+        maxNodes: 2000,
+        satori: { embedFont: false, loadAdditionalAsset },
+      }),
+    ).rejects.toThrow(/character budget/);
+    expect(loadAdditionalAsset).not.toHaveBeenCalled();
     expect(satori).not.toHaveBeenCalled();
   });
 });

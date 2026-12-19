@@ -34,6 +34,8 @@ const png = await renderToPng(spec, {
 });
 ```
 
+Pass extra Satori options through `satori`, such as `embedFont` or `loadAdditionalAsset`. `width`, `height`, and `fonts` stay at the top level of `RenderOptions`.
+
 ## Using Standard Components
 
 ```typescript
@@ -82,6 +84,7 @@ const catalog = defineCatalog(schema, {
 |--------|---------|
 | `renderToSvg` | Render spec to SVG string |
 | `renderToPng` | Render spec to PNG buffer (requires `@resvg/resvg-js`) |
+| `buildTree` | Build the React element tree for a spec without rendering it |
 | `schema` | Image element schema |
 | `standardComponents` | Pre-built component registry |
 | `standardComponentDefinitions` | Catalog definitions for AI prompts |
