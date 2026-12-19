@@ -20,6 +20,12 @@ export const schema = defineSchema(
           repeat: { ...s.any(), ...s.optional() },
         }),
       ),
+      /**
+       * Initial state. `toCard` and `toModal` resolve `$state`, `$item`,
+       * `$index`, and `$template` expressions against it, so validation has to
+       * keep it instead of stripping it.
+       */
+      state: { ...s.record(s.any()), ...s.optional() },
     }),
     catalog: s.object({
       components: s.map({
@@ -66,6 +72,8 @@ export const modalSchema = defineSchema(
           repeat: { ...s.any(), ...s.optional() },
         }),
       ),
+      /** Initial state, resolved by `toModal` the same way as a card. */
+      state: { ...s.record(s.any()), ...s.optional() },
     }),
     catalog: s.object({
       components: s.map({
