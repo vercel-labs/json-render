@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import type { Schema, SchemaType } from "./schema";
+import {
+  schema as chatSchema,
+  modalSchema as chatModalSchema,
+} from "../../chat/src/schema";
 import { schema as imageSchema } from "../../image/src/schema";
 import { schema as inkSchema } from "../../ink/src/schema";
 import { schema as reactEmailSchema } from "../../react-email/src/schema";
@@ -13,6 +17,8 @@ import { schema as tuiSchema } from "../../tui/src/schema";
 import { schema as vueSchema } from "../../vue/src/schema";
 
 const schemas: Record<string, Schema> = {
+  chat: chatSchema,
+  "chat-modal": chatModalSchema,
   image: imageSchema,
   ink: inkSchema,
   react: reactSchema,
@@ -106,6 +112,64 @@ describe("interactive renderer element field parity", () => {
       const result = catalog.validate(spec);
       expect(result.success).toBe(true);
       expect(result.data).toEqual(spec);
+    },
+  );
+});
+
+/**
+ * Element fields each renderer reads at runtime. Validation must keep every one
+ * of them: a field the schema does not declare is stripped by the Zod parse, so
+ * `validate()` returns success while handing back a spec that no longer renders
+ * the same UI.
+ */
+const elementFields: Record<string, string[]> = {
+  chat: ["visible", "repeat"],
+  "chat-modal": ["visible", "repeat"],
+  image: ["visible", "repeat"],
+  ink: ["on", "visible", "repeat", "watch"],
+  react: ["slots", "on", "visible", "repeat", "watch"],
+  "react-email": ["visible", "repeat"],
+  "react-native": ["on", "visible", "repeat", "watch"],
+  "react-pdf": ["visible", "repeat"],
+  solid: ["on", "visible", "repeat", "watch"],
+  svelte: ["on", "visible", "repeat", "watch"],
+  tui: ["on", "visible", "repeat", "watch"],
+  vue: ["slots", "on", "visible", "repeat", "watch"],
+};
+
+const fieldValues: Record<string, unknown> = {
+  slots: { header: ["label"] },
+  on: { press: { action: "go" } },
+  watch: { "/count": [{ action: "go" }] },
+  visible: { $state: "/tab", eq: "home" },
+  repeat: { statePath: "/rows", key: "id" },
+};
+
+describe("renderer element field parity", () => {
+  it.each(Object.entries(elementFields))(
+    "%s keeps every element field it renders through validation",
+    (name, fields) => {
+      const catalog = (schemas[name] as any).createCatalog(componentCatalog);
+      const element: Record<string, unknown> = {
+        type: "Box",
+        props: {},
+        children: [],
+      };
+      for (const field of fields) element[field] = fieldValues[field];
+      const spec = {
+        root: "box",
+        elements: {
+          box: element,
+          label: { type: "Box", props: {}, children: [] },
+        },
+        state: { tab: "home", count: 0, rows: [{ id: "a" }] },
+      };
+
+      const result = catalog.validate(spec);
+      expect(result.success).toBe(true);
+      const validated = result.data as typeof spec;
+      expect(validated.state).toEqual(spec.state);
+      expect(validated.elements.box).toEqual(element);
     },
   );
 });
