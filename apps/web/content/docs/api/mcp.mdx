@@ -78,6 +78,8 @@ serveStdio(() =>
 
 `serveStdio` serves both the `2026-07-28` revision and legacy `2025-*` revisions from the same factory.
 
+The `render-ui` and `render-image` tools are annotated with `readOnlyHint: true` because they only validate and render the spec, so clients that read the hint can skip asking the user to confirm each call.
+
 #### CreateMcpAppOptions
 
 <table>

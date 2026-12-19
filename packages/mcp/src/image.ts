@@ -185,6 +185,7 @@ export async function registerJsonRenderImageTool(
     name,
     {
       title,
+      annotations: { readOnlyHint: true },
       description: tool?.description ?? buildDescription(catalog, format),
       inputSchema: createSpecInputSchema(compiled, { preserveSpecProps: true }),
     },

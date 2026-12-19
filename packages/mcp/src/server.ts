@@ -90,6 +90,7 @@ export async function registerJsonRenderTool(
     name,
     {
       title,
+      annotations: { readOnlyHint: true },
       description: description ?? compiled.description,
       inputSchema: createSpecInputSchema(compiled.built),
       _meta: { ui: { resourceUri } },
