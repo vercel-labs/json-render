@@ -22,6 +22,7 @@ import {
   type ServerComponent,
   type ServerComponentProps,
   type ServerComponents,
+  type ServerElementInfo,
 } from "./server";
 
 const catalog = defineCatalog(schema, {
@@ -295,6 +296,48 @@ describe("server renderer", () => {
         }),
       ),
     ).toBe("<span>static</span>");
+  });
+
+  it("passes element identity and repeat index to components", () => {
+    const seen: ServerElementInfo[] = [];
+    const Probe = ({ element: info }: ServerComponentProps) => {
+      seen.push(info);
+      return <i>{`${info.type}:${info.key}:${info.repeatIndex ?? "-"}`}</i>;
+    };
+    const spec = specWith({
+      root: element("List", {}, { children: ["top", "item"] }),
+      top: element("Probe"),
+      item: element(
+        "List",
+        {},
+        {
+          repeat: { statePath: "/rows", key: "id" },
+          visible: [{ $item: "keep", eq: true }],
+          children: ["probe"],
+        },
+      ),
+      probe: element("Probe"),
+    });
+    const html = renderToStaticMarkup(
+      renderSpec(spec, {
+        components: {
+          List: ({ children }: ServerComponentProps) => <ul>{children}</ul>,
+          Probe,
+        },
+        state: {
+          rows: [
+            { id: "a", keep: true },
+            { id: "b", keep: false },
+            { id: "c", keep: true },
+          ],
+        },
+      }),
+    );
+    expect(html).toBe(
+      "<ul><i>Probe:top:-</i><ul><i>Probe:probe:0</i><i>Probe:probe:2</i></ul></ul>",
+    );
+    expect(seen.map((info) => info.repeatIndex)).toEqual([undefined, 0, 2]);
+    expect("repeatIndex" in seen[0]!).toBe(false);
   });
 
   it("loads the built server entries under react-server conditions", () => {

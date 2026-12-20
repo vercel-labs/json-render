@@ -1,6 +1,7 @@
 <script lang="ts">
   import {
     resolveServerTree,
+    toServerElementInfo,
     type ResolvedServerNode,
     type ServerRendererProps,
   } from "./server.js";
@@ -22,9 +23,17 @@
     {/snippet}
     {@const slotRenderer = node.slots ? renderSlot : undefined}
     {#if node.children === undefined}
-      <Component props={node.props} renderSlot={slotRenderer} />
+      <Component
+        props={node.props}
+        element={toServerElementInfo(node)}
+        renderSlot={slotRenderer}
+      />
     {:else}
-      <Component props={node.props} renderSlot={slotRenderer}>
+      <Component
+        props={node.props}
+        element={toServerElementInfo(node)}
+        renderSlot={slotRenderer}
+      >
         {#each node.children as child}{@render renderNode(child)}{/each}
       </Component>
     {/if}

@@ -163,7 +163,7 @@ Import `ServerRenderer` and `resolveServerTree` from `@json-render/svelte/server
 <ServerRenderer {spec} {components} {catalog} />
 ```
 
-- Components receive `{ props, children, renderSlot }`. Render default children with `{@render children?.()}` and named slots with `{@render renderSlot?.("header")}`.
+- Components receive `{ props, element, children, renderSlot }`, where `element` is `{ key, type, repeatIndex? }` (`repeatIndex` only on repeated children, keeping the original array index after filtering). Render default children with `{@render children?.()}` and named slots with `{@render renderSlot?.("header")}`.
 - Resolves the tree eagerly via `@json-render/core`'s `evaluateStaticSpec`, throwing `StaticEvalError` unless `onError` returns a fallback component or `null`.
 
 ## Documentation

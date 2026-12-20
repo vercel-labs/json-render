@@ -289,6 +289,6 @@ await chat.send("Build a settings panel");
 
 Use `@json-render/svelte/server` for static SSR without `JsonUIProvider` or reactive state effects:
 
-- Exports: `ServerRenderer`, `resolveServerTree(spec, options)`, and types `ServerComponentProps`, `ServerComponent`, `ServerComponents<C>`, `ServerRegistry`, `ServerFallback`, `ServerRenderOptions`, `ServerRendererProps`.
-- Components receive `{ props, children, renderSlot }` (`children?: Snippet`, `renderSlot?: Snippet<[string]>`). Render named slots with `{@render renderSlot?.("header")}`.
+- Exports: `ServerRenderer`, `resolveServerTree(spec, options)`, `toServerElementInfo`, and types `ServerComponentProps`, `ServerElementInfo`, `ServerComponent`, `ServerComponents<C>`, `ServerRegistry`, `ServerFallback`, `ServerRenderOptions`, `ServerRendererProps`.
+- Components receive `{ props, element, children, renderSlot }` (`element` is `{ key, type, repeatIndex? }`, `children?: Snippet`, `renderSlot?: Snippet<[string]>`). Render named slots with `{@render renderSlot?.("header")}`.
 - Works with both `render()` from `svelte/server` and client `hydrate()`. Fatal evaluation errors always throw `StaticEvalError`; element errors throw unless `onError` returns a fallback component, `null`, or `undefined`.

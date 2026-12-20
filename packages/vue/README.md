@@ -552,6 +552,6 @@ const html = await renderToString(
 );
 ```
 
-- Components receive `{ props }` plus standard Vue slots (`default` for `children`, named slots for `element.slots`).
+- Components receive `{ props, element }` plus standard Vue slots (`default` for `children`, named slots for element `slots`). `element` is `{ key, type, repeatIndex? }` (`repeatIndex` only on repeated children, keeping the original array index after filtering).
 - Materializes children and slots eagerly so nested errors always throw `StaticEvalError` or call `onError` even when a component ignores a slot.
 - Rejects Vue internal slot names (`_`, `_ctx`, `$stable`) with `invalid_slot`.
