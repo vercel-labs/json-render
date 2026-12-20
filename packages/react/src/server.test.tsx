@@ -230,13 +230,81 @@ describe("server renderer", () => {
     const tree = renderSpec(spec, {
       components,
       state: { title: "Hi", meta: { ok: true } },
-    }) as ReactElement<{ props: Record<string, unknown> }>;
+    }) as ReactElement<{
+      props: Record<string, unknown>;
+      element: { key: string; type: string; repeatIndex?: number };
+    }>;
     expect(tree.type).toBe(reference);
     expect(Object.getPrototypeOf(tree.props)).toBe(Object.prototype);
     expect(Object.getPrototypeOf(tree.props.props)).toBe(Object.prototype);
+    expect(Object.getPrototypeOf(tree.props.element)).toBe(Object.prototype);
+    expect(tree.props.element).toEqual({ key: "root", type: "Client" });
+    expect("repeatIndex" in tree.props.element).toBe(false);
     expect("children" in tree.props).toBe(false);
     expect("slots" in tree.props).toBe(false);
     expect(containsFunction(tree.props)).toBe(false);
+  });
+
+  it("passes spec element key, type, and repeatIndex to server components", () => {
+    const components = {
+      Layout: ({ props, children, slots, element }) => (
+        <section
+          data-element-key={element.key}
+          data-element-type={element.type}
+          data-has-repeat-index={String("repeatIndex" in element)}
+        >
+          <h1>{props.title}</h1>
+          <header>{slots?.header}</header>
+          <main>{children}</main>
+        </section>
+      ),
+      Text: ({ props, element }) => (
+        <span data-element-key={element.key} data-element-type={element.type}>
+          {props.text}
+        </span>
+      ),
+      List: ({ children, element }) => (
+        <ul data-element-key={element.key} data-element-type={element.type}>
+          {children}
+        </ul>
+      ),
+      Item: ({ props, element }) => (
+        <li
+          data-element-key={element.key}
+          data-element-type={element.type}
+          data-repeat-index={element.repeatIndex}
+        >{`${props.index}:${props.name}`}</li>
+      ),
+    } satisfies ServerComponents<typeof catalog>;
+
+    const html = renderToStaticMarkup(
+      renderSpec(paritySpec, {
+        components,
+        catalog,
+        state,
+        functions,
+        directives,
+      }),
+    );
+
+    expect(html).toContain(
+      '<section data-element-key="root" data-element-type="Layout" data-has-repeat-index="false">',
+    );
+    expect(html).toContain(
+      '<span data-element-key="header" data-element-type="Text">ADA</span>',
+    );
+    expect(html).toContain(
+      '<span data-element-key="name" data-element-type="Text">Ada</span>',
+    );
+    expect(html).toContain(
+      '<ul data-element-key="list" data-element-type="List">',
+    );
+    expect(html).toContain(
+      '<li data-element-key="item" data-element-type="Item" data-repeat-index="0">0:Ship</li>',
+    );
+    expect(html).toContain(
+      '<li data-element-key="item" data-element-type="Item" data-repeat-index="2">2:Test</li>',
+    );
   });
 
   it("throws StaticEvalError for invalid components, props, and specs", () => {

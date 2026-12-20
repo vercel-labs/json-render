@@ -17,11 +17,20 @@ import {
   type StaticEvalResult,
 } from "@json-render/core";
 
+/** Metadata about the spec element a server component renders. */
+export interface ServerElementInfo {
+  readonly key: string;
+  readonly type: string;
+  readonly repeatIndex?: number;
+}
+
 /** Props passed to a server component. */
 export interface ServerComponentProps<P = Record<string, unknown>> {
   props: P;
   children?: ReactNode;
   slots?: Record<string, ReactNode>;
+  /** The spec element this component renders. */
+  element: ServerElementInfo;
 }
 
 /** A component that renders static spec content on the server. */
@@ -83,9 +92,17 @@ function materialize(
     node.children === undefined
       ? undefined
       : node.children.map((child) => materialize(child, components, onError));
+  const element: ServerElementInfo =
+    node.repeatIndex === undefined
+      ? { key: node.elementKey, type: node.type }
+      : {
+          key: node.elementKey,
+          type: node.type,
+          repeatIndex: node.repeatIndex,
+        };
   const props = slots
-    ? { key: node.key, props: node.props, slots }
-    : { key: node.key, props: node.props };
+    ? { key: node.key, props: node.props, element, slots }
+    : { key: node.key, props: node.props, element };
   return children === undefined
     ? createElement(Component, props)
     : createElement(Component, props, children);
