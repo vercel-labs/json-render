@@ -134,7 +134,13 @@ const catalog = defineCatalog(schema, {
 ## Server-Side APIs
 
 ```typescript
-import { renderToSvg, renderToPng } from "@json-render/image/render";
+import {
+  renderToSvg,
+  renderToPng,
+  buildTree,
+} from "@json-render/image/render";
+
+const { tree, rootProps } = await buildTree(spec, { state });
 
 // Render to an SVG string
 const svg = await renderToSvg(spec, { fonts });
@@ -142,6 +148,8 @@ const svg = await renderToSvg(spec, { fonts });
 // Render to a PNG buffer (requires @resvg/resvg-js)
 const png = await renderToPng(spec, { fonts });
 ```
+
+`buildTree` returns `{ tree, rootProps }` with the same state resolution, node limit, and text budget checks as `renderToSvg`, so you can pass `tree` to Satori directly with your own options.
 
 ### Options
 
@@ -154,6 +162,7 @@ const png = await renderToPng(spec, { fonts });
 | `includeStandard` | `boolean` | `true` | Include standard components |
 | `state` | `Record<string, unknown>` | `{}` | Initial state values |
 | `maxNodes` | `number` | unlimited | Maximum rendered elements, including repeat instances |
+| `satori` | `SatoriExtraOptions` | `{}` | Extra Satori options such as `embedFont` or `loadAdditionalAsset`. `width`, `height`, and `fonts` come from the top-level options. Pass trusted application config only, and keep `embedFont` enabled for `renderToPng`. |
 
 Repeat instances consume the same shared text and resolved-entry budgets as other elements. Specs that exceed either budget are rejected before Satori runs; `maxNodes` is an additional limit.
 
