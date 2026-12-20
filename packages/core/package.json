@@ -50,13 +50,11 @@
     "check-types": "tsc -p tsconfig.check.json",
     "typecheck": "tsc --noEmit"
   },
-  "dependencies": {
-    "zod": "^4.3.6"
-  },
   "devDependencies": {
     "@internal/typescript-config": "workspace:*",
     "tsup": "^8.0.2",
-    "typescript": "^5.4.5"
+    "typescript": "^5.4.5",
+    "zod": "^4.3.6"
   },
   "peerDependencies": {
     "zod": "^4.0.0"

@@ -1986,10 +1986,6 @@ importers:
         version: 5.9.3
 
   packages/core:
-    dependencies:
-      zod:
-        specifier: ^4.3.6
-        version: 4.3.6
     devDependencies:
       '@internal/typescript-config':
         specifier: workspace:*
@@ -2000,6 +1996,9 @@ importers:
       typescript:
         specifier: ^5.4.5
         version: 5.9.3
+      zod:
+        specifier: ^4.3.6
+        version: 4.3.6
 
   packages/devtools:
     dependencies:
@@ -2689,9 +2688,6 @@ importers:
       vaul-svelte:
         specifier: 1.0.0-next.7
         version: 1.0.0-next.7(svelte@5.54.1)
-      zod:
-        specifier: ^4.3.6
-        version: 4.3.6
     devDependencies:
       '@fontsource-variable/inter':
         specifier: ^5.2.8
@@ -2720,6 +2716,9 @@ importers:
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
+      zod:
+        specifier: ^4.3.6
+        version: 4.3.6
 
   packages/solid:
     dependencies:
