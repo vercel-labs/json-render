@@ -134,9 +134,15 @@ export type {
   StaticEvalOptions,
   ResolvedNode,
   StaticEvalResult,
+  ServerElementInfo,
+  ServerComponentProps,
 } from "./static-eval";
 
-export { StaticEvalError, evaluateStaticSpec } from "./static-eval";
+export {
+  StaticEvalError,
+  evaluateStaticSpec,
+  toServerElementInfo,
+} from "./static-eval";
 
 // Custom Directives
 export type { DirectiveDefinition, DirectiveRegistry } from "./directives";

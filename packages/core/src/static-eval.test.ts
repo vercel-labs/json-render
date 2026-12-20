@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   evaluateStaticSpec,
   StaticEvalError,
+  toServerElementInfo,
   type ResolvedNode,
   type StaticEvalCatalog,
   type StaticEvalIssue,
@@ -708,5 +709,46 @@ describe("StaticEvalError", () => {
     expect(error.name).toBe("StaticEvalError");
     expect(error).toMatchObject(data);
     expect(error.cause).toBe(cause);
+  });
+});
+
+describe("toServerElementInfo", () => {
+  it("omits repeatIndex for non-repeat nodes", () => {
+    const root = node(run(s({ root: e("Text") })).root);
+    const info = toServerElementInfo(root);
+    expect(info).toEqual({ key: root.elementKey, type: "Text" });
+    expect("repeatIndex" in info).toBe(false);
+  });
+
+  it("keeps the original repeatIndex through a filtered repeat", () => {
+    const list = node(
+      run(
+        s(
+          {
+            list: x(
+              "List",
+              {},
+              {
+                repeat: { statePath: "/rows", key: "id" },
+                visible: [{ $item: "keep", eq: true }],
+                children: ["row"],
+              },
+            ),
+            row: e("Text"),
+          },
+          {
+            rows: [
+              { id: "a", keep: false },
+              { id: "b", keep: true },
+            ],
+          },
+          "list",
+        ),
+      ).root,
+    );
+    const row = node(list.children?.[0]);
+    const info = toServerElementInfo(row);
+    expect(info).toEqual({ key: row.elementKey, type: "Text", repeatIndex: 1 });
+    expect(JSON.parse(JSON.stringify(info))).toEqual(info);
   });
 });

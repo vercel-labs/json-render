@@ -133,6 +133,28 @@ export type StaticEvalResult =
     }
   | { readonly status: "fatal"; readonly issue: StaticEvalIssue };
 
+/** Stable element identity handed to server components. */
+export interface ServerElementInfo {
+  readonly key: string;
+  readonly type: string;
+  readonly repeatIndex?: number;
+}
+
+/** Props and element identity passed to a server component renderer. */
+export interface ServerComponentProps<P = Record<string, unknown>> {
+  props: P;
+  element: ServerElementInfo;
+}
+
+/** Build server element info, omitting `repeatIndex` when the node is not repeated. */
+export function toServerElementInfo(
+  node: Extract<ResolvedNode, { status: "render" }>,
+): ServerElementInfo {
+  return node.repeatIndex === undefined
+    ? { key: node.elementKey, type: node.type }
+    : { key: node.elementKey, type: node.type, repeatIndex: node.repeatIndex };
+}
+
 class FatalLimitError extends Error {}
 
 const MAX_EXPR_DEPTH = 64;
