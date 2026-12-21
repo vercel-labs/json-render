@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createStateStore, defineCatalog, type Spec } from "@json-render/core";
 import {
   JSONUIProvider,
@@ -91,7 +91,7 @@ function setup(
 }
 const visibleScene = () =>
   document
-    .querySelector("div:not([hidden]) > section[data-scene]")
+    .querySelector("[data-scene-active] > section[data-scene]")
     ?.getAttribute("data-scene");
 
 describe("Presentation", () => {
@@ -139,6 +139,33 @@ describe("Presentation", () => {
     fireEvent.keyDown(root, { key: "PageDown" });
     expect(screen.getByRole("status", { name: "stage focus" })).toBe(stage);
     expect(stage.textContent).toBe("product");
+  });
+
+  it("gives a stage a default height when none is set, and lets plain scenes fit their content", () => {
+    const { root } = setup(deck(true));
+    expect(root.style.height).toBe("560px");
+    cleanup();
+    expect(setup(deck()).root.style.height).toBe("");
+  });
+
+  it("fades between scenes instead of switching instantly", () => {
+    const spec = deck();
+    spec.elements.deck!.props = {
+      ...spec.elements.deck!.props,
+      transitionMs: 300,
+    };
+    const { root } = setup(spec);
+    const wrapper = (key: string) =>
+      document.querySelector<HTMLElement>(`section[data-scene="${key}"]`)!
+        .parentElement!;
+    fireEvent.keyDown(root, { key: "ArrowRight" });
+    const leaving = wrapper("problem");
+    expect(leaving.hidden).toBe(false);
+    expect(leaving.style.opacity).toBe("0");
+    expect(leaving.style.transition).toContain("opacity 300ms");
+    expect(leaving.style.transition).toContain("visibility 0s linear 300ms");
+    expect(leaving.getAttribute("aria-hidden")).toBe("true");
+    expect(wrapper("product").style.opacity).toBe("1");
   });
 
   it("rejects out-of-range sizes", () => {

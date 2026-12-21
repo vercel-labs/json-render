@@ -16,7 +16,7 @@ export const presentationComponentDefinitions = {
     slots: ["default", "stage"],
     events: ["change"],
     description:
-      "Scene children shown one at a time in their order, with previous and next, a scene overview, full screen and keyboard navigation (arrows, Space, Page Up and Down, Home, End, O for the overview). scene is the element key of the current scene; bind it with $bindState to sync it with state or the URL. Put content that stays across scenes, such as a SpatialView, in the stage slot; scenes then show as captions over it. Emits change when the scene changes.",
+      "Scene children shown one at a time in their order, with previous and next, a scene overview, full screen and keyboard navigation (arrows, Space, Page Up and Down, Home, End, O for the overview). scene is the element key of the current scene; bind it with $bindState to sync it with state or the URL. Put content that stays across scenes, such as a SpatialView, in the stage slot; scenes then show as captions over it. Emits change when the scene changes. height is in pixels; when null it fits the scenes, or is 560 with a stage.",
     example: {
       scene: null,
       label: "Project walkthrough",

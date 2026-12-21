@@ -18,6 +18,9 @@ import React, {
 import { useBoundProp, type BaseComponentProps } from "@json-render/react";
 import type { PresentationProps } from "./catalog";
 
+/** Height with a stage and no height set: the stage and the scene captions are positioned, so they add none. */
+const DEFAULT_STAGE_HEIGHT = 560;
+
 interface SceneInfo {
   title: string;
   summary: string | null;
@@ -185,7 +188,9 @@ export function Presentation({
           position: "relative",
           display: "flex",
           flexDirection: "column",
-          height: fullscreen ? "100%" : (props.height ?? undefined),
+          height: fullscreen
+            ? "100%"
+            : (props.height ?? (staged ? DEFAULT_STAGE_HEIGHT : undefined)),
           background: fullscreen
             ? "var(--jr-presentation-bg, Canvas)"
             : undefined,
@@ -370,14 +375,22 @@ function SceneTransition({
   children: ReactNode;
 }) {
   const reduced = usePrefersReducedMotion();
+  const fade = reduced || !duration ? 0 : duration;
+  // Inactive scenes stay mounted but invisible (visibility also hides them from assistive technology and the tab
+  // order), so opacity can fade. On the way out, visibility switches only after the fade.
   return (
     <div
-      hidden={!active}
+      aria-hidden={active ? undefined : true}
+      data-scene-active={active ? "" : undefined}
       style={{
         height: "100%",
-        transition:
-          reduced || !duration ? undefined : `opacity ${duration}ms ease`,
+        ...(active ? {} : { position: "absolute", inset: 0 }),
         opacity: active ? 1 : 0,
+        visibility: active ? "visible" : "hidden",
+        pointerEvents: active ? undefined : "none",
+        transition: fade
+          ? `opacity ${fade}ms ease, visibility 0s linear ${active ? 0 : fade}ms`
+          : undefined,
       }}
     >
       {children}
