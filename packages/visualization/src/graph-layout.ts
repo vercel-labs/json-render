@@ -58,20 +58,33 @@ export function layoutGraph(
       }
       if (!changed) break;
     }
-    const layers: string[][] = [];
-    for (const n of auto) (layers[rank.get(n.key)!] ??= []).push(n.key);
-    const widest = Math.max(1, ...layers.map((l) => l?.length ?? 0));
+    const ranked: string[][] = [];
+    for (const n of auto) (ranked[rank.get(n.key)!] ??= []).push(n.key);
+    // A cycle can leave a rank empty; drop the gaps so layers are consecutive.
+    const layers = ranked.filter(Boolean);
+    const widest = Math.max(1, ...layers.map((l) => l.length));
+    // Cells pinned nodes take. Layers are centred, so positions can be fractional: any overlap counts.
+    const pinned = nodes
+      .filter((n) => n.col != null && n.row != null)
+      .map((n) => ({ col: n.col!, row: n.row! }));
+    const overlaps = (p: GridPosition) =>
+      pinned.some(
+        (q) => Math.abs(q.col - p.col) < 1 && Math.abs(q.row - p.row) < 1,
+      );
     layers.forEach((layer, r) => {
       const offset = (widest - layer.length) / 2;
-      layer.forEach((key, i) => {
-        const along = offset + i;
-        out.set(
-          key,
+      let along = offset;
+      for (const key of layer) {
+        const at = (a: number): GridPosition =>
           options.direction === "right"
-            ? { col: r, row: along }
-            : { col: along, row: r },
-        );
-      });
+            ? { col: r, row: a }
+            : { col: a, row: r };
+        while (overlaps(at(along))) along++;
+        const p = at(along);
+        out.set(key, p);
+        pinned.push(p);
+        along++;
+      }
     });
   } else {
     const columns = Math.max(
@@ -185,7 +198,16 @@ export function routeEdges(
       const others = all
         .filter(([k]) => k !== e.source && k !== e.target)
         .map(([, box]) => box);
-      for (const o of [0, 1, -1, 1.6, -1.6, 2.2, -2.2].map((m) => m * unit)) {
+      // Small bends first, then wider ones until a detour clears the largest node in the way.
+      const widestBox = Math.max(
+        0,
+        ...others.map((b) => Math.max(b.width, b.height)),
+      );
+      const wider: number[] = [];
+      for (let m = 3; m * unit <= widestBox + 2 * unit; m++) wider.push(m, -m);
+      for (const o of [0, 1, -1, 1.6, -1.6, 2.2, -2.2, ...wider].map(
+        (m) => m * unit,
+      )) {
         const c = control(a, b, o);
         let hit = false;
         for (let t = 0.05; t < 0.95 && !hit; t += 0.025)
