@@ -25,7 +25,8 @@ type YamlDocument = Record<string, unknown>;
 
 const SECTION = "elements:";
 const ENTRY_HEADER = /^( +)([A-Za-z_][\w.-]*):[ \t]*$/;
-const NEEDS_WHOLE_DOCUMENT = /(?:^|[\s,[{:-])&\S|^%|__proto__/m;
+const NEEDS_WHOLE_DOCUMENT =
+  /(?:^|[\s,[{:-])[&!]\S|^\uFEFF?%|\.nan|__proto__/im;
 
 function isDocument(value: unknown): value is YamlDocument {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -33,10 +34,7 @@ function isDocument(value: unknown): value is YamlDocument {
 
 type EntryHeader = { key: string; offset: number };
 
-/**
- * Find the last line in `text` that opens an entry directly under `elements:`.
- * Everything above that line belongs to finished entries.
- */
+/** Find the last line in `text` that opens an entry directly under `elements:`. */
 function findLastEntry(text: string): EntryHeader | undefined {
   let inSection = false;
   let indent: string | undefined;
@@ -94,7 +92,7 @@ function replacePart(
   for (const key of Object.keys(previous)) {
     if (!Object.hasOwn(next, key)) delete merged[key];
   }
-  return Object.assign(merged, next);
+  return { ...merged, ...next };
 }
 
 /**
@@ -103,9 +101,8 @@ function replacePart(
  * Incrementally parses YAML text as it arrives and emits JSON Patch
  * operations by diffing each successful parse against the previous snapshot.
  *
- * Once an entry under `elements:` is followed by another one it is finished, so
- * later lines parse only from the last open entry. Text the shortcut cannot
- * read on its own, such as anchors, is parsed as a whole document.
+ * Later lines parse only from the last open entry under `elements:`, unless the
+ * text needs the whole document, as anchors and tags do.
  *
  * Uses `yaml.parse()` with YAML 1.2 defaults (the `yaml` v2 default).
  * YAML 1.2 does not coerce `yes`/`no`/`on`/`off` to booleans.
@@ -128,10 +125,7 @@ export function createYamlStreamCompiler<
   let wholeDocumentOnly = false;
   const allPatches: JsonPatch[] = [];
 
-  /**
-   * Start the next parse at the last open entry, once parsing from there is
-   * shown to give the same values as `document`.
-   */
+  /** Start the next parse at the last open entry when that reads the same. */
   function advanceTail(text: string, document: YamlDocument): void {
     if (tail) tail = { text, document };
     const entry = wholeDocumentOnly ? undefined : findLastEntry(text);
