@@ -39,6 +39,14 @@ describe("createYamlStreamCompiler", () => {
     expect(r2.newPatches).toEqual([]);
   });
 
+  it("sends a finished list of objects once", () => {
+    const compiler = createYamlStreamCompiler();
+    compiler.push("state:\n  todos:\n    - id: 1\n    - id: 2\n");
+    expect(compiler.push("root: main\n").newPatches).toEqual([
+      { op: "add", path: "/root", value: "main" },
+    ]);
+  });
+
   it("tracks all patches via getPatches()", () => {
     const compiler = createYamlStreamCompiler();
 

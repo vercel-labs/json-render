@@ -44,6 +44,24 @@ describe("diffToPatches", () => {
     expect(diffToPatches(oldObj, newObj)).toEqual([]);
   });
 
+  it("does not emit patch for equal arrays of objects", () => {
+    const oldObj = {
+      items: [
+        { id: 1, tags: ["a"] },
+        { id: 2, tags: [] },
+      ],
+    };
+    expect(diffToPatches(oldObj, structuredClone(oldObj))).toEqual([]);
+  });
+
+  it("replaces an array when a nested value changes", () => {
+    const oldObj = { items: [{ id: 1, tags: ["a"] }] };
+    const newObj = { items: [{ id: 1, tags: ["b"] }] };
+    expect(diffToPatches(oldObj, newObj)).toEqual([
+      { op: "replace", path: "/items", value: newObj.items },
+    ]);
+  });
+
   it("handles type changes (object → scalar)", () => {
     const oldObj = { data: { nested: true } };
     const newObj = { data: "flat" };

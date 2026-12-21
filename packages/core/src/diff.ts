@@ -5,16 +5,18 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/**
- * Shallow equality for arrays — used to avoid emitting patches when the
- * children list hasn't actually changed.
- */
-function arraysEqual(a: unknown[], b: unknown[]): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) return false;
+/** Structural equality for JSON values, so an unchanged list of objects is not reported as a change. */
+function jsonEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((item, i) => jsonEqual(item, b[i]));
   }
-  return true;
+  if (!isPlainObject(a) || !isPlainObject(b)) return false;
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => Object.hasOwn(b, key) && jsonEqual(a[key], b[key]))
+  );
 }
 
 /**
@@ -23,7 +25,7 @@ function arraysEqual(a: unknown[], b: unknown[]): boolean {
  * - New keys → `add`
  * - Changed scalar/array values → `replace`
  * - Removed keys → `remove`
- * - Arrays are compared shallowly and replaced atomically (not element-diffed)
+ * - Arrays are compared by value and replaced atomically (not element-diffed)
  * - Plain objects recurse
  */
 export function diffToPatches(
@@ -48,7 +50,7 @@ export function diffToPatches(
     if (isPlainObject(oldVal) && isPlainObject(newVal)) {
       patches.push(...diffToPatches(oldVal, newVal, path));
     } else if (Array.isArray(oldVal) && Array.isArray(newVal)) {
-      if (!arraysEqual(oldVal, newVal)) {
+      if (!jsonEqual(oldVal, newVal)) {
         patches.push({ op: "replace", path, value: newVal });
       }
     } else if (oldVal !== newVal) {
