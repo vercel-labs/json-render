@@ -1209,7 +1209,7 @@ describe("applySpecPatch", () => {
     const spec: Spec = { root: "", elements: {}, state: { orders, user } };
     const before = spec.state;
     applySpecPatch(spec, { op: "add", path: "/state/orders/0/paid", value: 1 });
-    applySpecPatch(spec, { op: "add", path: "/state/orders/-", value: {} });
+    applySpecPatch(spec, { op: "add", path: "state/orders/-", value: {} });
 
     expect(spec.state).toEqual({
       orders: [{ id: 1, paid: 1 }, { id: 2 }, {}],
