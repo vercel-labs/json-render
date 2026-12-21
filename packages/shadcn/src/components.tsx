@@ -224,7 +224,10 @@ export const shadcnComponents = {
     };
 
     const gapClass = gapMap[props.gap ?? "md"] ?? "gap-3";
-    const alignClass = alignMap[props.align ?? "start"] ?? "items-start";
+    const defaultAlignClass = isHorizontal
+      ? "items-start"
+      : "items-stretch [:where(&)>:where(a,button,span,.inline-flex,img:not([width]))]:w-fit";
+    const alignClass = alignMap[props.align ?? ""] ?? defaultAlignClass;
     const justifyClass = justifyMap[props.justify ?? ""] ?? "";
 
     return (
