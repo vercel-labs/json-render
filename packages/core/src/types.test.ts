@@ -1216,6 +1216,12 @@ describe("applySpecPatch", () => {
       user: { name: "Ada" },
     });
     expect(before).toEqual({ orders: [{ id: 1 }, { id: 2 }], user });
+
+    const { orders: current } = spec.state!;
+    const from = "/state/orders/0/id";
+    applySpecPatch(spec, { op: "test", path: from, value: 1 });
+    applySpecPatch(spec, { op: "copy", from, path: "/state/first" });
+    expect(spec.state!.orders).toBe(current);
     expect((spec.state!.orders as unknown[])[1]).toBe(orders[1]);
     expect(spec.state!.user).toBe(user);
   });
