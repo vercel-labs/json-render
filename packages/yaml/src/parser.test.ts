@@ -1,4 +1,7 @@
 import { describe, it, expect } from "vitest";
+import type { JsonPatch } from "@json-render/core";
+import { parse } from "yaml";
+import { diffToPatches } from "./diff";
 import { createYamlStreamCompiler } from "./parser";
 
 describe("createYamlStreamCompiler", () => {
@@ -154,4 +157,116 @@ describe("createYamlStreamCompiler", () => {
     expect(result.on_value).toBe("on");
     expect(result.off_value).toBe("off");
   });
+});
+
+/** Parses the whole document on every push, which defines the expected patches. */
+function wholeDocumentPatches(chunks: string[]): JsonPatch[][] {
+  let text = "";
+  let snapshot: Record<string, unknown> = {};
+  return [...chunks, ""].map((chunk, index) => {
+    text += chunk;
+    if (index < chunks.length && !chunk.includes("\n")) return [];
+    try {
+      const parsed = parse(text);
+      if (Object(parsed) !== parsed || Array.isArray(parsed)) return [];
+      const patches = diffToPatches(snapshot, parsed);
+      snapshot = parsed;
+      return patches;
+    } catch {
+      return [];
+    }
+  });
+}
+
+function streamedPatches(chunks: string[]): JsonPatch[][] {
+  const compiler = createYamlStreamCompiler();
+  const patches = chunks.map((chunk) => compiler.push(chunk).newPatches);
+  return [...patches, compiler.flush().newPatches];
+}
+
+function seededRandom(seed: number): (limit: number) => number {
+  let state = seed;
+  return (limit) => {
+    state = (state * 1103515245 + 12345) % 2147483648;
+    return Math.floor((state / 2147483648) * limit);
+  };
+}
+
+const DOCUMENTS = {
+  spec: `root: main
+elements:
+  main:
+    type: Stack
+    props: {}
+    children: [title, list]
+  title:
+    props:
+      text: "Total: 3 & rising"
+  list:
+    props:
+      note: |
+        first
+          second:
+      style: { gap: 2, tags: [a, b] }
+state:
+  todos:
+    - id: 1
+`,
+  indented: `---
+# four spaces
+elements:
+    a:
+        type: Text
+
+    # next
+    b:
+    1:
+        type: Text
+root: a
+`,
+  anchors: `elements:
+  a: &base
+    type: Text
+  b:
+  c: *base
+`,
+  repeated: `elements:
+  a:
+    type: Text
+  b:
+    type: Text
+  a:
+    type: Card
+root: a
+`,
+  quoted: `elements:
+  a:
+    text: "one
+  a:
+    two"
+`,
+};
+
+describe("createYamlStreamCompiler incremental parsing", () => {
+  it.each(Object.entries(DOCUMENTS))(
+    "emits whole-document patches for %s, whatever the chunks",
+    (_name, text) => {
+      const lines = text.split(/(?<=\n)/);
+      expect(streamedPatches(lines)).toEqual(wholeDocumentPatches(lines));
+      for (let seed = 1; seed <= 150; seed++) {
+        const random = seededRandom(seed);
+        const damaged = lines
+          .filter(() => random(12) > 0)
+          .flatMap((line) => (random(12) === 0 ? [line, line] : [line]))
+          .join("");
+        const chunks: string[] = [];
+        for (let at = 0; at < damaged.length; ) {
+          const size = 1 + random(40);
+          chunks.push(damaged.slice(at, at + size));
+          at += size;
+        }
+        expect(streamedPatches(chunks)).toEqual(wholeDocumentPatches(chunks));
+      }
+    },
+  );
 });
