@@ -29,7 +29,8 @@ export function collectStatePaths(
       } else if (key === "$bindItem" && repeatBasePath !== undefined) {
         paths.add(child === "" ? repeatBasePath : `${repeatBasePath}/${child}`);
       } else if (key === "$template") {
-        for (const [, name] of child.matchAll(TEMPLATE_REFERENCE)) {
+        const closed = child.slice(0, child.lastIndexOf("}") + 1);
+        for (const [, name] of closed.matchAll(TEMPLATE_REFERENCE)) {
           paths.add(name!.startsWith("/") ? name! : `/${name}`);
         }
       }
