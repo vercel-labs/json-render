@@ -9,6 +9,7 @@ import type {
   SpecDataPart,
 } from "@json-render/core";
 import { renewPatchedState } from "@json-render/core/store-utils";
+import { patchPublishedSpec, publishSpec } from "./published-spec";
 import {
   setByPath,
   getByPath,
@@ -301,7 +302,7 @@ export function useUIStream({
           if (patchLines.length > 0) {
             currentSpec = nextSpec;
             setRawLines((prev) => [...prev, ...patchLines]);
-            setSpec(nextSpec);
+            setSpec(publishSpec(nextSpec));
           }
         }
       };
@@ -819,7 +820,7 @@ export function useChatUI({
         // Use createMixedStreamParser to classify lines
         const parser = createMixedStreamParser({
           onPatch(patch) {
-            applySpecPatch(currentSpec, patch);
+            patchPublishedSpec(currentSpec, patch);
             hasSpec = true;
             specChanged = true;
           },
@@ -838,7 +839,7 @@ export function useChatUI({
             if (specChanged || accumulatedText !== previousText) {
               const update = {
                 text: accumulatedText,
-                ...(specChanged ? { spec: snapshotSpec() } : {}),
+                ...(specChanged ? { spec: publishSpec(snapshotSpec()) } : {}),
               };
               setMessages((prev) =>
                 prev.map((m) =>

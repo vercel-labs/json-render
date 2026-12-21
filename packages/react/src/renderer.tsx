@@ -54,6 +54,7 @@ import { ActionProvider } from "./contexts/actions";
 import { ValidationProvider } from "./contexts/validation";
 import { ConfirmDialog } from "./contexts/actions";
 import { RepeatScopeProvider, useRepeatScope } from "./contexts/repeat-scope";
+import { isPublishedSpec } from "./published-spec";
 
 /**
  * Props passed to component renderers
@@ -374,6 +375,7 @@ function shareResolvedValue(previous: unknown, next: unknown): unknown {
 }
 
 interface ElementSignatureEntry {
+  source: UIElement;
   own: UIElement;
   children: Array<[string, number]>;
   version: number;
@@ -387,10 +389,116 @@ interface ElementSignatureFrame {
   childVersions: Array<[string, number]>;
 }
 
+function listChildKeys(element: UIElement): string[] {
+  return [
+    ...(element.children ?? []),
+    ...Object.values(element.slots ?? {}).flat(),
+  ];
+}
+
+interface SignatureIndex {
+  spec: Spec;
+  signatures: Record<string, number>;
+  /** Every element that lists a key as its child. */
+  parents: Map<string, Set<string>>;
+}
+
+function addParents(
+  parents: SignatureIndex["parents"],
+  key: string,
+  element: UIElement,
+): void {
+  for (const childKey of listChildKeys(element)) {
+    const keys = parents.get(childKey);
+    if (keys) keys.add(key);
+    else parents.set(childKey, new Set([key]));
+  }
+}
+
+function removeParents(
+  parents: SignatureIndex["parents"],
+  key: string,
+  element: UIElement,
+): void {
+  for (const childKey of listChildKeys(element)) {
+    const keys = parents.get(childKey);
+    keys?.delete(key);
+    if (keys?.size === 0) parents.delete(childKey);
+  }
+}
+
+/**
+ * Give new signatures to the elements that a published spec replaced and to
+ * their ancestors. Every other element keeps its signature.
+ */
+function updateSignatures(
+  spec: Spec,
+  previous: SignatureIndex,
+  entries: Record<string, ElementSignatureEntry>,
+  nextVersion: () => number,
+): SignatureIndex {
+  const { parents } = previous;
+  const pending: string[] = [];
+  for (const key of Object.keys(entries)) {
+    if (spec.elements[key]) continue;
+    removeParents(parents, key, entries[key]!.own);
+    delete entries[key];
+    pending.push(key);
+  }
+  for (const key of Object.keys(spec.elements)) {
+    const element = spec.elements[key];
+    const entry = entries[key];
+    if (!element || entry?.source === element) continue;
+    if (entry && structurallyEqual(entry.own, element)) {
+      entry.source = element;
+      continue;
+    }
+    const own = snapshotStructuralValue(element) as UIElement;
+    entries[key] = { source: element, own, children: [], version: 0 };
+    if (entry) removeParents(parents, key, entry.own);
+    addParents(parents, key, element);
+    pending.push(key);
+  }
+  if (pending.length === 0) return { ...previous, spec };
+
+  const signatures = { ...previous.signatures };
+  const changed = new Set(pending);
+  for (const key of changed) {
+    const entry = entries[key];
+    if (entry) signatures[key] = entry.version = nextVersion();
+    else delete signatures[key];
+    for (const parent of parents.get(key) ?? []) {
+      const own = entries[parent]?.own;
+      if (own && listChildKeys(own).includes(key)) changed.add(parent);
+    }
+  }
+  for (const key of changed) {
+    const entry = entries[key];
+    if (!entry) continue;
+    entry.children = listChildKeys(entry.own).map((childKey) => [
+      childKey,
+      signatures[childKey] ?? -1,
+    ]);
+  }
+  return { spec, signatures, parents };
+}
+
 function useElementSignatures(spec: Spec | null): Record<string, number> {
   const entriesRef = useRef<Record<string, ElementSignatureEntry>>({});
   const versionRef = useRef(0);
+  const indexRef = useRef<SignatureIndex | null>(null);
   if (!spec) return {};
+
+  const index = indexRef.current;
+  if (index && index.spec !== spec && isPublishedSpec(spec)) {
+    indexRef.current = updateSignatures(
+      spec,
+      index,
+      entriesRef.current,
+      () => ++versionRef.current,
+    );
+    return indexRef.current.signatures;
+  }
 
   const previous = entriesRef.current;
   const next: Record<string, ElementSignatureEntry> = {};
@@ -406,10 +514,7 @@ function useElementSignatures(spec: Spec | null): Record<string, number> {
       {
         key,
         element,
-        children: [
-          ...(element.children ?? []),
-          ...Object.values(element.slots ?? {}).flat(),
-        ],
+        children: listChildKeys(element),
         childIndex: 0,
         childVersions: [],
       },
@@ -435,10 +540,7 @@ function useElementSignatures(spec: Spec | null): Record<string, number> {
         stack.push({
           key: childKey,
           element: childElement,
-          children: [
-            ...(childElement.children ?? []),
-            ...Object.values(childElement.slots ?? {}).flat(),
-          ],
+          children: listChildKeys(childElement),
           childIndex: 0,
           childVersions: [],
         });
@@ -454,6 +556,7 @@ function useElementSignatures(spec: Spec | null): Record<string, number> {
           : ++versionRef.current;
       visiting.delete(frame.key);
       next[frame.key] = {
+        source: frame.element,
         own: snapshotStructuralValue(frame.element) as UIElement,
         children: frame.childVersions,
         version,
@@ -463,6 +566,9 @@ function useElementSignatures(spec: Spec | null): Record<string, number> {
     }
   }
   entriesRef.current = next;
+  const parents: SignatureIndex["parents"] = new Map();
+  for (const key of Object.keys(next)) addParents(parents, key, next[key]!.own);
+  indexRef.current = { spec, signatures, parents };
   return signatures;
 }
 
