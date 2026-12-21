@@ -19,14 +19,22 @@ export function isPublishedSpec(spec: Spec): boolean {
 }
 
 /**
- * Apply a patch with `applySpecPatch`, replacing the element it changes
- * instead of editing it. `spec.elements` must not be shared.
+ * Prepare for an in-place patch by replacing the elements it touches, so
+ * earlier specs and copied elements keep their content.
  */
-export function patchPublishedSpec(spec: Spec, patch: JsonPatch): void {
+export function renewPatchedElements(spec: Spec, patch: JsonPatch): void {
   for (const path of [patch.path, patch.from]) {
     if (path && /^\/?elements\//.test(path)) {
       renewContainers(spec.elements, path.replace(/^\/?elements/, ""));
     }
   }
+}
+
+/**
+ * Apply a patch with `applySpecPatch`, replacing the element it changes
+ * instead of editing it. `spec.elements` must not be shared.
+ */
+export function patchPublishedSpec(spec: Spec, patch: JsonPatch): void {
+  renewPatchedElements(spec, patch);
   applySpecPatch(spec, patch);
 }

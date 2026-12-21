@@ -467,10 +467,7 @@ function updateSignatures(
     const entry = entries[key];
     if (entry) signatures[key] = entry.version = nextVersion();
     else delete signatures[key];
-    for (const parent of parents.get(key) ?? []) {
-      const own = entries[parent]?.own;
-      if (own && listChildKeys(own).includes(key)) changed.add(parent);
-    }
+    for (const parent of parents.get(key) ?? []) changed.add(parent);
   }
   for (const key of changed) {
     const entry = entries[key];

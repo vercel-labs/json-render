@@ -1,7 +1,8 @@
 import type { JsonPatch, Spec } from "@json-render/core";
-import { render } from "@testing-library/react";
+import { act, render, renderHook } from "@testing-library/react";
 import React from "react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { useUIStream } from "./hooks";
 import { patchPublishedSpec, publishSpec } from "./published-spec";
 import { JSONUIProvider, Renderer, type ComponentRegistry } from "./renderer";
 
@@ -49,7 +50,32 @@ function randomPatch(random: (limit: number) => number): JsonPatch {
   return patches[random(patches.length)]!;
 }
 
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 describe("published specs", () => {
+  it("keeps a copied element's props apart from later patches", async () => {
+    const lines: JsonPatch[] = [
+      {
+        op: "add",
+        path: "/elements/a",
+        value: { type: "Box", props: { style: { gap: 1 } } },
+      },
+      { op: "copy", from: "/elements/a", path: "/elements/b" },
+      { op: "replace", path: "/elements/a/props/style/gap", value: 2 },
+    ];
+    vi.stubGlobal("fetch", async () => {
+      return new Response(lines.map((line) => JSON.stringify(line)).join("\n"));
+    });
+    const { result } = renderHook(() => useUIStream({ api: "/generate" }));
+    await act(() => result.current.send("Build"));
+
+    const elements = result.current.spec!.elements;
+    expect(elements.a!.props).toEqual({ style: { gap: 2 } });
+    expect(elements.b!.props).toEqual({ style: { gap: 1 } });
+  });
+
   it("renders the same page as a full comparison after every patch", () => {
     for (let seed = 1; seed <= 25; seed++) {
       let state = seed;
