@@ -16,7 +16,6 @@ import {
   addByPath,
   removeByPath,
   createMixedStreamParser,
-  applySpecPatch,
   nestedToFlat,
   SPEC_DATA_PART_TYPE,
 } from "@json-render/core";
@@ -511,29 +510,57 @@ function cloneJson<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
+/** Apply one spec part. `spec.elements` must not be shared. */
+function applySpecPayload(spec: Spec, payload: SpecDataPart): void {
+  if (payload.type === "patch") {
+    patchPublishedSpec(spec, payload.patch);
+  } else if (payload.type === "flat") {
+    Object.assign(spec, payload.spec);
+  } else if (payload.type === "nested") {
+    Object.assign(spec, nestedToFlat(payload.spec));
+  }
+}
+
 export function buildSpecFromParts(parts: DataPart[]): Spec | null {
   const spec: Spec = { root: "", elements: {} };
   let hasSpec = false;
 
   for (const part of parts) {
-    if (part.type === SPEC_DATA_PART_TYPE) {
-      if (!isSpecDataPart(part.data)) continue;
-      const payload = part.data;
-      if (payload.type === "patch") {
-        hasSpec = true;
-        applySpecPatch(spec, cloneJson(payload.patch));
-      } else if (payload.type === "flat") {
-        hasSpec = true;
-        Object.assign(spec, cloneJson(payload.spec));
-      } else if (payload.type === "nested") {
-        hasSpec = true;
-        const flat = nestedToFlat(cloneJson(payload.spec));
-        Object.assign(spec, flat);
-      }
+    if (part.type === SPEC_DATA_PART_TYPE && isSpecDataPart(part.data)) {
+      hasSpec = true;
+      applySpecPayload(spec, cloneJson(part.data));
     }
   }
 
   return hasSpec ? spec : null;
+}
+
+/** A message's spec and the spec parts it was built from, as JSON. */
+interface SpecReplay {
+  payloads: string[];
+  spec: Spec | null;
+}
+
+/**
+ * Build the spec for `parts`, continuing from `previous` when its spec parts
+ * are unchanged and only new ones follow.
+ */
+function replaySpecParts(previous: SpecReplay, parts: DataPart[]): SpecReplay {
+  const payloads = parts
+    .filter(
+      (part) => part.type === SPEC_DATA_PART_TYPE && isSpecDataPart(part.data),
+    )
+    .map((part) => JSON.stringify(part.data));
+  const continues =
+    payloads.length >= previous.payloads.length &&
+    previous.payloads.every((payload, index) => payload === payloads[index]);
+  const base = continues ? previous : { payloads: [], spec: null };
+  const added = payloads.slice(base.payloads.length);
+  if (added.length === 0) return { payloads, spec: base.spec };
+
+  const spec = copySpec(base.spec ?? { root: "", elements: {} });
+  for (const payload of added) applySpecPayload(spec, JSON.parse(payload));
+  return { payloads, spec: publishSpec(spec) };
 }
 
 /**
@@ -599,10 +626,8 @@ export function getTextFromParts(parts: DataPart[]): string {
  */
 export function useJsonRenderMessage(parts: DataPart[]) {
   const prevPartsRef = useRef<DataPart[]>([]);
-  const prevResultRef = useRef<{ spec: Spec | null; text: string }>({
-    spec: null,
-    text: "",
-  });
+  const replayRef = useRef<SpecReplay>({ payloads: [], spec: null });
+  const textRef = useRef("");
 
   // Recompute only when parts actually change (by length + last element identity).
   // AI SDK typically appends to the parts array during streaming, so checking
@@ -616,13 +641,12 @@ export function useJsonRenderMessage(parts: DataPart[]) {
 
   if (partsChanged || prevPartsRef.current.length === 0) {
     prevPartsRef.current = parts;
-    prevResultRef.current = {
-      spec: buildSpecFromParts(parts),
-      text: getTextFromParts(parts),
-    };
+    replayRef.current = replaySpecParts(replayRef.current, parts);
+    textRef.current = getTextFromParts(parts);
   }
 
-  const { spec, text } = prevResultRef.current;
+  const { spec } = replayRef.current;
+  const text = textRef.current;
   const hasSpec = spec !== null && Object.keys(spec.elements || {}).length > 0;
   return { spec, text, hasSpec };
 }

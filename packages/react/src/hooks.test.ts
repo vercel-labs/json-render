@@ -1,5 +1,12 @@
 import { describe, it, expect } from "vitest";
-import { flatToTree, buildSpecFromParts, getTextFromParts } from "./hooks";
+import { renderHook } from "@testing-library/react";
+import {
+  flatToTree,
+  buildSpecFromParts,
+  getTextFromParts,
+  useJsonRenderMessage,
+  type DataPart,
+} from "./hooks";
 
 describe("flatToTree", () => {
   it("converts array of elements to tree structure", () => {
@@ -479,5 +486,65 @@ describe("buildSpecFromParts replay", () => {
     expect(second).toEqual(first);
     expect(second?.state?.posts).toEqual([{ id: "1" }, { id: "2" }]);
     expect(second?.elements.main?.children).toEqual(["child"]);
+  });
+});
+
+describe("useJsonRenderMessage replay", () => {
+  const patch = (path: string, value: unknown): DataPart => ({
+    type: "data-spec",
+    data: { type: "patch", patch: { op: "add", path, value } },
+  });
+  const text = (value: string): DataPart => ({ type: "text", text: value });
+  const card = () => ({ type: "Card", props: {}, children: [] });
+  const message = [
+    text("Here"),
+    patch("/root", "a"),
+    patch("/elements/a", card()),
+    patch("/state", { rows: [] }),
+    patch("/elements/a/children/-", "b"),
+    text("done"),
+    patch("/elements/b", card()),
+    patch("/state/rows/-", { id: 1 }),
+    patch("/elements/b/props/title", "Hi"),
+  ];
+
+  it("matches a full rebuild for every way a message can change", () => {
+    const edited = structuredClone(message);
+    edited[2] = patch("/elements/a", { type: "Grid", props: {}, children: [] });
+    const flat: DataPart = {
+      type: "data-spec",
+      data: { type: "flat", spec: { root: "z", elements: { z: card() } } },
+    };
+    const versions = [
+      ...message.map((_, index) => message.slice(0, index + 1)),
+      edited,
+      [...edited, flat],
+      [...edited, flat, patch("/elements/z/props/title", "Z")],
+      message.slice(0, 4),
+      [text("only text")],
+    ];
+    const { result, rerender } = renderHook(
+      ({ parts }) => useJsonRenderMessage(parts),
+      { initialProps: { parts: [] as DataPart[] } },
+    );
+    for (const version of versions) {
+      const parts = structuredClone(version);
+      rerender({ parts });
+      expect(result.current.spec).toEqual(buildSpecFromParts(parts));
+      expect(result.current.text).toBe(getTextFromParts(parts));
+    }
+  });
+
+  it("keeps untouched elements and never edits a spec it returned", () => {
+    const { result, rerender } = renderHook(
+      ({ parts }) => useJsonRenderMessage(parts),
+      { initialProps: { parts: structuredClone(message.slice(0, 7)) } },
+    );
+    const before = result.current.spec!;
+    const copy = structuredClone(before);
+    rerender({ parts: structuredClone(message) });
+    expect(result.current.spec!.elements.a).toBe(before.elements.a);
+    expect(result.current.spec!.elements.b).not.toBe(before.elements.b);
+    expect(before).toEqual(copy);
   });
 });
