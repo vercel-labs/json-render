@@ -556,7 +556,8 @@ export function applySpecStreamPatch<T extends Record<string, unknown>>(
  * references, so each state container the patch changes gets a new one.
  */
 export function renewPatchedState(spec: Spec, patch: SpecStreamLine): void {
-  for (const path of [patch.path, patch.from]) {
+  if (patch.op === "test") return;
+  for (const path of [patch.path, patch.op === "move" ? patch.from : ""]) {
     if (path && /^\/?state\//.test(path)) {
       renewContainers(spec as unknown as Record<string, unknown>, path);
     }
