@@ -5,17 +5,31 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/** Structural equality for JSON values, so an unchanged list of objects is not reported as a change. */
-function jsonEqual(a: unknown, b: unknown): boolean {
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return isPlainObject(value) && !(value instanceof Date);
+}
+
+/**
+ * Structural equality for JSON values, so an unchanged list of objects is not
+ * reported as a change. Lists that contain themselves are never equal.
+ */
+function jsonEqual(a: unknown, b: unknown, ancestors: unknown[] = []): boolean {
   if (a === b) return true;
+  if (ancestors.includes(a)) return false;
+  const within = [...ancestors, a];
   if (Array.isArray(a) && Array.isArray(b)) {
-    return a.length === b.length && a.every((item, i) => jsonEqual(item, b[i]));
+    return (
+      a.length === b.length &&
+      a.every((item, i) => jsonEqual(item, b[i], within))
+    );
   }
-  if (!isPlainObject(a) || !isPlainObject(b)) return false;
+  if (!isJsonObject(a) || !isJsonObject(b)) return false;
   const keys = Object.keys(a);
   return (
     keys.length === Object.keys(b).length &&
-    keys.every((key) => Object.hasOwn(b, key) && jsonEqual(a[key], b[key]))
+    keys.every(
+      (key) => Object.hasOwn(b, key) && jsonEqual(a[key], b[key], within),
+    )
   );
 }
 

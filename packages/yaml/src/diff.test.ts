@@ -54,6 +54,17 @@ describe("diffToPatches", () => {
     expect(diffToPatches(oldObj, structuredClone(oldObj))).toEqual([]);
   });
 
+  it("replaces arrays that hold a new date or contain themselves", () => {
+    const loop = (): unknown[] => {
+      const items: unknown[] = [];
+      items.push(items);
+      return items;
+    };
+    const next = { times: [new Date(1)], loop: loop() };
+    const patches = diffToPatches({ times: [new Date(0)], loop: loop() }, next);
+    expect(patches.map(({ path }) => path)).toEqual(["/times", "/loop"]);
+  });
+
   it("replaces an array when a nested value changes", () => {
     const oldObj = { items: [{ id: 1, tags: ["a"] }] };
     const newObj = { items: [{ id: 1, tags: ["b"] }] };
