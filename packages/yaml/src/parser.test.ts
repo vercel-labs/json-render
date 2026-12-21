@@ -242,6 +242,7 @@ root: a
   directive: "\uFEFF%YAML 1.1\n---\nelements:\n  a:\n  b:\n    enabled: yes\n",
   escaped:
     'elements:\n  a:\n  b:\n  "\\u005f_proto__": data\n  c:\n    n: .nan\n',
+  recursive: "state: &loop\n  self: *loop\n  n: 1\nroot: main\n",
   quoted: `elements:
   a:
     text: "one

@@ -188,17 +188,16 @@ export function createYamlStreamCompiler<
 
   function parseDocument(): JsonPatch[] {
     tail = undefined;
-    let parsed: unknown;
     try {
-      parsed = parse(accumulated);
+      const parsed: unknown = parse(accumulated);
+      if (!isDocument(parsed)) return [];
+      const patches = diffToPatches(snapshot, parsed);
+      if (patches.length > 0) snapshot = structuredClone(parsed);
+      advanceTail(accumulated, parsed);
+      return patches;
     } catch {
       return [];
     }
-    if (!isDocument(parsed)) return [];
-    const patches = diffToPatches(snapshot, parsed);
-    if (patches.length > 0) snapshot = structuredClone(parsed);
-    advanceTail(accumulated, parsed);
-    return patches;
   }
 
   return {
