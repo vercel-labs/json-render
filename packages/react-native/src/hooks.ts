@@ -5,6 +5,7 @@ import type {
   FlatElement,
   JsonPatch,
 } from "@json-render/core";
+import { renewPatchedState } from "@json-render/core/store-utils";
 import {
   setByPath,
   getByPath,
@@ -184,6 +185,7 @@ function getSpecValue(spec: Spec, path: string): unknown {
  */
 function applyPatch(spec: Spec, patch: JsonPatch): Spec {
   const newSpec = { ...spec, elements: { ...spec.elements } };
+  renewPatchedState(newSpec, patch);
 
   switch (patch.op) {
     case "add":

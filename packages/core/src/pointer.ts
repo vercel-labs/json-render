@@ -329,3 +329,27 @@ export function removeByPath(obj: Record<string, unknown>, path: string): void {
     delete current[lastSegment];
   }
 }
+
+/**
+ * Replace every container on the way to `path` with a shallow copy, so an
+ * in-place write to that path still gives changed containers a new reference.
+ */
+export function renewContainers(
+  obj: Record<string, unknown>,
+  path: string,
+): void {
+  const segments = parseJsonPointer(path);
+  if (segments.includes("__proto__")) return;
+  let parent: Record<string, unknown> | unknown[] = obj;
+  for (const segment of segments.slice(0, -1)) {
+    const key = Array.isArray(parent) ? parseArrayIndex(segment) : segment;
+    if (key === undefined || !Object.hasOwn(parent, key)) return;
+    const child: unknown = (parent as Record<string | number, unknown>)[key];
+    if (!isContainer(child)) return;
+    const copy: Record<string, unknown> | unknown[] = Array.isArray(child)
+      ? [...child]
+      : { ...child };
+    (parent as Record<string | number, unknown>)[key] = copy;
+    parent = copy;
+  }
+}

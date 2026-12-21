@@ -15,6 +15,7 @@ import type {
   JsonPatch,
   SpecDataPart,
 } from "@json-render/core";
+import { renewPatchedState } from "@json-render/core/store-utils";
 import {
   setByPath,
   getByPath,
@@ -177,6 +178,7 @@ function applyPatch(spec: Spec, patch: JsonPatch): Spec {
     elements: { ...spec.elements },
     ...(spec.state ? { state: { ...spec.state } } : {}),
   };
+  renewPatchedState(newSpec, patch);
 
   switch (patch.op) {
     case "add":
