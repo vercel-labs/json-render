@@ -118,9 +118,12 @@ export function StateProvider({
   }
 
   const prevInitialStateRef = useRef(initialState);
-  const prevFlatRef = useRef<Record<string, unknown> | null>(
-    computeInitialFlat(!!externalStore, initialState),
+  const prevFlatRef = useRef<Record<string, unknown> | null | undefined>(
+    undefined,
   );
+  if (prevFlatRef.current === undefined) {
+    prevFlatRef.current = computeInitialFlat(!!externalStore, initialState);
+  }
   useEffect(() => {
     if (externalStore) return;
     if (initialState === prevInitialStateRef.current) return;
