@@ -17,6 +17,13 @@ interface PackageJson {
   peerDependencies?: Record<string, string>;
 }
 
+/** Tailwind is a declared runtime or peer dependency, not just a word in the description or keywords. */
+function dependsOnTailwind(json: PackageJson): boolean {
+  return Object.keys({ ...json.dependencies, ...json.peerDependencies }).some(
+    (name) => name === "tailwindcss" || name.startsWith("@tailwindcss/"),
+  );
+}
+
 const publicPackages = readdirSync(join(root, "packages"))
   .map((dir) => ({ dir, path: join(root, "packages", dir) }))
   .filter(({ path }) => existsSync(join(path, "package.json")))
@@ -123,8 +130,7 @@ describe("every public package", () => {
     "%s uses Tailwind classes only if it depends on Tailwind",
     (dir, pkg) => {
       const src = join(pkg.path, "src");
-      if (!existsSync(src) || JSON.stringify(pkg.json).includes("tailwind"))
-        return;
+      if (!existsSync(src) || dependsOnTailwind(pkg.json)) return;
       const utility =
         /className=["'`][^"'`]*\b(?:bg|text|p[xytblr]?|m[xytblr]?|w|h|gap|rounded|border|flex|grid)-[a-z0-9./[\]-]+/;
       const files = sourceFiles(src).filter((f) =>
@@ -136,4 +142,29 @@ describe("every public package", () => {
       ).toEqual([]);
     },
   );
+});
+
+describe("dependsOnTailwind", () => {
+  it("counts only a declared tailwindcss dependency", () => {
+    const base = { name: "x" };
+    expect(
+      dependsOnTailwind({ ...base, peerDependencies: { tailwindcss: "^4" } }),
+    ).toBe(true);
+    expect(
+      dependsOnTailwind({
+        ...base,
+        dependencies: { "@tailwindcss/vite": "^4" },
+      }),
+    ).toBe(true);
+    expect(
+      dependsOnTailwind({ ...base, dependencies: { "tailwind-merge": "^3" } }),
+    ).toBe(false);
+    expect(
+      dependsOnTailwind({
+        ...base,
+        description: "Works with Tailwind",
+        keywords: ["tailwind"],
+      } as never),
+    ).toBe(false);
+  });
 });
