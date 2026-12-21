@@ -1,14 +1,14 @@
 import type { DirectiveRegistry } from "./directives";
-import { getByPath, parseJsonPointer } from "./pointer";
+import { getByPath, parseArrayIndex, parseJsonPointer } from "./pointer";
 import type { StateModel, StateStore } from "./types";
 
 const WHOLE_STATE: readonly string[] = [""];
+const NO_STATE: StateModel = {};
 const TEMPLATE_REFERENCE = /\$\{([^}]+)\}/g;
 
 /**
- * List the state paths that props and conditions can read, or `[""]` when they
- * can read any of the state. `$computed` functions and custom directives run
- * app code, so they always count as reading all of it.
+ * List the state paths that props and conditions can read. `$computed` and
+ * custom directives run app code, so they count as reading all of it, `[""]`.
  */
 export function collectStatePaths(
   value: unknown,
@@ -40,10 +40,7 @@ export function collectStatePaths(
   return paths.has("") || paths.has("/") ? WHOLE_STATE : [...paths];
 }
 
-/**
- * A view of the store for some paths. Its snapshots stay identical while the
- * values at those paths do.
- */
+/** A view of the store that changes only when the values at its paths do. */
 export type StateObservation = Required<
   Pick<StateStore, "subscribe" | "getSnapshot" | "getServerSnapshot">
 >;
@@ -64,8 +61,10 @@ function toSegments(path: string): string[] {
 }
 
 function readMember(container: unknown, segment: string): unknown {
-  return container !== null && typeof container === "object"
-    ? (container as Record<string, unknown>)[segment]
+  if (container === null || typeof container !== "object") return undefined;
+  const key = Array.isArray(container) ? parseArrayIndex(segment) : segment;
+  return key !== undefined && Object.hasOwn(container, key)
+    ? (container as Record<string | number, unknown>)[key]
     : undefined;
 }
 
@@ -120,6 +119,7 @@ function createSelector(
   read: () => StateModel,
   paths: readonly string[],
 ): () => StateModel {
+  if (paths.length === 0) return () => NO_STATE;
   let selected: StateModel | undefined;
   return () => {
     const state = read();
@@ -136,14 +136,10 @@ function createSelector(
   };
 }
 
-/**
- * Share one store subscription between many readers and notify only those whose
- * paths changed. Unchanged branches must keep their reference, as
- * {@link StateStore} requires.
- */
+/** Share one store subscription and notify only the readers of changed paths. */
 export function createStateObserver(store: StateStore) {
   const root = createPathNode();
-  let state = store.getSnapshot();
+  let state = NO_STATE;
   let subscriptions = 0;
   let unsubscribe: (() => void) | undefined;
 

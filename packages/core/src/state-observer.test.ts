@@ -15,6 +15,7 @@ const ELEMENTS = [
     },
   },
   { props: { all: { $state: "/" } } },
+  { props: { size: { $state: "/todos/length" } } },
   {
     props: {
       tone: {
@@ -40,6 +41,7 @@ const WRITES: Array<[string, unknown]> = [
   ["/todos/1", { title: "second" }],
   ["/todos/-", { title: "last", done: true }],
   ["/todos", []],
+  ["/todos", { length: 0 }],
 ];
 
 describe("createStateObserver", () => {
