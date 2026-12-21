@@ -819,9 +819,9 @@ export function useChatUI({
         // Use createMixedStreamParser to classify lines
         const parser = createMixedStreamParser({
           onPatch(patch) {
+            applySpecPatch(currentSpec, patch);
             hasSpec = true;
             specChanged = true;
-            applySpecPatch(currentSpec, patch);
           },
           onText(text) {
             accumulatedText += text;
