@@ -149,8 +149,38 @@ describe("SpatialRegion", () => {
     const phase = document.querySelector<HTMLElement>(
       '[data-spatial-item="phase"]',
     )!;
-    expect(phase.style.left).toBe("10px");
+    const cell = phase.closest<HTMLElement>("[data-spatial-cell]")!;
+    expect(cell.style.left).toBe("10px");
+    expect(cell.style.width).toBe("50px");
     expect(phase.style.width).toBe("50px");
+  });
+
+  it("puts a plain catalog component in its layout cell, not over the title", () => {
+    const spec = nested();
+    spec.elements.people!.children = ["note", "founder"];
+    spec.elements.note = { type: "Text", props: { text: "A note" } };
+    const { store } = setup(spec);
+    act(() => store.set("/focus", "people"));
+    const cell = screen
+      .getByText("A note")
+      .closest<HTMLElement>("[data-spatial-cell]");
+    expect(cell?.style.position).toBe("absolute");
+    const founderCell = screen
+      .getByText("Robotics engineer")
+      .closest<HTMLElement>("[data-spatial-cell]")!;
+    expect(founderCell).not.toBe(cell);
+  });
+
+  it("Escape still reaches the parent after zooming out unmounts the focused child", () => {
+    const { store, view } = setup();
+    act(() => store.set("/focus", "people"));
+    fireEvent.click(screen.getByText("Robotics engineer"));
+    expect(store.get("/focus")).toBe("founder");
+    for (let i = 0; i < 30 && screen.queryByText("Robotics engineer"); i++)
+      fireEvent.keyDown(view, { key: "-" });
+    expect(screen.queryByText("Robotics engineer")).toBeNull();
+    fireEvent.keyDown(view, { key: "Escape" });
+    expect(store.get("/focus")).toBe("people");
   });
 
   it("keeps text readable on screen, and drops labels of regions far bigger than the view", () => {

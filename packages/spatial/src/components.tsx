@@ -284,8 +284,9 @@ export function SpatialView({
     },
     [],
   );
+  // Parent links outlive unmounting: semantic zoom unmounts a focused child when its region collapses, and Escape
+  // still has to reach that region. The map is keyed by element key, so it stays as small as the spec.
   const unregister = useCallback((key: string) => {
-    parentsRef.current.delete(key);
     if (itemsRef.current.delete(key)) setItemsVersion((v) => v + 1);
   }, []);
 
@@ -787,20 +788,47 @@ export function SpatialRegion({
         )}
       </div>
       {expanded &&
-        shown.map(({ key: k, node }, i) => (
-          <ItemKeyContext.Provider key={k ?? i} value={k}>
+        shown.map(({ key: k, node }, i) => {
+          const cell = (k && props.placement?.[k]) || cells[i] || null;
+          const child = (
             <PlacementContext.Provider
               value={{
-                origin: { x: world.x, y: world.y },
-                cell: (k && props.placement?.[k]) || cells[i] || null,
+                // Inside a cell box, positions are relative to the box; the world position is unchanged.
+                origin: cell
+                  ? { x: world.x + cell.x, y: world.y + cell.y }
+                  : { x: world.x, y: world.y },
+                cell: cell
+                  ? { x: 0, y: 0, width: cell.width, height: cell.height }
+                  : null,
                 parent: key,
                 depth: placement.depth + 1,
               }}
             >
               {node}
             </PlacementContext.Provider>
-          </ItemKeyContext.Provider>
-        ))}
+          );
+          return (
+            <ItemKeyContext.Provider key={k ?? i} value={k}>
+              {cell ? (
+                // Any catalog component lands in its cell, not only SpatialItem and SpatialRegion.
+                <div
+                  data-spatial-cell=""
+                  style={{
+                    position: "absolute",
+                    left: cell.x,
+                    top: cell.y,
+                    width: cell.width,
+                    height: cell.height,
+                  }}
+                >
+                  {child}
+                </div>
+              ) : (
+                child
+              )}
+            </ItemKeyContext.Provider>
+          );
+        })}
     </div>
   );
 }
