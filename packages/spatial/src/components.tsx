@@ -35,7 +35,17 @@ interface SpatialViewContextValue {
   register: (key: string, rect: Rect) => void;
   unregister: (key: string) => void;
   focus: string | null;
-  select: (key: string) => void;
+  /** Selects an item. Returns false when a pointer click only ended a drag, so it isn't a selection. */
+  select: (key: string, viaPointer: boolean) => boolean;
+}
+
+function isEditable(target: EventTarget): boolean {
+  const el = target as HTMLElement;
+  return Boolean(
+    el.closest?.(
+      "input, textarea, select, [contenteditable='true'], [contenteditable='']",
+    ),
+  );
 }
 
 const SpatialViewContext = createContext<SpatialViewContextValue | null>(null);
@@ -205,12 +215,15 @@ export function SpatialView({
   useEffect(() => stopAnimation, [stopAnimation]);
 
   // Follow focus changes, resizes and moved items, unless the user has panned or zoomed since.
+  // A new focus always moves the camera: it clears the manual-move flag before deciding.
+  const followedFocusRef = useRef(focus);
   useEffect(() => {
+    if (followedFocusRef.current !== focus) {
+      followedFocusRef.current = focus;
+      userMovedRef.current = false;
+    }
     if (target && !userMovedRef.current) animateTo(target);
-  }, [target, animateTo]);
-  useEffect(() => {
-    userMovedRef.current = false;
-  }, [focus]);
+  }, [target, focus, animateTo]);
 
   const moveCamera = useCallback(
     (update: (c: Camera) => Camera) => {
@@ -308,7 +321,10 @@ export function SpatialView({
   const center = { x: size.width / 2, y: size.height / 2 };
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if (e.target !== e.currentTarget && e.key.startsWith("Arrow")) return; // arrows inside items belong to the item
+    if (e.target !== e.currentTarget) {
+      if (isEditable(e.target)) return; // typing in a field inside an item is never a shortcut
+      if (e.key.startsWith("Arrow")) return; // arrows inside items belong to the item
+    }
     const step = Math.min(size.width, size.height) * KEY_PAN_FRACTION;
     const actions: Record<string, () => void> = {
       ArrowLeft: () => moveCamera((c) => panBy(c, step, 0)),
@@ -335,10 +351,11 @@ export function SpatialView({
   };
 
   const select = useCallback(
-    (key: string) => {
-      if (dragMovedRef.current) return; // the pointer was dragging, not selecting
+    (key: string, viaPointer: boolean) => {
+      if (viaPointer && dragMovedRef.current) return false; // the pointer was dragging, not selecting
       if (key === focus) fit();
       else setFocus(key);
+      return true;
     },
     [fit, focus, setFocus],
   );
@@ -461,8 +478,8 @@ export function SpatialItem({
   }, [key]);
 
   const focused = Boolean(view && key && view.focus === key);
-  const activate = () => {
-    if (view && key) view.select(key);
+  const activate = (viaPointer: boolean) => {
+    if (view && key && !view.select(key, viaPointer)) return;
     emit("press");
   };
   const fromInteractiveChild = (target: EventTarget, current: EventTarget) => {
@@ -482,7 +499,7 @@ export function SpatialItem({
       aria-label={props.label ?? undefined}
       aria-current={focused ? "true" : undefined}
       onClick={(e) => {
-        if (!fromInteractiveChild(e.target, e.currentTarget)) activate();
+        if (!fromInteractiveChild(e.target, e.currentTarget)) activate(true);
       }}
       onKeyDown={(e) => {
         if (
@@ -490,7 +507,7 @@ export function SpatialItem({
           e.target === e.currentTarget
         ) {
           e.preventDefault();
-          activate();
+          activate(false);
         }
       }}
       style={{

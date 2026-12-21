@@ -12,6 +12,7 @@ const catalog = defineCatalog(schema, {
   components: {
     ...spatialComponentDefinitions,
     Text: { props: z.object({ text: z.string() }), description: "Text" },
+    Field: { props: z.object({ label: z.string() }), description: "Input" },
   },
   actions: {},
 });
@@ -19,6 +20,7 @@ const { registry } = defineRegistry(catalog, {
   components: {
     ...spatialComponents,
     Text: ({ props }) => <p>{props.text}</p>,
+    Field: ({ props }) => <input aria-label={props.label} />,
   },
 });
 
@@ -57,7 +59,7 @@ const spec = (focus: unknown = { $bindState: "/focus" }): Spec => ({
     left: {
       type: "SpatialItem",
       props: { x: 0, y: 0, width: 100, height: 100, label: "Left" },
-      children: ["leftText"],
+      children: ["leftText", "leftField"],
       on: {
         press: {
           action: "setState",
@@ -66,6 +68,7 @@ const spec = (focus: unknown = { $bindState: "/focus" }): Spec => ({
       },
     },
     leftText: { type: "Text", props: { text: "Left content" } },
+    leftField: { type: "Field", props: { label: "Note" } },
     right: {
       type: "SpatialItem",
       props: { x: 1000, y: 0, width: 100, height: 100, label: "Right" },
@@ -151,6 +154,48 @@ describe("SpatialView", () => {
     expect(world().style.transform).toBe(
       expected({ x: 0, y: 0, width: 100, height: 100 }),
     );
+  });
+
+  it("selects with Enter after a pointer drag, while the click that ends the drag selects nothing", () => {
+    const { store, view } = setup();
+    const right = screen.getByRole("button", { name: "Right" });
+    fireEvent.pointerDown(view, {
+      button: 0,
+      pointerId: 1,
+      clientX: 10,
+      clientY: 10,
+    });
+    fireEvent.pointerMove(view, { pointerId: 1, clientX: 60, clientY: 10 });
+    fireEvent.pointerUp(view, { pointerId: 1 });
+    fireEvent.click(right);
+    expect(store.get("/focus")).toBeNull();
+    fireEvent.keyDown(right, { key: "Enter" });
+    expect(store.get("/focus")).toBe("right");
+  });
+
+  it("moves the camera to a new focus after the user panned", () => {
+    const { store, world, view } = setup({ focus: "left" });
+    fireEvent.keyDown(view, { key: "ArrowRight" });
+    act(() => store.set("/focus", "right"));
+    expect(world().style.transform).toBe(
+      expected({ x: 1000, y: 0, width: 100, height: 100 }),
+    );
+  });
+
+  it("leaves keys typed into a field inside an item to the field", () => {
+    const { world } = setup();
+    const before = world().style.transform;
+    const field = screen.getByRole("textbox", { name: "Note" });
+    for (const key of ["0", "+", "-", "=", "Escape"]) {
+      const event = new KeyboardEvent("keydown", {
+        key,
+        bubbles: true,
+        cancelable: true,
+      });
+      field.dispatchEvent(event);
+      expect(event.defaultPrevented, key).toBe(false);
+    }
+    expect(world().style.transform).toBe(before);
   });
 });
 
