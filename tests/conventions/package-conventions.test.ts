@@ -201,9 +201,12 @@ function* unbounded(
   if (!def) return;
   switch (def.type) {
     case "number":
-    case "int":
-      if (!Number.isFinite(schema!.maxValue ?? Infinity)) yield path;
+    case "int": {
+      // `.int()` alone reports Number.MAX_SAFE_INTEGER as its maximum: that isn't a limit on output.
+      const max = schema!.maxValue ?? Infinity;
+      if (!Number.isFinite(max) || max >= Number.MAX_SAFE_INTEGER) yield path;
       return;
+    }
     case "object":
       for (const [key, value] of Object.entries(
         def.shape as Record<string, ZodLike>,

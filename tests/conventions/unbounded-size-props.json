@@ -1,4 +1,5 @@
 [
+  "chat: TextInput.maxLength",
   "image: Box.borderRadius",
   "image: Box.borderWidth",
   "image: Box.height",
