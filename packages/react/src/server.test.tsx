@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
+  createStateStore,
   defineCatalog,
   defineDirective,
   resolvePropValue,
@@ -353,4 +354,32 @@ describe("server renderer", () => {
       { cwd: root },
     );
   });
+});
+
+it("renders on the server without reading a browser-only store snapshot", () => {
+  const html = renderToStaticMarkup(
+    <JSONUIProvider
+      registry={{ Name: ({ element }) => <b>{String(element.props.name)}</b> }}
+      store={{
+        ...createStateStore({}),
+        getSnapshot: () => {
+          throw new Error("window is not defined");
+        },
+        getServerSnapshot: () => ({ name: "Ada" }),
+      }}
+    >
+      <Renderer
+        spec={{
+          root: "a",
+          elements: {
+            a: { type: "Name", props: { name: { $state: "/name" } } },
+          },
+        }}
+        registry={{
+          Name: ({ element }) => <b>{String(element.props.name)}</b>,
+        }}
+      />
+    </JSONUIProvider>,
+  );
+  expect(html).toBe("<b>Ada</b>");
 });
