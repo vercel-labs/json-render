@@ -9,7 +9,11 @@ import type {
   SpecDataPart,
 } from "@json-render/core";
 import { renewPatchedState } from "@json-render/core/store-utils";
-import { patchPublishedSpec, publishSpec } from "./published-spec";
+import {
+  patchPublishedSpec,
+  publishSpec,
+  renewPatchedElements,
+} from "./published-spec";
 import {
   setByPath,
   getByPath,
@@ -172,6 +176,7 @@ function copySpec(spec: Spec): Spec {
  */
 function applyPatch(newSpec: Spec, patch: JsonPatch): void {
   renewPatchedState(newSpec, patch);
+  renewPatchedElements(newSpec, patch);
 
   switch (patch.op) {
     case "add":
