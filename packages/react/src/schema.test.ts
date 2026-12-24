@@ -343,6 +343,27 @@ describe("React catalog runtime state", () => {
     expect(catalog.prompt()).toBe(baseline.prompt());
   });
 
+  it("does not ask the model for invented sample data", () => {
+    const prompt = catalog.prompt();
+    expect(prompt).not.toContain("realistic sample data");
+    expect(prompt).not.toContain("Never leave arrays empty");
+    expect(prompt).not.toContain("Never leave data empty");
+    expect(prompt).toContain("RULES:");
+  });
+
+  it("includes statePath and value params when watcher example falls back to built-in setState", () => {
+    const builtInOnlyCatalog = defineCatalog(schema, {
+      components: {
+        Probe: { props: z.object({ label: z.string() }), description: "Probe" },
+      },
+      actions: {},
+    });
+    const prompt = builtInOnlyCatalog.prompt();
+    expect(prompt).toContain(
+      '"watch":{"/filter":{"action":"setState","params":{"statePath":"/selected","value":"example"}}}',
+    );
+  });
+
   it("respects a custom schema's state field", () => {
     const custom = defineSchema((s) => ({
       ...schema.definition,

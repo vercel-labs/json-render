@@ -94,6 +94,13 @@ describe("yamlPrompt", () => {
     expect(prompt).toContain("Output ONLY");
   });
 
+  it("does not ask the model for invented sample data", () => {
+    const prompt = yamlPrompt(testCatalog);
+    expect(prompt).not.toContain("realistic sample data");
+    expect(prompt).not.toContain("Never leave arrays empty");
+    expect(prompt).toContain("INITIAL STATE:");
+  });
+
   it("appends custom rules", () => {
     const prompt = yamlPrompt(testCatalog, {
       customRules: ["Always use dark theme colors"],

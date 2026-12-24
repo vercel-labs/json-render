@@ -418,19 +418,41 @@ describe("catalog.prompt", () => {
   it("does not include hardcoded component names not in catalog", () => {
     const catalog = defineCatalog(testSchema, {
       components: {
-        Text: {
-          props: z.object({ content: z.string() }),
-          description: "",
+        Probe: {
+          props: z.object({ label: z.string() }),
+          description: "A probe",
           slots: [],
         },
       },
+      actions: {
+        ping: { description: "Ping the backend" },
+      },
+    });
+    const hardcoded = [
+      '"type":"Card"',
+      "Select",
+      "loadCities",
+      "realistic sample data",
+      "Never leave arrays empty",
+    ];
+    for (const mode of ["standalone", "inline"] as const) {
+      const prompt = catalog.prompt({ mode });
+      for (const text of hardcoded) {
+        expect(prompt).not.toContain(text);
+      }
+      expect(prompt).toContain("Probe");
+      expect(prompt).toContain("ping");
+    }
+  });
+
+  it("does not fabricate a component when the catalog declares none", () => {
+    const catalog = defineCatalog(testSchema, {
+      components: {},
       actions: {},
     });
     const prompt = catalog.prompt();
-    const hardcoded = ["Stack", "Grid", "Heading", "Column", "Pressable"];
-    for (const comp of hardcoded) {
-      expect(prompt).not.toContain(`"type":"${comp}"`);
-    }
+    expect(prompt).not.toContain('"Component"');
+    expect(prompt).not.toContain('"type":"Card"');
   });
 
   it("generates example props from Zod schemas", () => {
@@ -2112,5 +2134,77 @@ describe("catalog.zodSchema", () => {
 
     expect(prompt).toContain('"type":"Badge"');
     expect(prompt).not.toContain('"type":"Card"');
+  });
+
+  it("populates params for built-in setState watchers and omits unknown built-in examples", () => {
+    const withSetState = defineSchema(
+      (s) => ({
+        spec: s.object({
+          root: s.string(),
+          elements: s.record(
+            s.object({
+              type: s.ref("catalog.components"),
+              props: s.propsOf("catalog.components"),
+              children: s.array(s.string()),
+            }),
+          ),
+        }),
+        catalog: s.object({
+          components: s.map({
+            props: s.zod(),
+            description: s.string(),
+            slots: s.array(s.string()),
+          }),
+          actions: s.map({ description: s.string() }),
+        }),
+      }),
+      {
+        builtInActions: [{ name: "setState", description: "Update state" }],
+      },
+    );
+    const setStateCatalog = defineCatalog(withSetState, {
+      components: {
+        Probe: { props: z.object({ label: z.string() }), description: "Probe", slots: [] },
+      },
+      actions: {},
+    });
+    expect(setStateCatalog.prompt()).toContain(
+      '"watch":{"/filter":{"action":"setState","params":{"statePath":"/selected","value":"example"}}}',
+    );
+
+    const withOpaqueBuiltIn = defineSchema(
+      (s) => ({
+        spec: s.object({
+          root: s.string(),
+          elements: s.record(
+            s.object({
+              type: s.ref("catalog.components"),
+              props: s.propsOf("catalog.components"),
+              children: s.array(s.string()),
+            }),
+          ),
+        }),
+        catalog: s.object({
+          components: s.map({
+            props: s.zod(),
+            description: s.string(),
+            slots: s.array(s.string()),
+          }),
+          actions: s.map({ description: s.string() }),
+        }),
+      }),
+      {
+        builtInActions: [{ name: "customBuiltIn", description: "Opaque built-in" }],
+      },
+    );
+    const opaqueCatalog = defineCatalog(withOpaqueBuiltIn, {
+      components: {
+        Probe: { props: z.object({ label: z.string() }), description: "Probe", slots: [] },
+      },
+      actions: {},
+    });
+    const opaquePrompt = opaqueCatalog.prompt();
+    expect(opaquePrompt).toContain("STATE WATCHERS:");
+    expect(opaquePrompt).not.toContain('"action":"customBuiltIn"');
   });
 });
