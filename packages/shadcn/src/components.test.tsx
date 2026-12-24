@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { ReactElement, ReactNode } from "react";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { StateProvider, ValidationProvider } from "@json-render/react";
 import type { EventHandle } from "@json-render/react";
 
@@ -156,7 +162,13 @@ describe("Stack", () => {
     expect(classes).toContain("[:where(&)>*]:min-w-0");
     expect(classes).not.toContain("[&>*]:min-w-0");
     expect(classes).toContain("gap-3");
+    expect(classes).toContain("items-stretch");
+  });
+
+  it("keeps an explicit align", () => {
+    const classes = tokens(stackClassName({ align: "start" }));
     expect(classes).toContain("items-start");
+    expect(classes).not.toContain("items-stretch");
   });
 
   it("wraps when horizontal", () => {

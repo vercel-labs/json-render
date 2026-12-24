@@ -39,7 +39,10 @@
     "flex min-w-0 [:where(&)>*]:min-w-0",
     props.direction === "horizontal" ? "flex-row flex-wrap" : "flex-col",
     gapMap[props.gap ?? "md"] ?? "gap-3",
-    alignMap[props.align ?? "start"] ?? "items-start",
+    alignMap[props.align ?? ""] ??
+      (props.direction === "horizontal"
+        ? "items-start"
+        : "items-stretch [:where(&)>:where(a,button,span,.inline-flex,img:not([width]))]:w-fit"),
     justifyMap[props.justify ?? "start"] ?? "",
     props.className,
   )}

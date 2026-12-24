@@ -44,13 +44,27 @@ describe("shadcn-svelte Grid and Stack layout", () => {
       ["Grid", { columns: 3, gap: "md" }],
       [
         "Stack",
-        { direction: "horizontal", gap: "md", align: "start", justify: "start" },
+        {
+          direction: "horizontal",
+          gap: "md",
+          align: "start",
+          justify: "start",
+        },
       ],
     ] as const) {
       const classes = renderClasses(component, props);
       expect(classes).toContain("min-w-0");
       expect(classes).toContain("[:where(&)>*]:min-w-0");
       expect(classes).not.toContain("[&>*]:min-w-0");
+    }
+  });
+
+  it("stretches children of a vertical Stack unless align is set", () => {
+    expect(renderClasses("Stack", {})).toContain("items-stretch");
+    for (const props of [{ align: "start" }, { direction: "horizontal" }]) {
+      const classes = renderClasses("Stack", props);
+      expect(classes).toContain("items-start");
+      expect(classes).not.toContain("items-stretch");
     }
   });
 
@@ -68,21 +82,39 @@ describe("shadcn-svelte Grid and Stack layout", () => {
 
   it("accepts and forwards className on Grid, Stack, and Card", () => {
     const cases = [
-      ["Grid", { columns: 2, gap: "md", className: "custom-grid" }, "custom-grid"],
+      [
+        "Grid",
+        { columns: 2, gap: "md", className: "custom-grid" },
+        "custom-grid",
+      ],
       [
         "Stack",
-        { direction: "vertical", gap: "md", align: "start", justify: "start", className: "custom-stack" },
+        {
+          direction: "vertical",
+          gap: "md",
+          align: "start",
+          justify: "start",
+          className: "custom-stack",
+        },
         "custom-stack",
       ],
       [
         "Card",
-        { title: "Overview", description: null, maxWidth: null, centered: null, className: "custom-card" },
+        {
+          title: "Overview",
+          description: null,
+          maxWidth: null,
+          centered: null,
+          className: "custom-card",
+        },
         "custom-card",
       ],
     ] as const;
 
     for (const [component, props, expectedClass] of cases) {
-      expect(shadcnComponentDefinitions[component].props.safeParse(props).success).toBe(true);
+      expect(
+        shadcnComponentDefinitions[component].props.safeParse(props).success,
+      ).toBe(true);
       expect(renderClasses(component, props)).toContain(expectedClass);
     }
   });
