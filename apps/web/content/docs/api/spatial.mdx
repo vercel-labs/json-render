@@ -1,0 +1,150 @@
+---
+title: "@json-render/spatial"
+---
+
+Spatial views for json-render. `SpatialView` is a pannable, zoomable viewport, and `SpatialItem` places any catalog components at world coordinates inside it.
+
+## Installation
+
+```bash
+npm install @json-render/spatial @json-render/core @json-render/react zod
+```
+
+## Entry Points
+
+<table>
+<thead>
+<tr>
+<th>Entry Point</th>
+<th>Exports</th>
+<th>Use For</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>@json-render/spatial</code></td>
+<td><code>SpatialView</code>, <code>SpatialItem</code>, <code>spatialComponents</code>, camera functions</td>
+<td>React implementations for your registry</td>
+</tr>
+<tr>
+<td><code>@json-render/spatial/catalog</code></td>
+<td><code>spatialComponentDefinitions</code></td>
+<td>Catalog definitions, with no React dependency</td>
+</tr>
+<tr>
+<td><code>@json-render/spatial/camera</code></td>
+<td><code>fitRect</code>, <code>zoomAt</code>, <code>panBy</code>, <code>interpolateCamera</code>, <code>cameraTransform</code></td>
+<td>Camera math for other renderers</td>
+</tr>
+</tbody>
+</table>
+
+## Usage
+
+```typescript
+import { defineCatalog } from "@json-render/core";
+import { schema } from "@json-render/react/schema";
+import { defineRegistry } from "@json-render/react";
+import { spatialComponentDefinitions } from "@json-render/spatial/catalog";
+import { spatialComponents } from "@json-render/spatial";
+
+const catalog = defineCatalog(schema, {
+  components: { ...spatialComponentDefinitions },
+  actions: {},
+});
+
+const { registry } = defineRegistry(catalog, {
+  components: { ...spatialComponents },
+});
+```
+
+Render the spec inside `JSONUIProvider` so `focus` can be bound to state.
+
+## Components
+
+### SpatialView
+
+<table>
+<thead>
+<tr>
+<th>Prop</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>focus</code></td>
+<td><code>string | null</code></td>
+<td>Element key of the item to fit in view. <code>null</code> fits every item. Bind with <code>{'{ "$bindState": "/focus" }'}</code>.</td>
+</tr>
+<tr>
+<td><code>height</code></td>
+<td><code>number | null</code></td>
+<td>Viewport height in pixels, 120 to 4000. Defaults to 480.</td>
+</tr>
+<tr>
+<td><code>minZoom</code>, <code>maxZoom</code></td>
+<td><code>number | null</code></td>
+<td>Zoom limits in pixels per world unit. Defaults to 0.05 and 8.</td>
+</tr>
+<tr>
+<td><code>padding</code></td>
+<td><code>number | null</code></td>
+<td>Space in pixels around a fitted item. Defaults to 24.</td>
+</tr>
+<tr>
+<td><code>transitionMs</code></td>
+<td><code>number | null</code></td>
+<td>Camera transition length. Defaults to 450. Transitions are skipped when the user prefers reduced motion.</td>
+</tr>
+<tr>
+<td><code>controls</code></td>
+<td><code>boolean | null</code></td>
+<td>Shows zoom and fit buttons. Defaults to true.</td>
+</tr>
+<tr>
+<td><code>label</code></td>
+<td><code>string | null</code></td>
+<td>Accessible name of the view.</td>
+</tr>
+</tbody>
+</table>
+
+Emits `focus` when the user changes the focused item. Keyboard: arrow keys pan, `+` and `-` zoom, `0` fits, Escape clears the focus.
+
+### SpatialItem
+
+<table>
+<thead>
+<tr>
+<th>Prop</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>x</code>, <code>y</code></td>
+<td><code>number</code></td>
+<td>Top-left corner in world units, from -100000 to 100000.</td>
+</tr>
+<tr>
+<td><code>width</code>, <code>height</code></td>
+<td><code>number</code></td>
+<td>Size in world units, from 1 to 100000.</td>
+</tr>
+<tr>
+<td><code>label</code></td>
+<td><code>string | null</code></td>
+<td>Accessible name of the item.</td>
+</tr>
+<tr>
+<td><code>appearance</code></td>
+<td><code>"outline" | "none" | null</code></td>
+<td>Draws a 1px outline by default.</td>
+</tr>
+</tbody>
+</table>
+
+Selecting an item focuses the view on it and emits `press`. Items hold any catalog components as children.
