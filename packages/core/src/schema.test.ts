@@ -1,6 +1,7 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { z } from "zod";
 import { defineSchema, defineCatalog } from "./schema";
+import type { PromptSection } from "./schema";
 import { defineDirective } from "./directives";
 import type { Spec } from "./types";
 
@@ -569,6 +570,177 @@ describe("catalog.prompt", () => {
     expect(prompt).toContain('"$value": <expression>');
     expect(prompt).toContain("Comparison operands");
     expect(prompt).toContain('{ "$scale": ... }');
+  });
+
+  const filterCatalog = () =>
+    defineCatalog(testSchema, {
+      components: {
+        Alpha: {
+          props: z.object({ title: z.string() }),
+          description: "",
+          slots: [],
+        },
+        Beta: {
+          props: z.object({ label: z.string() }),
+          description: "",
+          slots: [],
+        },
+        Gamma: {
+          props: z.object({ value: z.number() }),
+          description: "",
+          slots: [],
+        },
+      },
+      actions: { submit: { description: "Submit form" } },
+    });
+
+  it("keeps catalog order and drops unlisted components", () => {
+    const prompt = filterCatalog().prompt({
+      components: { include: ["Gamma", "Alpha"] },
+    });
+
+    expect(prompt).toContain("AVAILABLE COMPONENTS (2):");
+    expect(prompt).toContain("- Alpha:");
+    expect(prompt).toContain("- Gamma:");
+    expect(prompt).not.toContain("- Beta:");
+    expect(prompt.indexOf("- Alpha:")).toBeLessThan(prompt.indexOf("- Gamma:"));
+  });
+
+  it("prefers component include over exclude", () => {
+    const prompt = filterCatalog().prompt({
+      components: { include: ["Alpha"], exclude: ["Alpha", "Beta"] },
+    });
+
+    expect(prompt).toContain("- Alpha:");
+    expect(prompt).not.toContain("- Beta:");
+    expect(prompt).not.toContain("- Gamma:");
+  });
+
+  it("warns about unknown component names in the filter", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const prompt = filterCatalog().prompt({
+      components: { include: ["Alpha", "Missing"] },
+    });
+
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("Missing"));
+    expect(prompt).toContain("- Alpha:");
+    warn.mockRestore();
+  });
+
+  it("does not invent a component when the include list is empty", () => {
+    const prompt = filterCatalog().prompt({ components: { include: [] } });
+
+    expect(prompt).not.toContain("Example output (each line");
+    expect(prompt).not.toContain("/elements/main");
+    expect(prompt).toContain("AVAILABLE COMPONENTS (0):");
+  });
+
+  it("follows the component filter for the validation section", () => {
+    const catalog = defineCatalog(testSchema, {
+      components: {
+        Field: {
+          props: z.object({
+            checks: z.array(z.object({ type: z.string() })).optional(),
+          }),
+          description: "",
+          slots: [],
+        },
+        Label: {
+          props: z.object({ text: z.string() }),
+          description: "",
+          slots: [],
+        },
+      },
+      actions: {},
+    });
+
+    expect(catalog.prompt()).toContain("VALIDATION:");
+    expect(catalog.prompt({ components: { include: ["Field"] } })).toContain(
+      "VALIDATION:",
+    );
+    expect(
+      catalog.prompt({ components: { include: ["Label"] } }),
+    ).not.toContain("VALIDATION:");
+  });
+
+  it("passes filtered components to a custom prompt template", () => {
+    const customSchema = defineSchema(
+      (s) => ({
+        spec: s.object({ root: s.string() }),
+        catalog: s.object({
+          components: s.map({ props: s.zod(), description: s.string() }),
+        }),
+      }),
+      {
+        promptTemplate: (ctx) =>
+          `${ctx.componentNames.join(",")}|${Object.keys(
+            (ctx.catalog as { components: Record<string, unknown> }).components,
+          ).join(",")}`,
+      },
+    );
+    const catalog = customSchema.createCatalog({
+      components: {
+        Alpha: { props: z.object({}), description: "A" },
+        Beta: { props: z.object({}), description: "B" },
+      },
+    });
+
+    expect(catalog.prompt()).toBe("Alpha,Beta|Alpha,Beta");
+    expect(catalog.prompt({ components: { exclude: ["Beta"] } })).toBe(
+      "Alpha|Alpha",
+    );
+  });
+
+  it("omits excluded prompt sections", () => {
+    const catalog = filterCatalog();
+    const full = catalog.prompt();
+    const trimmed = catalog.prompt({
+      sections: { exclude: ["examples", "state"] },
+    });
+
+    expect(trimmed.length).toBeLessThan(full.length);
+    expect(trimmed).not.toContain("Example output (each line");
+    expect(trimmed).not.toContain("INITIAL STATE:");
+    expect(trimmed).not.toContain("VISIBILITY CONDITIONS:");
+    expect(trimmed).not.toContain("STATE WATCHERS:");
+    expect(trimmed).toContain("AVAILABLE COMPONENTS (3):");
+    expect(trimmed).toContain("RULES:");
+  });
+
+  it("keeps only included prompt sections in canonical order", () => {
+    const prompt = filterCatalog().prompt({
+      sections: { include: ["rules", "components"] },
+    });
+
+    expect(prompt).not.toContain("OUTPUT FORMAT");
+    expect(prompt).not.toContain("INITIAL STATE:");
+    expect(prompt).toContain("AVAILABLE COMPONENTS (3):");
+    expect(prompt).toContain("RULES:");
+    expect(prompt.indexOf("AVAILABLE COMPONENTS")).toBeLessThan(
+      prompt.indexOf("RULES:"),
+    );
+  });
+
+  it("prefers section include over exclude", () => {
+    const prompt = filterCatalog().prompt({
+      sections: { include: ["rules"], exclude: ["rules"] },
+    });
+
+    expect(prompt).toContain("RULES:");
+    expect(prompt).not.toContain("AVAILABLE COMPONENTS");
+    expect(prompt).not.toContain("OUTPUT FORMAT");
+  });
+
+  it("warns about unknown section names in the filter", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const prompt = filterCatalog().prompt({
+      sections: { include: ["format", "bogus" as PromptSection] },
+    });
+
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("bogus"));
+    expect(prompt).toContain("OUTPUT FORMAT");
+    expect(prompt).not.toContain("RULES:");
+    warn.mockRestore();
   });
 });
 
@@ -1914,5 +2086,31 @@ describe("catalog.zodSchema", () => {
     const zodSchema = catalog.zodSchema();
     const result = zodSchema.safeParse({ root: 42 });
     expect(result.success).toBe(false);
+  });
+
+  it("derives the inline format example from filtered components", () => {
+    const catalog = defineCatalog(testSchema, {
+      components: {
+        Card: {
+          props: z.object({ title: z.string() }),
+          description: "Card container",
+          slots: [],
+        },
+        Badge: {
+          props: z.object({ label: z.string() }),
+          description: "Status badge",
+          slots: [],
+        },
+      },
+      actions: {},
+    });
+
+    const prompt = catalog.prompt({
+      mode: "inline",
+      components: { exclude: ["Card"] },
+    });
+
+    expect(prompt).toContain('"type":"Badge"');
+    expect(prompt).not.toContain('"type":"Card"');
   });
 });
