@@ -19,6 +19,7 @@
     "svelte",
     "solid",
     "react-three-fiber",
+    "spatial",
     "directives",
     "codegen",
     "devtools",
