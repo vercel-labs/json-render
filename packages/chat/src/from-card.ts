@@ -7,7 +7,6 @@ import type {
   ChartElement,
   ChartDataPoint,
   FieldElement,
-  LinkElement,
   SelectOptionElement,
   TableElement,
   TextElement,
@@ -97,7 +96,7 @@ function imageUrl(value: unknown): string | undefined {
   }
 }
 
-/** A URL for a link button: http, https or mailto. */
+/** A URL for a link or link button: http, https or mailto. */
 function navUrl(value: unknown): string | undefined {
   const safe = sanitizeUrl(value);
   if (!safe) return undefined;
@@ -126,23 +125,6 @@ function textProps(text: TextElement): Record<string, unknown> | null {
 // Characters that change how the surrounding markdown parses.
 const escapeMarkdown = (value: string) =>
   value.replace(/([\\`*_[\]~])/g, "\\$1");
-
-// Parentheses and whitespace end a markdown link target early.
-// `encodeURIComponent` leaves parentheses alone, so encode them explicitly.
-const escapeLinkTarget = (value: string) =>
-  value.replace(/[()\s]/g, (char) =>
-    char === "(" ? "%28" : char === ")" ? "%29" : "%20",
-  );
-
-/**
- * A link has no element of its own in the card catalog, so it becomes a
- * markdown link. An unsafe URL keeps the label as literal text.
- */
-function linkText(link: LinkElement) {
-  const label = escapeMarkdown(asText(link.label));
-  const url = sanitizeUrl(link.url);
-  return url ? `[${label}](${escapeLinkTarget(url)})` : label;
-}
 
 /**
  * Line a series up with the category axis. Points are consumed once each, so a
@@ -472,8 +454,14 @@ export function cardToSpec(
           const props = textProps(child);
           return props ? open("Text", props) : null;
         }
-        case "link":
-          return open("Text", { content: linkText(child) });
+        case "link": {
+          const label = asText(child.label);
+          if (!label) return null;
+          const url = navUrl(child.url);
+          return url
+            ? open("Link", { label, url })
+            : open("Text", { content: escapeMarkdown(label) });
+        }
         case "divider":
           return open("Divider", {});
         case "image": {

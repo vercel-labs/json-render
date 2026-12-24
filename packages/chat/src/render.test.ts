@@ -3,6 +3,7 @@ import { cardToSlackBlocks } from "@chat-adapter/slack/blocks";
 import { cardToAdaptiveCard } from "@chat-adapter/teams/cards";
 import { describe, expect, it } from "vitest";
 import type { CardElement, Thread } from "chat";
+import { z } from "zod";
 import {
   CardSpecError,
   streamCard,
@@ -609,6 +610,153 @@ describe("nested cards", () => {
         { type: "text", content: "Shipped the API", style: undefined },
       ],
     });
+  });
+
+  it("renders an inner Card image with the title as alt text", () => {
+    const card = toCard({
+      root: "card",
+      elements: {
+        card: { type: "Card", props: { title: "Standup" }, children: ["ana"] },
+        ana: {
+          type: "Card",
+          props: { title: "Ana", imageUrl: "https://example.com/ana.png" },
+          children: ["note"],
+        },
+        note: {
+          type: "Text",
+          props: { content: "Shipped the API" },
+          children: [],
+        },
+      },
+    } as unknown as Spec);
+    expect(card.children[0]).toEqual({
+      type: "section",
+      children: [
+        { type: "text", content: "Ana", style: "bold" },
+        { type: "image", url: "https://example.com/ana.png", alt: "Ana" },
+        { type: "text", content: "Shipped the API", style: undefined },
+      ],
+    });
+  });
+
+  it("keeps an image-only inner Card as a Section with a default alt", () => {
+    const card = toCard({
+      root: "card",
+      elements: {
+        card: { type: "Card", props: { title: "Standup" }, children: ["ana"] },
+        ana: {
+          type: "Card",
+          props: { imageUrl: "https://example.com/ana.png" },
+          children: [],
+        },
+      },
+    } as unknown as Spec);
+    expect(card.children[0]).toEqual({
+      type: "section",
+      children: [
+        {
+          type: "image",
+          url: "https://example.com/ana.png",
+          alt: "Card image",
+        },
+      ],
+    });
+  });
+});
+
+describe("links", () => {
+  const link = (label: string, url: string) => ({
+    type: "Link",
+    props: { label, url },
+    children: [],
+  });
+
+  it("renders Link elements inside Card and Section", () => {
+    const card = toCard({
+      root: "card",
+      elements: {
+        card: {
+          type: "Card",
+          props: { title: "Docs" },
+          children: ["http", "section"],
+        },
+        http: link("HTTP", "http://example.com"),
+        section: { type: "Section", props: {}, children: ["https", "email"] },
+        https: link("HTTPS", "https://example.com"),
+        email: link("Email", "mailto:ops@example.com"),
+      },
+    } as unknown as Spec);
+    expect(card.children).toEqual([
+      { type: "link", label: "HTTP", url: "http://example.com" },
+      {
+        type: "section",
+        children: [
+          { type: "link", label: "HTTPS", url: "https://example.com" },
+          { type: "link", label: "Email", url: "mailto:ops@example.com" },
+        ],
+      },
+    ]);
+  });
+
+  it("rejects unsafe Link URLs and misplaced Links", () => {
+    const unsafe = clone();
+    unsafe.elements.link = link("Bad", "javascript:alert(1)");
+    unsafe.elements.card.children.push("link");
+    expect(() => toCard(unsafe)).toThrow(
+      /link\.props\.url: must be an http, https or mailto URL/,
+    );
+
+    const actions = clone();
+    actions.elements.link = link("Docs", "https://example.com/docs");
+    actions.elements.actions.children.push("link");
+    expect(() => toCard(actions)).toThrow(
+      /actions: Actions only holds Button, LinkButton, Select and RadioSelect elements/,
+    );
+
+    const fields = clone();
+    fields.elements.link = link("Docs", "https://example.com/docs");
+    fields.elements.kpis.children.push("link");
+    expect(() => toCard(fields)).toThrow(
+      /kpis: Fields only holds Field elements/,
+    );
+  });
+
+  it("prunes a Link with an unsafe URL from a partial card", () => {
+    const permissive = {
+      Card: {
+        props: z.object({ title: z.string(), imageUrl: z.string() }).partial(),
+        slots: ["default"],
+      },
+      Link: {
+        props: z.object({ label: z.string(), url: z.string() }),
+        slots: [],
+      },
+    };
+    const partial = toPartialCard(
+      {
+        root: "card",
+        elements: {
+          card: {
+            type: "Card",
+            props: { title: "Links" },
+            children: ["ok", "bad", "tel", "empty", "inner"],
+          },
+          ok: link("Docs", "https://example.com/docs"),
+          bad: link("Bad", "javascript:alert(1)"),
+          tel: link("Call", "tel:+15555550100"),
+          empty: link("", "https://example.com/docs"),
+          inner: {
+            type: "Card",
+            props: { imageUrl: "mailto:ops@example.com" },
+            children: [],
+          },
+        },
+      } as unknown as Partial<Spec>,
+      { components: permissive },
+    );
+    expect(partial?.children).toEqual([
+      { type: "link", label: "Docs", url: "https://example.com/docs" },
+    ]);
   });
 });
 
