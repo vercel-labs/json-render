@@ -254,6 +254,8 @@ Apache-2.0
 
 Import `renderSpec` and `ServerRenderer` from `@json-render/solid/server` to render static specs with `renderToString` from `solid-js/web` without pulling DOM-only transforms onto the server.
 
+Under `node`, `deno`, and `worker` conditions the root `@json-render/solid` import resolves to an SSR build compiled with Solid's server output, so importing it on the server does not call client-only APIs. Browser bundlers keep the DOM build.
+
 ```tsx
 import { renderToString } from "solid-js/web";
 import { renderSpec, type ServerComponents } from "@json-render/solid/server";
