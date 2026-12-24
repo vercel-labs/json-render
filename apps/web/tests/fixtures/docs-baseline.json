@@ -4020,6 +4020,42 @@
           "id": "next"
         }
       ]
+    },
+    {
+      "path": "/docs/api/visualization",
+      "file": "content/docs/api/visualization.mdx",
+      "title": "@json-render/visualization",
+      "metadataTitle": "@json-render/visualization API | json-render",
+      "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/api/visualization\")\n\n# @json-render/visualization\n",
+      "sourceSha256": "5345906e2a4fd7dd98adf0ce2e5b9aecd993d8f19c0979ed042f1b79203ea026",
+      "bodySha256": "8f3f63788d03b21602a3537a4866fe3e925d109819e121185898bf4969d6dede",
+      "markdownSha256": "2c19ab44b10f80cee641c9e6d6a55a2caf708fadd37d7d9df7fb0ab969624c23",
+      "headings": [
+        {
+          "title": "Installation",
+          "id": "installation"
+        },
+        {
+          "title": "Entry Points",
+          "id": "entry-points"
+        },
+        {
+          "title": "Components",
+          "id": "components"
+        },
+        {
+          "title": "Graph",
+          "id": "graph"
+        },
+        {
+          "title": "GraphNode",
+          "id": "graphnode"
+        },
+        {
+          "title": "Timeline and Milestone",
+          "id": "timeline-and-milestone"
+        }
+      ]
     }
   ]
 }

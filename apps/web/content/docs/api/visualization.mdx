@@ -1,0 +1,128 @@
+---
+title: "@json-render/visualization"
+---
+
+Graphs and timelines for json-render. `Graph` connects `GraphNode` children with labelled edges, and `Timeline` lays out `Milestone` children in order. Nodes and milestones hold any catalog components.
+
+## Installation
+
+```bash
+npm install @json-render/visualization @json-render/core @json-render/react zod
+```
+
+## Entry Points
+
+<table>
+<thead>
+<tr>
+<th>Entry Point</th>
+<th>Exports</th>
+<th>Use For</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>@json-render/visualization</code></td>
+<td><code>Graph</code>, <code>GraphNode</code>, <code>Timeline</code>, <code>Milestone</code>, <code>visualizationComponents</code></td>
+<td>React implementations for your registry</td>
+</tr>
+<tr>
+<td><code>@json-render/visualization/catalog</code></td>
+<td><code>visualizationComponentDefinitions</code></td>
+<td>Catalog definitions, with no React dependency</td>
+</tr>
+<tr>
+<td><code>@json-render/visualization/layout</code></td>
+<td><code>layoutGraph</code>, <code>gridToBox</code>, <code>routeEdges</code></td>
+<td>Graph layout and edge routing for other renderers</td>
+</tr>
+</tbody>
+</table>
+
+## Components
+
+### Graph
+
+<table>
+<thead>
+<tr>
+<th>Prop</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>edges</code></td>
+<td><code>{'{ source, target, label, line, emphasis }[]'}</code></td>
+<td>Up to 500 edges between node element keys. <code>line</code> is <code>solid</code>, <code>dashed</code> or <code>dotted</code>; <code>emphasis</code> is <code>strong</code>, <code>normal</code> or <code>muted</code>.</td>
+</tr>
+<tr>
+<td><code>layout</code></td>
+<td><code>"grid" | "layered" | null</code></td>
+<td><code>grid</code> (default) fills cells in reading order; <code>layered</code> ranks nodes along the edges.</td>
+</tr>
+<tr>
+<td><code>direction</code></td>
+<td><code>"down" | "right" | null</code></td>
+<td>Direction of a layered graph. Defaults to <code>down</code>.</td>
+</tr>
+<tr>
+<td><code>columns</code></td>
+<td><code>number | null</code></td>
+<td>Columns of a grid graph, 1 to 24.</td>
+</tr>
+<tr>
+<td><code>nodeWidth</code>, <code>nodeHeight</code>, <code>gapX</code>, <code>gapY</code></td>
+<td><code>number | null</code></td>
+<td>Node size and spacing in pixels, up to 2000. Defaults to 180, 72, 72 and 64.</td>
+</tr>
+<tr>
+<td><code>legend</code></td>
+<td><code>{'{ label, line, emphasis }[] | null'}</code></td>
+<td>Up to 12 legend entries, one per edge style you use.</td>
+</tr>
+<tr>
+<td><code>label</code></td>
+<td><code>string | null</code></td>
+<td>Accessible name of the figure.</td>
+</tr>
+</tbody>
+</table>
+
+Edges are routed around other nodes, and the relationships are also listed as sentences for assistive technology.
+
+### GraphNode
+
+<table>
+<thead>
+<tr>
+<th>Prop</th>
+<th>Type</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>col</code>, <code>row</code></td>
+<td><code>number | null</code></td>
+<td>Pins the node on the graph's grid, 0 to 100. Leave null for automatic placement.</td>
+</tr>
+<tr>
+<td><code>label</code></td>
+<td><code>string | null</code></td>
+<td>Name of the node in the accessible relationship list.</td>
+</tr>
+<tr>
+<td><code>appearance</code></td>
+<td><code>"outline" | "dashed" | "none" | null</code></td>
+<td><code>dashed</code> marks something outside the system, such as a person or group.</td>
+</tr>
+</tbody>
+</table>
+
+A node is a button, and emits <code>press</code>, only when its <code>press</code> event is bound.
+
+### Timeline and Milestone
+
+`Timeline` takes `orientation` (`horizontal` by default, or `vertical`) and `label`. Each `Milestone` takes a `title`, an optional `label` such as a date, and a `status` of `done`, `current` or `upcoming` (default). The current milestone is marked with `aria-current="step"`.
