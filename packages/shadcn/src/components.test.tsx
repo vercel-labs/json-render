@@ -330,3 +330,35 @@ describe("Radio", () => {
     expect(group.className).toBe("flex flex-wrap items-center gap-4");
   });
 });
+
+const cardProps = {
+  title: "Overview",
+  description: null,
+  maxWidth: null,
+  centered: null,
+  className: null,
+};
+
+function cardContentClassName(props: Partial<ShadcnProps<"Card">>) {
+  const card = shadcnComponents.Card({
+    props: { ...cardProps, ...props },
+    emit: noop,
+    on: eventHandle,
+  }) as ReactElement<{ children: ReactNode[] }>;
+  const content = card.props.children[1] as ReactElement<{
+    className?: string;
+  }>;
+  return content.props.className ?? "";
+}
+
+describe("Card", () => {
+  it("accepts specs without gap and maps the content gap", () => {
+    expect(
+      shadcnComponentDefinitions.Card.props.safeParse(cardProps).success,
+    ).toBe(true);
+    expect(cardContentClassName({})).toBe("flex flex-col gap-3");
+    expect(cardContentClassName({ gap: "none" })).toBe("flex flex-col gap-0");
+    expect(cardContentClassName({ gap: "sm" })).toBe("flex flex-col gap-1.5");
+    expect(cardContentClassName({ gap: "lg" })).toBe("flex flex-col gap-5");
+  });
+});

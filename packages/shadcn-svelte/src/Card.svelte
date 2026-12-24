@@ -20,6 +20,16 @@
           ? "max-w-md sm:min-w-[360px]"
           : "w-full",
   );
+
+  const cardGapClass = {
+    none: "gap-0",
+    sm: "gap-1.5",
+    md: "gap-3",
+    lg: "gap-5",
+  } as const;
+  const contentGapClass = $derived(
+    cardGapClass[props.gap ?? "md"] ?? cardGapClass.md,
+  );
 </script>
 
 <Card.Root class={cn(maxWidthClass, props.centered ? "mx-auto" : "", props.className)}>
@@ -33,7 +43,7 @@
       {/if}
     </Card.Header>
   {/if}
-  <Card.Content class="flex flex-col gap-3">
+  <Card.Content class={cn("flex flex-col", contentGapClass)}>
     {@render children?.()}
   </Card.Content>
 </Card.Root>
