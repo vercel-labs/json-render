@@ -5,7 +5,7 @@ import { toCard } from "./render";
 import { schema } from "./schema";
 
 const catalog = schema.createCatalog({
-  components: standardComponentDefinitions as never,
+  components: standardComponentDefinitions,
 });
 
 const spec: Spec = {
