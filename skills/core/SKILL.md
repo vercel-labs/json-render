@@ -286,6 +286,7 @@ The `StateStore` interface: `get(path)`, `set(path, value)`, `update(updates)`, 
 |--------|---------|
 | `defineSchema` | Create a new schema |
 | `defineCatalog` | Create a catalog from schema |
+| `InferSpec` | Type: inferred spec for a schema definition and catalog (keeps literal component keys) |
 | `createStateStore` | Create a framework-agnostic in-memory `StateStore` |
 | `resolvePropValue` | Resolve a single prop expression against data |
 | `resolveElementProps` | Resolve all prop expressions in an element |

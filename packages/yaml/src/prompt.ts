@@ -1,5 +1,5 @@
 import { stringify } from "yaml";
-import type { Catalog, EditMode, SchemaDefinition } from "@json-render/core";
+import type { Catalog, EditMode } from "@json-render/core";
 import { buildEditInstructions } from "@json-render/core";
 
 interface ZodLike {
@@ -238,7 +238,7 @@ function toYaml(value: unknown): string {
  * ```
  */
 export function yamlPrompt(
-  catalog: Catalog<SchemaDefinition, unknown>,
+  catalog: Catalog,
   options?: YamlPromptOptions,
 ): string {
   const {

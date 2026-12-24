@@ -217,6 +217,9 @@ const spec = compileSpecStream<MySpec>(jsonlString);
 |--------|---------|
 | `defineSchema(builder, options?)` | Create a schema with spec/catalog structure |
 | `SchemaBuilder` | Builder with `s.object()`, `s.array()`, `s.map()`, etc. |
+| `InferSpec<TDef, TCatalog>` | Inferred spec type; keeps the catalog's literal component and action keys |
+
+`s.ref()`, `s.propsOf()`, and `s.eventsOf()` keep the path you pass them, so `InferSpec` with a catalog narrows `type` to the catalog's literal component names while keeping `props` as `Record<string, unknown>` for dynamic prop expressions. A catalog typed as `Record<string, ...>` or an empty catalog falls back to `string`.
 
 Schema options:
 
