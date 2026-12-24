@@ -27,7 +27,7 @@ export interface UseJsonRenderAppReturn {
   connecting: boolean;
   /** Whether the app is connected to the host. */
   connected: boolean;
-  /** Connection error, if any. */
+  /** Connection or host transport error, if any. */
   error: Error | null;
   /** Whether the spec is still being received / parsed. */
   loading: boolean;
@@ -50,15 +50,21 @@ type ConnectionState =
   | { status: "error"; app: App | null; error: Error };
 
 type ToolState =
-  | { status: "loading"; source: "host" | "client"; spec: Spec | null }
-  | { status: "streaming"; spec: Spec | null; partialSpec: Spec }
-  | { status: "idle"; spec: Spec | null };
+  | {
+      status: "loading";
+      source: "host" | "client";
+      spec: Spec | null;
+      error: null;
+    }
+  | { status: "streaming"; spec: Spec | null; partialSpec: Spec; error: null }
+  | { status: "idle"; spec: Spec | null; error: Error | null };
 
 type ToolAction =
   | { type: "loading"; source: "host" | "client" }
   | { type: "stream"; partialSpec: Spec }
   | { type: "result"; spec: Spec | null }
   | { type: "host-cancel" }
+  | { type: "error"; error: Error }
   | { type: "settle" };
 
 function reduceToolState(state: ToolState, action: ToolAction): ToolState {
@@ -67,21 +73,28 @@ function reduceToolState(state: ToolState, action: ToolAction): ToolState {
       if (state.status === "loading" && state.source === action.source) {
         return state;
       }
-      return { status: "loading", source: action.source, spec: state.spec };
+      return {
+        status: "loading",
+        source: action.source,
+        spec: state.spec,
+        error: null,
+      };
     case "stream":
       return {
         status: "streaming",
         spec: state.spec,
         partialSpec: action.partialSpec,
+        error: null,
       };
     case "result":
       if (
         state.status === "idle" &&
+        state.error === null &&
         (action.spec === null || action.spec === state.spec)
       ) {
         return state;
       }
-      return { status: "idle", spec: action.spec ?? state.spec };
+      return { status: "idle", spec: action.spec ?? state.spec, error: null };
     case "host-cancel":
       if (
         state.status === "idle" ||
@@ -89,10 +102,13 @@ function reduceToolState(state: ToolState, action: ToolAction): ToolState {
       ) {
         return state;
       }
-      return { status: "idle", spec: state.spec };
+      return { status: "idle", spec: state.spec, error: null };
+    case "error":
+      if (state.status === "loading" && state.source === "client") return state;
+      return { status: "idle", spec: state.spec, error: action.error };
     case "settle":
       if (state.status === "idle") return state;
-      return { status: "idle", spec: state.spec };
+      return { status: "idle", spec: state.spec, error: null };
   }
 }
 
@@ -176,6 +192,7 @@ export function useJsonRenderApp(
     status: "loading",
     source: "host",
     spec: null,
+    error: null,
   });
   const [connection, setConnection] = useState<ConnectionState>({
     status: "connecting",
@@ -225,6 +242,14 @@ export function useJsonRenderApp(
     app.ontoolcancelled = () => {
       if (connectionRef.current.app !== app) return;
       dispatchTool({ type: "host-cancel" });
+    };
+
+    app.onerror = (err: unknown) => {
+      if (connectionRef.current.app !== app) return;
+      dispatchTool({
+        type: "error",
+        error: err instanceof Error ? err : new Error(String(err)),
+      });
     };
 
     app.onclose = () => {
@@ -296,7 +321,7 @@ export function useJsonRenderApp(
     streaming: tool.status === "streaming",
     connecting: connection.status === "connecting",
     connected: connection.status === "connected",
-    error: connection.status === "error" ? connection.error : null,
+    error: connection.status === "error" ? connection.error : tool.error,
     loading: tool.status !== "idle",
     app: connection.app,
     callServerTool,
