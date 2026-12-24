@@ -12,6 +12,7 @@ import {
   type StaticEvalIssue,
   type StaticEvalOptions,
 } from "@json-render/core";
+import { hasUnsafeSolidProp } from "./safe-props";
 
 export type { ServerElementInfo } from "@json-render/core";
 
@@ -46,37 +47,6 @@ export type ServerRenderOptions = Omit<StaticEvalOptions, "hasComponent"> & {
 /** Props for the {@link ServerRenderer} component. */
 export type ServerRendererProps = ServerRenderOptions & { spec: Spec };
 
-const UNSAFE_SOLID_HTML = /[<>&"'`]/;
-
-function isSafeSolidRawField(value: unknown): boolean {
-  if (
-    value === null ||
-    value === undefined ||
-    typeof value === "boolean" ||
-    typeof value === "number"
-  ) {
-    return true;
-  }
-  return typeof value === "string" && !UNSAFE_SOLID_HTML.test(value);
-}
-
-function hasUnsafeSolidProp(value: unknown, seen: WeakSet<object>): boolean {
-  if (typeof value === "function") return true;
-  if (typeof value !== "object" || value === null) return false;
-  if (seen.has(value)) return false;
-  seen.add(value);
-  if (Array.isArray(value)) {
-    return value.some((item) => hasUnsafeSolidProp(item, seen));
-  }
-  if (
-    Object.hasOwn(value, "t") &&
-    !isSafeSolidRawField((value as { t: unknown }).t)
-  ) {
-    return true;
-  }
-  return Object.values(value).some((child) => hasUnsafeSolidProp(child, seen));
-}
-
 function resolveErrors(
   node: ResolvedNode,
   onError: ServerRenderOptions["onError"],
@@ -89,7 +59,7 @@ function resolveErrors(
   }
   if (
     Object.values(node.props).some((value) =>
-      hasUnsafeSolidProp(value, new WeakSet()),
+      hasUnsafeSolidProp(value),
     )
   ) {
     const issue: StaticEvalIssue = {
