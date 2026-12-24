@@ -22,8 +22,9 @@ import {
 export type { ServerElementInfo } from "@json-render/core";
 
 /** Props passed to a server component. */
-export interface ServerComponentProps<P = Record<string, unknown>>
-  extends CoreServerComponentProps<P> {
+export interface ServerComponentProps<
+  P = Record<string, unknown>,
+> extends CoreServerComponentProps<P> {
   children?: ReactNode;
   slots?: Record<string, ReactNode>;
 }

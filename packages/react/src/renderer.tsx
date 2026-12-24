@@ -35,6 +35,7 @@ import {
   type PropResolutionContext,
   type VisibilityContext as CoreVisibilityContext,
 } from "@json-render/core";
+import { collectStatePaths } from "@json-render/core/store-utils";
 import type {
   Components,
   Actions,
@@ -44,9 +45,9 @@ import type {
   CatalogHasActions,
   EventHandle,
 } from "./catalog-types";
-import { useIsVisible, useVisibility } from "./contexts/visibility";
+import { useIsVisible } from "./contexts/visibility";
 import { useActions } from "./contexts/actions";
-import { useStateStore } from "./contexts/state";
+import { useObservedState } from "./contexts/state";
 import { StateProvider } from "./contexts/state";
 import { VisibilityProvider } from "./contexts/visibility";
 import { ActionProvider } from "./contexts/actions";
@@ -546,26 +547,36 @@ function ReactiveElementRenderer({
 }: ElementRendererProps) {
   const devtoolsActive = useDevtoolsActive();
   const repeatScope = useRepeatScope();
-  const { ctx } = useVisibility();
   const { execute } = useActions();
-  const { getSnapshot, state: watchState } = useStateStore();
   const functions = useFunctions();
   const directives = useDirectives();
+  const signature = signatures[elementKey ?? ""];
+  const statePaths = useMemo(
+    () => [
+      ...collectStatePaths([element.props, element.visible], {
+        repeatBasePath: repeatScope?.basePath,
+        directives,
+      }),
+      ...Object.keys(element.watch ?? {}),
+    ],
+    [element, signature, repeatScope?.basePath, directives],
+  );
+  const { state, getSnapshot } = useObservedState(statePaths);
 
   // Build context with repeat scope, $computed functions, and custom directives
   const fullCtx: PropResolutionContext = useMemo(() => {
     const base: PropResolutionContext = repeatScope
       ? {
-          ...ctx,
+          stateModel: state,
           repeatItem: repeatScope.item,
           repeatIndex: repeatScope.index,
           repeatBasePath: repeatScope.basePath,
         }
-      : { ...ctx };
+      : { stateModel: state };
     base.functions = functions;
     base.directives = directives;
     return base;
-  }, [ctx, repeatScope, functions, directives]);
+  }, [state, repeatScope, functions, directives]);
 
   // A repeat container whose own visible condition references $item/$index
   // outside any repeat scope is (partly) a per-item filter: models and humans
@@ -652,7 +663,7 @@ function ReactiveElementRenderer({
     if (!watchConfig) return undefined;
     const values: Record<string, unknown> = {};
     for (const path of Object.keys(watchConfig)) {
-      values[path] = getByPath(watchState, path);
+      values[path] = getByPath(state, path);
     }
     const prev = stableWatchRef.current;
     if (prev) {
@@ -666,7 +677,7 @@ function ReactiveElementRenderer({
     }
     stableWatchRef.current = values;
     return values;
-  }, [watchConfig, watchState]);
+  }, [watchConfig, state]);
 
   useEffect(() => {
     if (!watchConfig || !watchedValues) return;
@@ -899,14 +910,20 @@ function RepeatChildren({
   functions?: Record<string, ComputedFunction>;
   directives?: DirectiveRegistry;
 }) {
-  const { state } = useStateStore();
-  const { ctx } = useVisibility();
   const parentScope = useRepeatScope();
   const repeat = element.repeat!;
   const statePath = resolveRepeatStatePath(
     repeat.statePath,
     parentScope?.basePath,
   );
+  const statePaths = useMemo(
+    () => [
+      ...(statePath === undefined ? [] : [statePath]),
+      ...collectStatePaths(itemFilter, { directives }),
+    ],
+    [statePath, itemFilter, directives],
+  );
+  const { state } = useObservedState(statePaths);
   if (statePath === undefined) {
     console.warn(
       "[json-render] $item in repeat.statePath used outside of a repeat scope",
@@ -927,7 +944,7 @@ function RepeatChildren({
       ({ itemValue, index }) =>
         itemFilter === undefined ||
         evaluateVisibility(itemFilter, {
-          ...ctx,
+          stateModel: state,
           repeatItem: itemValue,
           repeatIndex: index,
           repeatBasePath: resolveRepeatItemStatePath(statePath, index),

@@ -1,6 +1,7 @@
 import { act, render } from "@testing-library/react";
 import {
   applySpecPatch,
+  createStateStore,
   defineDirective,
   resolvePropValue,
   type Spec,
@@ -697,6 +698,58 @@ describe("streaming render stability", () => {
       view.rerender(page({ ...applySpecPatch(spec, patch) }));
     }
     expect(view.container.textContent).toBe('[{"id":1,"name":"Ada"}]');
+  });
+
+  it("resolves only the elements that read the changed state", () => {
+    const resolved: string[] = [];
+    const reading = (name: string, value: unknown) => ({
+      type: "Text",
+      props: {
+        get value() {
+          resolved.push(name);
+          return value;
+        },
+      },
+    });
+    const spec: Spec = {
+      root: "root",
+      elements: {
+        root: { type: "Stack", props: {}, children: ["a", "b", "list"] },
+        a: reading("a", { $state: "/a" }),
+        b: { ...reading("b", "b"), visible: { $state: "/show" } },
+        list: {
+          type: "Stack",
+          props: {},
+          repeat: { statePath: "/items", key: "id" },
+          children: ["item"],
+        },
+        item: reading("item", { $bindItem: "name" }),
+      },
+    };
+    const registry: ComponentRegistry = {
+      Stack: ({ children }) => <>{children}</>,
+      Text: ({ element }) => <i>{String(element.props.value)}</i>,
+    };
+    const items = [1, 2, 3].map((id) => ({ id, name: `n${id}` }));
+    const store = createStateStore({ a: "a", show: false, items, other: 0 });
+    const view = render(
+      <JSONUIProvider registry={registry} store={store}>
+        <Renderer spec={spec} registry={registry} />
+      </JSONUIProvider>,
+    );
+    const write = (path: string, value: unknown) => {
+      resolved.length = 0;
+      act(() => store.set(path, value));
+      return [[...new Set(resolved)], view.container.textContent];
+    };
+
+    expect(write("/other", 1)).toEqual([[], "an1n2n3"]);
+    expect(write("/a", "A")).toEqual([["a"], "An1n2n3"]);
+    const readsPerRender = resolved.length;
+    expect(write("/show", true)).toEqual([["b"], "Abn1n2n3"]);
+    expect(write("/items/1/name", "N2")).toEqual([["item"], "Abn1N2n3"]);
+    expect(resolved).toHaveLength(readsPerRender);
+    expect(write("/items", items.slice(2))).toEqual([["item"], "Abn3"]);
   });
 
   it("computes signatures for deep element graphs without recursion", () => {

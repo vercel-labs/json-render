@@ -16,7 +16,11 @@ import {
   type StateModel,
   type StateStore,
 } from "@json-render/core";
-import { flattenToPointers } from "@json-render/core/store-utils";
+import {
+  createStateObserver,
+  flattenToPointers,
+  type StateObserver,
+} from "@json-render/core/store-utils";
 
 /**
  * State context value
@@ -38,6 +42,10 @@ const StateContext = createContext<StateContextValue | null>(null);
 // Binding writes only need a stable setter. Keeping it in its own context
 // avoids rerendering every bound input whenever the state snapshot changes.
 const StateSetterContext = createContext<StateContextValue["set"] | null>(null);
+const ObservedStateContext = createContext<{
+  observer: StateObserver;
+  getSnapshot: () => StateModel;
+} | null>(null);
 
 /**
  * Props for StateProvider
@@ -177,6 +185,11 @@ export function StateProvider({
 
   const getSnapshot = useCallback(() => storeRef.current.getSnapshot(), []);
 
+  const observed = useMemo(
+    () => ({ observer: createStateObserver(store), getSnapshot }),
+    [store, getSnapshot],
+  );
+
   const value = useMemo<StateContextValue>(
     () => ({ state, get, set, update, getSnapshot }),
     [state, get, set, update, getSnapshot],
@@ -185,7 +198,9 @@ export function StateProvider({
   return (
     <StateContext.Provider value={value}>
       <StateSetterContext.Provider value={set}>
-        {children}
+        <ObservedStateContext.Provider value={observed}>
+          {children}
+        </ObservedStateContext.Provider>
       </StateSetterContext.Provider>
     </StateContext.Provider>
   );
@@ -200,6 +215,26 @@ export function useStateStore(): StateContextValue {
     throw new Error("useStateStore must be used within a StateProvider");
   }
   return ctx;
+}
+
+/**
+ * Read the state and render again only when a value at one of `paths` changes.
+ * Values at other paths can be out of date. Pass a memoized `paths` array.
+ */
+export function useObservedState(
+  paths: readonly string[],
+): Pick<StateContextValue, "state" | "getSnapshot"> {
+  const observed = useContext(ObservedStateContext);
+  if (!observed) {
+    throw new Error("useObservedState must be used within a StateProvider");
+  }
+  const { observer, getSnapshot: getLiveState } = observed;
+  const { subscribe, getSnapshot, getServerSnapshot } = useMemo(
+    () => observer.observe(paths),
+    [observer, paths],
+  );
+  const state = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  return { state, getSnapshot: getLiveState };
 }
 
 /**
