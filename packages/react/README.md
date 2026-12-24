@@ -472,13 +472,16 @@ Layout: ({ children, slots }) => (
 Use `emit("press")` for simple event firing. Use `on("click")` when you need to check metadata like `shouldPreventDefault` or `bound`:
 
 ```tsx
+import { sanitizeUrl } from "@json-render/core";
+
 Link: ({ props, on }) => {
   const click = on("click");
+  const href = sanitizeUrl(props.href);
   return (
     <a
-      href={props.href}
+      href={href ?? "#"}
       onClick={(e) => {
-        if (click.shouldPreventDefault) e.preventDefault();
+        if (!href || click.shouldPreventDefault) e.preventDefault();
         click.emit();
       }}
     >

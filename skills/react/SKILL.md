@@ -202,6 +202,8 @@ Register `$computed` functions via the `functions` prop on `JSONUIProvider` or `
 Components use `emit` to fire named events, or `on()` to get an event handle with metadata. The element's `on` field maps events to action bindings:
 
 ```tsx
+import { sanitizeUrl } from "@json-render/core";
+
 // Simple event firing
 Button: ({ props, emit }) => (
   <button onClick={() => emit("press")}>{props.label}</button>
@@ -210,9 +212,10 @@ Button: ({ props, emit }) => (
 // Event handle with metadata (e.g. preventDefault)
 Link: ({ props, on }) => {
   const click = on("click");
+  const href = sanitizeUrl(props.href);
   return (
-    <a href={props.href} onClick={(e) => {
-      if (click.shouldPreventDefault) e.preventDefault();
+    <a href={href ?? "#"} onClick={(e) => {
+      if (!href || click.shouldPreventDefault) e.preventDefault();
       click.emit();
     }}>{props.label}</a>
   );
