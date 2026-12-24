@@ -7,6 +7,7 @@ import type {
 } from "@json-render/core";
 import {
   applySpecPatch,
+  classifySpecStreamLine,
   validateSpec,
   autoFixSpec,
   formatSpecIssues,
@@ -43,91 +44,48 @@ export function useBoundProp<T>(
 }
 
 /**
- * Result of attempting to parse a JSONL line.
- * - `patch`: successfully parsed patch (or null)
- * - `malformed`: true only if the line looked like JSON (starts with `{`)
- *   but could not be parsed. Plain text commentary is NOT malformed.
+ * Read one JSONL line from the model.
+ *
+ * Commentary that is not JSON is skipped, a line closed with extra delimiters
+ * is repaired by core's classifier and applied, and a line that was meant to be
+ * JSON but does not parse is reported so the caller can ask the model to
+ * continue.
  */
-interface ParseResult {
+function readJsonlLine(line: string): {
   patch: SpecStreamLine | null;
   malformed: boolean;
+} {
+  const outcome = classifySpecStreamLine(line);
+
+  switch (outcome.kind) {
+    case "patch":
+      return { patch: outcome.patch, malformed: false };
+    case "repaired_patch":
+      console.warn(
+        `[json-render] Recovered malformed JSONL line: ${outcome.repair}`,
+      );
+      return { patch: outcome.patch, malformed: false };
+    case "invalid_patch":
+      return { patch: null, malformed: true };
+    case "prose":
+      return { patch: null, malformed: isUnparseableJson(line) };
+  }
 }
 
 /**
- * Check if a line looks like it's attempting to be JSON.
- * LLMs often output commentary text before/between patches — those
- * lines should be skipped, not treated as malformed.
+ * Whether a line started as JSON but does not parse, which is the case the
+ * stream retries with a repair prompt.
  */
-function looksLikeJson(line: string): boolean {
-  return line.startsWith("{") || line.startsWith("[");
-}
-
-/**
- * Parse a single JSON patch line with LLM-specific recovery.
- * Wraps core's parseSpecStreamLine with recovery for common LLM errors
- * like trailing extra braces.
- *
- * Returns a ParseResult so the caller can distinguish between:
- * - Successfully parsed patch
- * - Commentary text (skip silently)
- * - Genuinely malformed JSON (trigger retry)
- */
-function parsePatchLine(line: string): ParseResult {
+function isUnparseableJson(line: string): boolean {
   const trimmed = line.trim();
-  if (!trimmed || trimmed.startsWith("//")) {
-    return { patch: null, malformed: false };
-  }
+  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return false;
 
-  // If it doesn't look like JSON at all, it's commentary — skip it
-  if (!looksLikeJson(trimmed)) {
-    return { patch: null, malformed: false };
-  }
-
-  // Try parsing as-is first
   try {
-    const parsed = JSON.parse(trimmed);
-    // Validate it's a patch operation (must have `op` field)
-    if (parsed && typeof parsed === "object" && typeof parsed.op === "string") {
-      return { patch: parsed as SpecStreamLine, malformed: false };
-    }
-    // Valid JSON but not a patch — skip (could be metadata)
-    return { patch: null, malformed: false };
+    JSON.parse(trimmed);
+    return false;
   } catch {
-    // Fall through to recovery
+    return true;
   }
-
-  // Recovery: strip trailing extra braces/brackets one at a time
-  // LLMs commonly generate extra closing characters in nested JSON
-  let attempt = trimmed;
-  for (let i = 0; i < 8; i++) {
-    const last = attempt[attempt.length - 1];
-    if (last === "}" || last === "]") {
-      attempt = attempt.slice(0, -1);
-      try {
-        const result = JSON.parse(attempt);
-        // Validate that the parsed result is actually a patch operation
-        if (
-          result &&
-          typeof result === "object" &&
-          typeof result.op === "string"
-        ) {
-          console.warn(
-            `[json-render] Recovered malformed JSONL line by removing ${i + 1} trailing '${last}'`,
-          );
-          return { patch: result as SpecStreamLine, malformed: false };
-        }
-        // Valid JSON but not a patch — treat as malformed
-        return { patch: null, malformed: true };
-      } catch {
-        // Keep stripping
-      }
-    } else {
-      break;
-    }
-  }
-
-  // Looks like JSON but couldn't parse — genuinely malformed
-  return { patch: null, malformed: true };
 }
 
 // =============================================================================
@@ -316,7 +274,7 @@ export function useUIStream({
         buffer = lines.pop() ?? "";
 
         for (const line of lines) {
-          const { patch, malformed } = parsePatchLine(line);
+          const { patch, malformed } = readJsonlLine(line);
           if (patch) {
             // applySpecPatch mutates in place — deep-clone so React
             // never sees mutated objects from a previous render.
@@ -340,7 +298,7 @@ export function useUIStream({
 
       // Process any remaining buffer (only if stream completed naturally)
       if (!aborted && buffer.trim()) {
-        const { patch, malformed } = parsePatchLine(buffer);
+        const { patch, malformed } = readJsonlLine(buffer);
         if (patch) {
           currentSpec = applySpecPatch(structuredClone(currentSpec), patch);
           setSpec(currentSpec);
