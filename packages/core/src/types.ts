@@ -1,6 +1,12 @@
 import { z } from "zod";
 import type { ActionBinding } from "./actions";
-import { addByPath, getByPath, removeByPath, setByPath } from "./pointer";
+import {
+  addByPath,
+  getByPath,
+  removeByPath,
+  renewContainers,
+  setByPath,
+} from "./pointer";
 
 /**
  * Dynamic value - can be a literal or a `{ $state }` reference to the state model.
@@ -546,6 +552,19 @@ export function applySpecStreamPatch<T extends Record<string, unknown>>(
 }
 
 /**
+ * Prepare a spec for an in-place patch to its state. State readers compare
+ * references, so each state container the patch changes gets a new one.
+ */
+export function renewPatchedState(spec: Spec, patch: SpecStreamLine): void {
+  if (patch.op === "test") return;
+  for (const path of [patch.path, patch.op === "move" ? patch.from : ""]) {
+    if (path && /^\/?state\//.test(path)) {
+      renewContainers(spec as unknown as Record<string, unknown>, path);
+    }
+  }
+}
+
+/**
  * Apply a single RFC 6902 JSON Patch operation to a Spec.
  * Mutates the spec in place and returns it.
  *
@@ -560,6 +579,7 @@ export function applySpecStreamPatch<T extends Record<string, unknown>>(
  * applySpecPatch(spec, { op: "add", path: "/root", value: "main" });
  */
 export function applySpecPatch(spec: Spec, patch: SpecStreamLine): Spec {
+  renewPatchedState(spec, patch);
   applySpecStreamPatch(spec as unknown as Record<string, unknown>, patch);
   return spec;
 }

@@ -1,5 +1,6 @@
 import { act, render } from "@testing-library/react";
 import {
+  applySpecPatch,
   defineDirective,
   resolvePropValue,
   type Spec,
@@ -670,6 +671,32 @@ describe("streaming render stability", () => {
     );
     expect(view.container.textContent).toBe("1");
     error.mockRestore();
+  });
+
+  it("shows items streamed into a state array after its element rendered", () => {
+    const registry: ComponentRegistry = {
+      Table: ({ element }) => <p>{JSON.stringify(element.props.rows)}</p>,
+    };
+    const spec: Spec = {
+      root: "table",
+      elements: {
+        table: { type: "Table", props: { rows: { $state: "/rows" } } },
+      },
+      state: { rows: [] },
+    };
+    const page = (next: Spec) => (
+      <JSONUIProvider registry={registry} initialState={next.state}>
+        <Renderer spec={next} registry={registry} />
+      </JSONUIProvider>
+    );
+    const view = render(page({ ...spec }));
+    for (const patch of [
+      { op: "add", path: "/state/rows/-", value: { id: 1 } },
+      { op: "add", path: "/state/rows/0/name", value: "Ada" },
+    ] as const) {
+      view.rerender(page({ ...applySpecPatch(spec, patch) }));
+    }
+    expect(view.container.textContent).toBe('[{"id":1,"name":"Ada"}]');
   });
 
   it("computes signatures for deep element graphs without recursion", () => {
