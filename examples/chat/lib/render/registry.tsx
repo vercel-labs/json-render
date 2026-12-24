@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef, type ReactNode } from "react";
+import { sanitizeUrl } from "@json-render/core";
 import { useBoundProp, defineRegistry } from "@json-render/react";
 import { shadcnComponents } from "@json-render/shadcn";
 import {
@@ -336,7 +337,7 @@ export const { registry, handlers } = defineRegistry(explorerCatalog, {
 
     Link: ({ props }) => (
       <a
-        href={props.href}
+        href={sanitizeUrl(props.href)}
         target="_blank"
         rel="noopener noreferrer"
         className="text-primary underline underline-offset-4 hover:text-primary/80"

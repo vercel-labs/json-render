@@ -1231,9 +1231,9 @@
       "title": "@json-render/react",
       "metadataTitle": "@json-render/react API | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/api/react\")\n\n# @json-render/react\n",
-      "sourceSha256": "cf6e37575591c09657a92b4a45de28a272650a7571a2f051bfd7951d19ed387f",
-      "bodySha256": "089603dbc7bb1008f68733be7b8da69c5113cac5e2efcd1ff317e248ea03a789",
-      "markdownSha256": "4029d2125104c904e756f5fd147c6af2af486c6f01e8aafa3240e21fc889cac2",
+      "sourceSha256": "12686d0d70e9025260d3997098e159bda2775e3b011cba8958c4d51e438557ef",
+      "bodySha256": "d0118549eb3b40d2d1129b55bba86e12dbe580ea884e1277b037e790e05ae64d",
+      "markdownSha256": "52f48714ff681226adcfc1c3c13dc8cd01f49222ebbcf02bd863119752ed7f30",
       "headings": [
         {
           "title": "Providers",
@@ -2075,9 +2075,9 @@
       "title": "@json-render/vue",
       "metadataTitle": "@json-render/vue API | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/api/vue\")\n\n# @json-render/vue\n",
-      "sourceSha256": "d74780f18850e8072e78365d7ab103b9815f5eb1dd8c79c1d6a84f6c83bcc6e9",
-      "bodySha256": "bd6e869846f56b5606d204fd16e75977284ec5fca3fe70934aea51109d306eb7",
-      "markdownSha256": "0fb95255db9caec9d4ade636ea60b7c70254734e620f8db8e1983b629595f302",
+      "sourceSha256": "902107270f4ba5433c91ce1c337548cb678bb36226ca38effa93981e3e7daf40",
+      "bodySha256": "85402c60ee4a0fc29dcd7a9beccafd43a07e1aa3cb2947fd0e5a729e46bc7fa5",
+      "markdownSha256": "729f3ab61a5d39af239a9046fc23fa7796dafb8c798abec1be6a3ce4b33f7efb",
       "headings": [
         {
           "title": "Providers",
@@ -3435,9 +3435,9 @@
       "title": "Registry",
       "metadataTitle": "Registry | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\";\nexport const metadata = pageMetadata(\"docs/registry\");\n\n# Registry\n",
-      "sourceSha256": "1cf5adbc8f51c0365aef7361ef003bdfb6d4f662342bd2039bf0e0671787a5fa",
-      "bodySha256": "3e9558ccba64405a11b3c75c8500114e1c142d3b5656bd4dcd7d77440484211c",
-      "markdownSha256": "ef7119a1dd912c9428ae5c623d6643c3fa60b9262cea8a3723f041a6571fb1b4",
+      "sourceSha256": "2f31af0744af4e0c7e3597fe658cb3165989febc790ae5a026ef87e5d4de7554",
+      "bodySha256": "beb4ab1418807f1e019f44f4b5760d398dea764555c04ced4b55c38614dd988a",
+      "markdownSha256": "b9c0c5978043e06dba9ab7abe30536dde76d03711880e8da12e58405c71d4369",
       "headings": [
         {
           "title": "@json-render/react",

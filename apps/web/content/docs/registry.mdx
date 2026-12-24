@@ -99,13 +99,16 @@ Layout: ({ children, slots }) => (
 Use `emit("press")` for simple event firing. Use `on("click")` when you need to inspect event metadata:
 
 ```tsx
+import { sanitizeUrl } from "@json-render/core";
+
 Link: ({ props, on }) => {
   const click = on("click");
+  const href = sanitizeUrl(props.href);
   return (
     <a
-      href={props.href}
+      href={href ?? "#"}
       onClick={(e) => {
-        if (click.shouldPreventDefault) e.preventDefault();
+        if (!href || click.shouldPreventDefault) e.preventDefault();
         click.emit();
       }}
     >
@@ -175,6 +178,8 @@ const catalog = defineCatalog(schema, {
 Action handlers receive `(params, setState, state)` and are defined inside `defineRegistry`:
 
 ```tsx
+import { sanitizeUrl } from "@json-render/core";
+
 export const { handlers, executeAction } = defineRegistry(catalog, {
   actions: {
     submit_form: async (params, setState) => {
@@ -192,7 +197,8 @@ export const { handlers, executeAction } = defineRegistry(catalog, {
     },
 
     navigate: (params) => {
-      window.location.href = params.url;
+      const url = sanitizeUrl(params.url);
+      if (url) window.location.href = url;
     },
   },
 });
