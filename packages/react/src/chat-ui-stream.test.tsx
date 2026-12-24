@@ -61,4 +61,17 @@ describe("useChatUI streaming", () => {
     expect(assistant?.text).toBe("Here you go.\n\n\nDone.");
     expect(assistant?.spec?.root).toBe("report");
   });
+
+  it("keeps the last good spec when a patch in a chunk fails", async () => {
+    const failing = '{"op":"test","path":"/root","value":"main"}\n';
+    vi.stubGlobal("fetch", async () => streamResponse([`Hello\n${failing}`]));
+    const { result } = renderHook(() => useChatUI({ api: "/api/chat" }));
+    await act(() => result.current.send("hi"));
+
+    expect(result.current.error).toBeTruthy();
+    expect(result.current.messages.at(-1)).toMatchObject({
+      text: "Hello\n",
+      spec: null,
+    });
+  });
 });

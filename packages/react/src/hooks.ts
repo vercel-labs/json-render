@@ -161,16 +161,16 @@ function getSpecValue(spec: Spec, path: string): unknown {
   return getByPath(spec as unknown as Record<string, unknown>, path);
 }
 
+/** Copy a spec so its next patches leave this version unchanged. */
+function copySpec(spec: Spec): Spec {
+  return { ...spec, elements: { ...spec.elements } };
+}
+
 /**
- * Apply an RFC 6902 JSON patch to the current spec.
+ * Apply an RFC 6902 JSON patch to a spec made by {@link copySpec}.
  * Supports add, remove, replace, move, copy, and test operations.
  */
-function applyPatch(spec: Spec, patch: JsonPatch): Spec {
-  const newSpec = {
-    ...spec,
-    elements: { ...spec.elements },
-    ...(spec.state ? { state: { ...spec.state } } : {}),
-  };
+function applyPatch(newSpec: Spec, patch: JsonPatch): void {
   renewPatchedState(newSpec, patch);
 
   switch (patch.op) {
@@ -201,8 +201,6 @@ function applyPatch(spec: Spec, patch: JsonPatch): Spec {
       break;
     }
   }
-
-  return newSpec;
 }
 
 /**
@@ -284,6 +282,30 @@ export function useUIStream({
           : { root: "", elements: {} };
       setSpec(currentSpec);
 
+      /** Apply the lines of one network chunk and publish them together. */
+      const applyLines = (lines: string[]) => {
+        const nextSpec = copySpec(currentSpec);
+        const patchLines: string[] = [];
+        try {
+          for (const line of lines) {
+            const trimmed = line.trim();
+            const result = trimmed ? parseLine(trimmed) : null;
+            if (result?.type === "usage") {
+              setUsage(result.usage);
+            } else if (result) {
+              patchLines.push(trimmed);
+              applyPatch(nextSpec, result.patch);
+            }
+          }
+        } finally {
+          if (patchLines.length > 0) {
+            currentSpec = nextSpec;
+            setRawLines((prev) => [...prev, ...patchLines]);
+            setSpec(nextSpec);
+          }
+        }
+      };
+
       try {
         const response = await fetch(api, {
           method: "POST",
@@ -332,35 +354,10 @@ export function useUIStream({
           const lines = buffer.split("\n");
           buffer = lines.pop() ?? "";
 
-          for (const line of lines) {
-            const trimmed = line.trim();
-            if (!trimmed) continue;
-            const result = parseLine(trimmed);
-            if (!result) continue;
-            if (result.type === "usage") {
-              setUsage(result.usage);
-            } else {
-              setRawLines((prev) => [...prev, trimmed]);
-              currentSpec = applyPatch(currentSpec, result.patch);
-              setSpec({ ...currentSpec });
-            }
-          }
+          if (lines.length > 0) applyLines(lines);
         }
 
-        // Process any remaining buffer
-        if (buffer.trim()) {
-          const trimmed = buffer.trim();
-          const result = parseLine(trimmed);
-          if (result) {
-            if (result.type === "usage") {
-              setUsage(result.usage);
-            } else {
-              setRawLines((prev) => [...prev, trimmed]);
-              currentSpec = applyPatch(currentSpec, result.patch);
-              setSpec({ ...currentSpec });
-            }
-          }
-        }
+        applyLines([buffer]);
 
         if (controller.signal.aborted) return;
         onCompleteRef.current?.(currentSpec);
@@ -781,6 +778,12 @@ export function useChatUI({
       let accumulatedText = "";
       let currentSpec: Spec = { root: "", elements: {} };
       let hasSpec = false;
+      let specChanged = false;
+      const snapshotSpec = (): Spec => ({
+        root: currentSpec.root,
+        elements: { ...currentSpec.elements },
+        ...(currentSpec.state ? { state: currentSpec.state } : {}),
+      });
 
       try {
         const response = await fetch(api, {
@@ -816,58 +819,53 @@ export function useChatUI({
         // Use createMixedStreamParser to classify lines
         const parser = createMixedStreamParser({
           onPatch(patch) {
-            hasSpec = true;
             applySpecPatch(currentSpec, patch);
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantId
-                  ? {
-                      ...m,
-                      spec: {
-                        root: currentSpec.root,
-                        elements: { ...currentSpec.elements },
-                        ...(currentSpec.state
-                          ? { state: { ...currentSpec.state } }
-                          : {}),
-                      },
-                    }
-                  : m,
-              ),
-            );
+            hasSpec = true;
+            specChanged = true;
           },
           onText(text) {
             accumulatedText += text;
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantId ? { ...m, text: accumulatedText } : m,
-              ),
-            );
           },
         });
+
+        /** Run the parser, then publish everything it reported together. */
+        const publishAfter = (parse: () => void) => {
+          const previousText = accumulatedText;
+          specChanged = false;
+          try {
+            parse();
+          } finally {
+            if (specChanged || accumulatedText !== previousText) {
+              const update = {
+                text: accumulatedText,
+                ...(specChanged ? { spec: snapshotSpec() } : {}),
+              };
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantId ? { ...m, ...update } : m,
+                ),
+              );
+            }
+          }
+        };
 
         while (true) {
           const { done, value } = await reader.read();
           if (controller.signal.aborted) return;
           if (done) break;
-          parser.push(decoder.decode(value, { stream: true }));
+          publishAfter(() =>
+            parser.push(decoder.decode(value, { stream: true })),
+          );
         }
         if (controller.signal.aborted) return;
-        parser.flush();
+        publishAfter(() => parser.flush());
 
         // Build final message for onComplete callback
         const finalMessage: ChatMessage = {
           id: assistantId,
           role: "assistant",
           text: accumulatedText,
-          spec: hasSpec
-            ? {
-                root: currentSpec.root,
-                elements: { ...currentSpec.elements },
-                ...(currentSpec.state
-                  ? { state: { ...currentSpec.state } }
-                  : {}),
-              }
-            : null,
+          spec: hasSpec ? snapshotSpec() : null,
         };
         onCompleteRef.current?.(finalMessage);
       } catch (err) {
