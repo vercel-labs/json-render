@@ -1,6 +1,8 @@
 import { z } from "zod";
 import type { ActionBinding } from "./actions";
 import { addByPath, getByPath, removeByPath, setByPath } from "./pointer";
+import { validateVisibilityCondition } from "./visibility";
+import { BUILT_IN_PROP_EXPRESSION_KEYS } from "./directives";
 
 /**
  * Dynamic value - can be a literal or a `{ $state }` reference to the state model.
@@ -26,15 +28,296 @@ export type DynamicNumber = DynamicValue<number>;
 export type DynamicBoolean = DynamicValue<boolean>;
 
 /**
- * Zod schema for dynamic values
+ * Concrete value parsed by {@link DynamicValueSchema}: JSON literals, strict
+ * built-in expression nodes, arrays, and recursive plain records.
  */
-export const DynamicValueSchema = z.union([
-  z.string(),
-  z.number(),
-  z.boolean(),
-  z.null(),
-  z.object({ $state: z.string() }),
-]);
+export type DynamicValueNode =
+  | string
+  | number
+  | boolean
+  | null
+  | { $state: string }
+  | { $item: string }
+  | { $index: true }
+  | { $bindState: string }
+  | { $bindItem: string }
+  | { $template: string }
+  | { $computed: string; args?: Record<string, DynamicValueNode> }
+  | {
+      $cond: VisibilityCondition;
+      $then: DynamicValueNode;
+      $else: DynamicValueNode;
+    }
+  | DynamicValueNode[]
+  | { [key: string]: DynamicValueNode };
+
+const MAX_DYNAMIC_VALUE_DEPTH = 64;
+const MAX_DYNAMIC_VALUE_NODES = 10_000;
+
+/**
+ * True when `value` is a plain object literal or null-prototype record.
+ */
+function isPlainDynamicRecord(
+  value: unknown,
+): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+/**
+ * Validate a dynamic value iteratively with single-branch expression dispatch
+ * and explicit depth/node budgets so nested plain records never backtrack
+ * across expression alternatives.
+ */
+function validateDynamicValue(root: unknown, ctx: z.RefinementCtx): void {
+  const stack: Array<{
+    value: unknown;
+    depth: number;
+    path: PropertyKey[];
+  }> = [{ value: root, depth: 0, path: [] }];
+  let visited = 0;
+
+  while (stack.length > 0) {
+    const { value, depth, path } = stack.pop()!;
+
+    if (depth > MAX_DYNAMIC_VALUE_DEPTH) {
+      ctx.addIssue({
+        code: "custom",
+        path,
+        message: `Dynamic value exceeds maximum nesting depth of ${MAX_DYNAMIC_VALUE_DEPTH}`,
+      });
+      return;
+    }
+
+    visited += 1;
+    if (visited > MAX_DYNAMIC_VALUE_NODES) {
+      ctx.addIssue({
+        code: "custom",
+        path,
+        message: `Dynamic value exceeds maximum node count of ${MAX_DYNAMIC_VALUE_NODES}`,
+      });
+      return;
+    }
+
+    if (
+      value === null ||
+      typeof value === "string" ||
+      typeof value === "boolean" ||
+      (typeof value === "number" && Number.isFinite(value))
+    ) {
+      continue;
+    }
+
+    if (Array.isArray(value)) {
+      if (visited + stack.length + value.length > MAX_DYNAMIC_VALUE_NODES) {
+        ctx.addIssue({
+          code: "custom",
+          path,
+          message: `Dynamic value exceeds maximum node count of ${MAX_DYNAMIC_VALUE_NODES}`,
+        });
+        return;
+      }
+      for (let i = value.length - 1; i >= 0; i -= 1) {
+        stack.push({ value: value[i], depth: depth + 1, path: [...path, i] });
+      }
+      continue;
+    }
+
+    if (!isPlainDynamicRecord(value)) {
+      ctx.addIssue({
+        code: "custom",
+        path,
+        message:
+          "Expected a literal, built-in expression, array, or plain object",
+      });
+      return;
+    }
+
+    const keys = Object.keys(value);
+    let builtInKey: string | undefined;
+    let builtInCount = 0;
+    for (const key of keys) {
+      if (BUILT_IN_PROP_EXPRESSION_KEYS.has(key)) {
+        builtInKey = key;
+        builtInCount += 1;
+      }
+    }
+
+    if (builtInCount > 1) {
+      ctx.addIssue({
+        code: "custom",
+        path,
+        message:
+          "Dynamic expression cannot mix multiple built-in expression keys",
+      });
+      return;
+    }
+
+    if (builtInKey === undefined) {
+      if (visited + stack.length + keys.length > MAX_DYNAMIC_VALUE_NODES) {
+        ctx.addIssue({
+          code: "custom",
+          path,
+          message: `Dynamic value exceeds maximum node count of ${MAX_DYNAMIC_VALUE_NODES}`,
+        });
+        return;
+      }
+      for (let i = keys.length - 1; i >= 0; i -= 1) {
+        const key = keys[i]!;
+        stack.push({
+          value: value[key],
+          depth: depth + 1,
+          path: [...path, key],
+        });
+      }
+      continue;
+    }
+
+    switch (builtInKey) {
+      case "$state":
+      case "$item":
+      case "$bindState":
+      case "$bindItem":
+      case "$template": {
+        if (keys.length !== 1 || typeof value[builtInKey] !== "string") {
+          ctx.addIssue({
+            code: "custom",
+            path,
+            message: `Invalid ${builtInKey} expression`,
+          });
+          return;
+        }
+        break;
+      }
+      case "$index": {
+        if (keys.length !== 1 || value.$index !== true) {
+          ctx.addIssue({
+            code: "custom",
+            path,
+            message: "Invalid $index expression",
+          });
+          return;
+        }
+        break;
+      }
+      case "$computed": {
+        const hasOnlyAllowedKeys = keys.every(
+          (key) => key === "$computed" || key === "args",
+        );
+        if (!hasOnlyAllowedKeys || typeof value.$computed !== "string") {
+          ctx.addIssue({
+            code: "custom",
+            path,
+            message: "Invalid $computed expression",
+          });
+          return;
+        }
+        const args = Object.hasOwn(value, "args") ? value.args : undefined;
+        if (args === undefined) break;
+        if (!isPlainDynamicRecord(args)) {
+          ctx.addIssue({
+            code: "custom",
+            path: [...path, "args"],
+            message: "$computed args must be a plain object",
+          });
+          return;
+        }
+        if (depth + 1 > MAX_DYNAMIC_VALUE_DEPTH) {
+          ctx.addIssue({
+            code: "custom",
+            path: [...path, "args"],
+            message: `Dynamic value exceeds maximum nesting depth of ${MAX_DYNAMIC_VALUE_DEPTH}`,
+          });
+          return;
+        }
+        visited += 1;
+        const argKeys = Object.keys(args);
+        if (visited + stack.length + argKeys.length > MAX_DYNAMIC_VALUE_NODES) {
+          ctx.addIssue({
+            code: "custom",
+            path: [...path, "args"],
+            message: `Dynamic value exceeds maximum node count of ${MAX_DYNAMIC_VALUE_NODES}`,
+          });
+          return;
+        }
+        for (let i = argKeys.length - 1; i >= 0; i -= 1) {
+          const argKey = argKeys[i]!;
+          stack.push({
+            value: args[argKey],
+            depth: depth + 2,
+            path: [...path, "args", argKey],
+          });
+        }
+        break;
+      }
+      case "$cond": {
+        if (
+          keys.length !== 3 ||
+          !Object.hasOwn(value, "$then") ||
+          !Object.hasOwn(value, "$else")
+        ) {
+          ctx.addIssue({
+            code: "custom",
+            path,
+            message: "Invalid $cond expression",
+          });
+          return;
+        }
+        const committedBeforeCond = visited + stack.length;
+        const condBudget = {
+          depth: depth + 1,
+          maxDepth: MAX_DYNAMIC_VALUE_DEPTH,
+          visited: committedBeforeCond,
+          maxNodes: MAX_DYNAMIC_VALUE_NODES,
+        };
+        if (
+          !validateVisibilityCondition(
+            value.$cond,
+            ctx,
+            true,
+            [...path, "$cond"],
+            condBudget,
+          )
+        ) {
+          return;
+        }
+        visited += condBudget.visited - committedBeforeCond;
+        if (visited + stack.length + 2 > MAX_DYNAMIC_VALUE_NODES) {
+          ctx.addIssue({
+            code: "custom",
+            path,
+            message: `Dynamic value exceeds maximum node count of ${MAX_DYNAMIC_VALUE_NODES}`,
+          });
+          return;
+        }
+        stack.push({
+          value: value.$else,
+          depth: depth + 1,
+          path: [...path, "$else"],
+        });
+        stack.push({
+          value: value.$then,
+          depth: depth + 1,
+          path: [...path, "$then"],
+        });
+        break;
+      }
+    }
+  }
+}
+
+/**
+ * Zod schema for dynamic values.
+ *
+ * Matches the runtime grammar `resolveActionParam` resolves: literals, strict
+ * built-in expression nodes, arrays, and recursive plain records whose keys do
+ * not collide with built-in expression keys.
+ */
+export const DynamicValueSchema: z.ZodType<DynamicValueNode, DynamicValueNode> =
+  z.custom<DynamicValueNode>().superRefine(validateDynamicValue);
 
 export const DynamicStringSchema = z.union([
   z.string(),
