@@ -4020,6 +4020,38 @@
           "id": "next"
         }
       ]
+    },
+    {
+      "path": "/docs/api/presentation",
+      "file": "content/docs/api/presentation.mdx",
+      "title": "@json-render/presentation",
+      "metadataTitle": "@json-render/presentation API | json-render",
+      "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/api/presentation\")\n\n# @json-render/presentation\n",
+      "sourceSha256": "0859d7390791d5cdf9ca63020e850b13f465fa6869f73e401186d4cdd161b8f4",
+      "bodySha256": "750927df2c34cb1019a449468e2211ce264449a9a515abb573459fd10062876d",
+      "markdownSha256": "5f42b148953cf49b2264eac6d03ce69901dbe7c21838834135c891be12e96d3f",
+      "headings": [
+        {
+          "title": "Installation",
+          "id": "installation"
+        },
+        {
+          "title": "Entry Points",
+          "id": "entry-points"
+        },
+        {
+          "title": "Components",
+          "id": "components"
+        },
+        {
+          "title": "Presentation",
+          "id": "presentation"
+        },
+        {
+          "title": "Scene",
+          "id": "scene"
+        }
+      ]
     }
   ]
 }
