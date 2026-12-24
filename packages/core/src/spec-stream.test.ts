@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   addByPath,
   applySpecPatch,
+  applySpecPatchImmutable,
   applySpecStreamPatch,
   classifySpecStreamLine,
   compileSpecStream,
@@ -17,6 +18,7 @@ import {
 } from "./types";
 import type {
   JsonRenderTransformOptions,
+  Spec,
   SpecStreamLine,
   StreamChunk,
   StreamDiagnostic,
@@ -1269,5 +1271,351 @@ describe("createSpecStreamCompiler diagnostics", () => {
       line: MALFORMED_LINE,
       reason: "Malformed JSON patch",
     });
+  });
+});
+
+interface Snapshot {
+  root: string;
+  elements: Record<string, unknown>;
+  state: Record<string, unknown>;
+}
+
+function snapshotCompiler(state: Record<string, unknown>) {
+  return createSpecStreamCompiler<Snapshot>({
+    root: "list",
+    elements: { list: { type: "Stack", props: {}, children: [] } },
+    state,
+  });
+}
+
+describe("createSpecStreamCompiler path-scoped snapshots", () => {
+  it("appends to an array with fresh containers and keeps the previous snapshot", () => {
+    const compiler = snapshotCompiler({
+      items: [{ title: "first" }],
+      other: { kept: true },
+    });
+    const before = compiler.getResult();
+
+    const { result } = compiler.push(
+      '{"op":"add","path":"/state/items/-","value":{"title":"second"}}\n',
+    );
+
+    expect(result).not.toBe(before);
+    expect(result.state).not.toBe(before.state);
+    expect(result.state.items).not.toBe(before.state.items);
+    expect(result.state.items).toEqual([
+      { title: "first" },
+      { title: "second" },
+    ]);
+    expect(before.state.items).toEqual([{ title: "first" }]);
+    expect(result.elements).toBe(before.elements);
+    expect(result.state.other).toBe(before.state.other);
+    expect(compiler.getResult()).toBe(result);
+  });
+
+  it("clones the whole path for a nested append", () => {
+    const compiler = snapshotCompiler({
+      groups: [{ items: ["a"] }, { items: ["z"] }],
+    });
+    const before = compiler.getResult();
+
+    const { result } = compiler.push(
+      '{"op":"add","path":"/state/groups/0/items/-","value":"b"}\n',
+    );
+
+    const beforeGroups = before.state.groups as Array<{ items: string[] }>;
+    const groups = result.state.groups as Array<{ items: string[] }>;
+
+    expect(groups).not.toBe(beforeGroups);
+    expect(groups[0]).not.toBe(beforeGroups[0]);
+    expect(groups[0]?.items).toEqual(["a", "b"]);
+    expect(beforeGroups[0]?.items).toEqual(["a"]);
+    expect(groups[1]).toBe(beforeGroups[1]);
+  });
+
+  it("leaves values that cannot be cloned untouched", () => {
+    const fn = () => "kept";
+    const compiler = snapshotCompiler({ fn, items: [] });
+
+    const { result } = compiler.push(
+      '{"op":"add","path":"/state/items/-","value":1}\n',
+    );
+
+    expect(result.state.fn).toBe(fn);
+    expect(result.state.items).toEqual([1]);
+  });
+
+  it("applies the trailing buffer on getResult as a new snapshot", () => {
+    const compiler = snapshotCompiler({ items: [] });
+    const before = compiler.getResult();
+
+    compiler.push('{"op":"add","path":"/state/items/-","value":"tail"}');
+
+    const result = compiler.getResult();
+
+    expect(result).not.toBe(before);
+    expect(result.state.items).toEqual(["tail"]);
+    expect(before.state.items).toEqual([]);
+  });
+
+  it("returns a new snapshot from applyPatch without touching the previous one", () => {
+    const compiler = snapshotCompiler({ items: [] });
+    const before = compiler.getResult();
+
+    const snapshot = compiler.applyPatch({
+      op: "add",
+      path: "/state/items/-",
+      value: "first",
+    });
+
+    expect(snapshot).not.toBe(before);
+    expect(snapshot.state.items).toEqual(["first"]);
+    expect(before.state.items).toEqual([]);
+    expect(compiler.getResult()).toBe(snapshot);
+    expect(compiler.getPatches()).toEqual([
+      { op: "add", path: "/state/items/-", value: "first" },
+    ]);
+  });
+
+  it("keeps the last good snapshot when a patch fails", () => {
+    const compiler = snapshotCompiler({ name: "Alice" });
+    const before = compiler.applyPatch({
+      op: "replace",
+      path: "/state/other",
+      value: 1,
+    });
+
+    expect(() =>
+      compiler.applyPatch({ op: "test", path: "/state/name", value: "Bob" }),
+    ).toThrow('Test operation failed: value at "/state/name" does not match');
+
+    expect(compiler.getResult()).toBe(before);
+    expect(compiler.getResult().state).toBe(before.state);
+  });
+
+  it("preserves earlier snapshots across move and remove", () => {
+    const compiler = snapshotCompiler({ items: ["a", "b"] });
+    const before = compiler.getResult();
+
+    compiler.applyPatch({
+      op: "move",
+      from: "/state/items/0",
+      path: "/state/items/1",
+    });
+    const moved = compiler.getResult();
+
+    expect(before.state.items).toEqual(["a", "b"]);
+    expect(moved.state.items).toEqual(["b", "a"]);
+
+    compiler.applyPatch({ op: "remove", path: "/state/items/1" });
+
+    expect(moved.state.items).toEqual(["b", "a"]);
+    expect(compiler.getResult().state.items).toEqual(["b"]);
+  });
+
+  it("moves into a destination that shifts when the source is removed", () => {
+    const compiler = snapshotCompiler({
+      items: [
+        { id: 0, children: [] },
+        { id: 1, children: [] },
+        { id: 2, children: [] },
+      ],
+    });
+    const before = compiler.getResult();
+
+    const { result } = compiler.push(
+      '{"op":"move","from":"/state/items/0","path":"/state/items/1/children/-"}\n',
+    );
+
+    const beforeItems = before.state.items as Array<{
+      id: number;
+      children: unknown[];
+    }>;
+    const items = result.state.items as Array<{
+      id: number;
+      children: unknown[];
+    }>;
+
+    expect(beforeItems[2]?.children).toEqual([]);
+    expect(beforeItems[0]?.children).toEqual([]);
+    expect(items).toHaveLength(2);
+    expect(items[0]?.id).toBe(1);
+    expect(items[1]?.id).toBe(2);
+    expect(items[1]?.children).toEqual([{ id: 0, children: [] }]);
+  });
+
+  it("keeps a prototype-less dict prototype-less", () => {
+    const dict: Record<string, unknown> = Object.assign(Object.create(null), {
+      kept: true,
+    });
+    const compiler = snapshotCompiler({ dict });
+
+    const { result } = compiler.push(
+      '{"op":"add","path":"/state/dict/added","value":1}\n',
+    );
+
+    const next = result.state.dict as Record<string, unknown>;
+    expect(Object.getPrototypeOf(next)).toBeNull();
+    expect(next.kept).toBe(true);
+    expect(next.added).toBe(1);
+    expect("toString" in next).toBe(false);
+  });
+
+  it("appends through a frozen ancestor whose array is mutable", () => {
+    const compiler = snapshotCompiler(
+      Object.freeze({ items: [] }) as Record<string, unknown>,
+    );
+    const before = compiler.getResult();
+
+    const { result } = compiler.push(
+      '{"op":"add","path":"/state/items/-","value":"first"}\n',
+    );
+
+    expect(Object.isFrozen(result.state)).toBe(true);
+    expect(result.state.items).toEqual(["first"]);
+    expect(before.state.items).toEqual([]);
+  });
+
+  it("still refuses to append to a frozen array", () => {
+    const compiler = snapshotCompiler({
+      items: Object.freeze([]) as unknown[],
+    });
+    const before = compiler.getResult();
+
+    expect(() =>
+      compiler.push('{"op":"add","path":"/state/items/-","value":"first"}\n'),
+    ).toThrow(TypeError);
+    expect(compiler.getResult()).toBe(before);
+  });
+
+  it("moves out of a copied branch without collapsing the copy", () => {
+    const compiler = snapshotCompiler({ a: { x: 1, y: 2 } });
+    compiler.applyPatch({ op: "copy", from: "/state/a", path: "/state/b" });
+    const before = compiler.getResult();
+
+    compiler.applyPatch({ op: "move", from: "/state/a/x", path: "/state/b/z" });
+
+    const next = compiler.getResult();
+    expect(next.state.a).toEqual({ y: 2 });
+    expect(next.state.b).toEqual({ x: 1, y: 2, z: 1 });
+    expect(before.state.a).toEqual({ x: 1, y: 2 });
+    expect(before.state.b).toEqual({ x: 1, y: 2 });
+  });
+
+  it("rejects immutable writes through a non-plain instance while allowing replacing the slot", () => {
+    class Named {
+      name: string;
+
+      constructor(name: string) {
+        this.name = name;
+      }
+    }
+
+    const model = new Named("kept");
+    const nonExtensible = Object.preventExtensions(new Named("locked"));
+    const compiler = snapshotCompiler({ model, nonExtensible, items: [] });
+    const before = compiler.getResult();
+
+    expect(() =>
+      compiler.applyPatch({
+        op: "replace",
+        path: "/state/model/name",
+        value: "mutated",
+      }),
+    ).toThrow(TypeError);
+    expect(() =>
+      compiler.applyPatch({
+        op: "move",
+        from: "/state/model/name",
+        path: "/state/items/1",
+      }),
+    ).toThrow(TypeError);
+    expect(() =>
+      compiler.applyPatch({
+        op: "move",
+        from: "/state/nonExtensible/name",
+        path: "/state/items/1",
+      }),
+    ).toThrow(TypeError);
+
+    expect(model.name).toBe("kept");
+    expect(nonExtensible.name).toBe("locked");
+    expect(before.state.model).toBe(model);
+    expect(before.state.nonExtensible).toBe(nonExtensible);
+    expect(compiler.getResult()).toBe(before);
+
+    const replacement = new Named("next");
+    const after = compiler.applyPatch({
+      op: "replace",
+      path: "/state/model",
+      value: replacement,
+    });
+    expect(after.state.model).toBe(replacement);
+    expect(before.state.model).toBe(model);
+    expect(model.name).toBe("kept");
+  });
+
+  it("allows a move whose destination index becomes valid after array shift", () => {
+    const compiler = snapshotCompiler({
+      items: [
+        { id: 0, children: [] as unknown[] },
+        { id: 1, children: [] as unknown[] },
+        { id: 2, children: ["a", "b"] as unknown[] },
+      ],
+    });
+    const before = compiler.getResult();
+
+    const after = compiler.applyPatch({
+      op: "move",
+      from: "/state/items/0",
+      path: "/state/items/1/children/2",
+    });
+
+    expect(after.state.items).toHaveLength(2);
+    expect((after.state.items as Array<{ id: number; children: unknown[] }>)[1]?.id).toBe(2);
+    expect(
+      (after.state.items as Array<{ id: number; children: unknown[] }>)[1]?.children,
+    ).toEqual(["a", "b", { id: 0, children: [] }]);
+    expect(
+      (before.state.items as Array<{ id: number; children: unknown[] }>)[2]?.children,
+    ).toEqual(["a", "b"]);
+  });
+
+  it("refuses to move out of a frozen object", () => {
+    const compiler = snapshotCompiler({
+      locked: Object.freeze({ name: "a" }),
+    });
+    const before = compiler.getResult();
+
+    expect(() =>
+      compiler.applyPatch({
+        op: "move",
+        from: "/state/locked/name",
+        path: "/state/name",
+      }),
+    ).toThrow(TypeError);
+
+    expect(compiler.getResult()).toBe(before);
+  });
+});
+
+describe("applySpecPatchImmutable", () => {
+  it("returns a new spec and leaves the input spec alone", () => {
+    const spec: Spec = {
+      root: "list",
+      elements: { list: { type: "Stack", props: {} } },
+      state: { items: [] },
+    };
+
+    const next = applySpecPatchImmutable(spec, {
+      op: "add",
+      path: "/state/items/-",
+      value: "first",
+    });
+
+    expect(next).not.toBe(spec);
+    expect(next.state?.items).toEqual(["first"]);
+    expect(spec.state?.items).toEqual([]);
+    expect(next.elements).toBe(spec.elements);
   });
 });
