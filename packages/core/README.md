@@ -340,6 +340,8 @@ Available via `@json-render/core/store-utils`:
 | `createStoreAdapter(config)` | Build a full `StateStore` from a minimal `{ getSnapshot, setSnapshot, subscribe }` config |
 | `immutableSetByPath(root, path, value)` | Immutably set a value at a JSON Pointer path with structural sharing |
 | `flattenToPointers(obj)` | Flatten a nested object into JSON Pointer keyed entries |
+| `createStateObserver(store)` | Subscribe to selected state paths instead of the whole state |
+| `collectStatePaths(value, options)` | List the state paths that props and conditions can read |
 | `StoreAdapterConfig` | Config type for `createStoreAdapter` |
 
 ```typescript
