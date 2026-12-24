@@ -682,7 +682,7 @@ const merged = deepMergeSpec(currentSpec, { elements: { main: { props: { title: 
 
 ### diffToPatches
 
-Generate RFC 6902 JSON Patch operations that transform one object into another. Arrays are compared shallowly and replaced atomically; plain objects recurse.
+Generate RFC 6902 JSON Patch operations that transform one object into another. Arrays are compared by value and replaced atomically; plain objects recurse.
 
 ```typescript
 import { diffToPatches } from '@json-render/core';
