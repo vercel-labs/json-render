@@ -12,6 +12,13 @@ import {
   type DirectiveRegistry,
 } from "./directives";
 import { isPropExpression } from "./props";
+import {
+  createSpecStreamCompiler,
+  createSpecStreamTransform,
+  getComponentPropOrder,
+  type SpecStreamCompiler,
+} from "./spec-stream";
+import type { Spec } from "./types";
 
 /**
  * Schema builder primitives
@@ -115,6 +122,14 @@ export interface Catalog<
   ): SpecValidationResult<InferSpec<TDef, TCatalog>>;
   /** Get the Zod schema for the spec */
   zodSchema(): z.ZodType<InferSpec<TDef, TCatalog>>;
+  /** Create a compiler that turns call-tree text into spec patches */
+  createStreamCompiler(
+    initial?: Partial<InferSpec<TDef, TCatalog>>,
+  ): SpecStreamCompiler<InferSpec<TDef, TCatalog>>;
+  /** Create a Web Streams transform that turns call-tree text into spec patches */
+  createStreamTransform(
+    initial?: Partial<InferSpec<TDef, TCatalog>>,
+  ): TransformStream<string, string>;
   /** Type helper for the spec type */
   readonly _specType: InferSpec<TDef, TCatalog>;
 }
@@ -153,16 +168,17 @@ export interface JsonSchemaOptions {
  * Prompt generation options
  */
 export interface PromptOptions {
-  /** Custom system message intro */
+  /** Custom system message intro. Default: `"You are a UI generator."` */
   system?: string;
   /** Additional rules to append */
   customRules?: string[];
   /**
    * Output mode for the generated prompt.
    *
-   * - `"standalone"` (default): The LLM should output only JSONL patches (no prose).
-   * - `"inline"`: The LLM should respond conversationally first, then output JSONL patches.
-   *   Includes rules about interleaving text with JSONL and not wrapping in code fences.
+   * - `"standalone"` (default): The LLM outputs only component call-tree
+   *   statements and `$` state lines, with no prose.
+   * - `"inline"`: The LLM responds conversationally first, then wraps the call
+   *   tree and `$` state lines in a ```spec code fence.
    *
    * @deprecated `"generate"` — use `"standalone"` instead.
    * @deprecated `"chat"` — use `"inline"` instead.
@@ -509,6 +525,21 @@ function createCatalogFromSchema<TDef extends SchemaDefinition, TCatalog>(
 
     zodSchema(): z.ZodType<InferSpec<TDef, TCatalog>> {
       return zodSchema as z.ZodType<InferSpec<TDef, TCatalog>>;
+    },
+
+    createStreamCompiler(
+      initial?: Partial<InferSpec<TDef, TCatalog>>,
+    ): SpecStreamCompiler<InferSpec<TDef, TCatalog>> {
+      return createSpecStreamCompiler(initial, this);
+    },
+
+    createStreamTransform(
+      initial?: Partial<InferSpec<TDef, TCatalog>>,
+    ): TransformStream<string, string> {
+      return createSpecStreamTransform(
+        this,
+        initial as Partial<Spec> | undefined,
+      );
     },
 
     get _specType(): InferSpec<TDef, TCatalog> {
@@ -925,7 +956,6 @@ function generatePrompt<TDef extends SchemaDefinition, TCatalog>(
   catalog: Catalog<TDef, TCatalog>,
   options: PromptOptions,
 ): string {
-  // Check if schema has a custom prompt template
   if (catalog.schema.promptTemplate) {
     const context: PromptContext<TCatalog> = {
       catalog: catalog.data,
@@ -937,9 +967,8 @@ function generatePrompt<TDef extends SchemaDefinition, TCatalog>(
     return catalog.schema.promptTemplate(context);
   }
 
-  // Default JSONL element-tree format (for @json-render/react and similar)
   const {
-    system = "You are a UI generator that outputs JSON.",
+    system = "You are a UI generator.",
     customRules = [],
     mode: rawMode = "standalone",
   } = options;
@@ -957,45 +986,18 @@ function generatePrompt<TDef extends SchemaDefinition, TCatalog>(
           "standalone")
         : rawMode;
 
-  const lines: string[] = [];
-  lines.push(system);
-  lines.push("");
-
-  // Output format section - explain JSONL streaming patch format
-  if (mode === "inline") {
-    lines.push("OUTPUT FORMAT (text + JSONL, RFC 6902 JSON Patch):");
-    lines.push(
-      "You respond conversationally. When generating UI, first write a brief explanation (1-3 sentences), then output JSONL patch lines wrapped in a ```spec code fence.",
-    );
-    lines.push(
-      "The JSONL lines use RFC 6902 JSON Patch operations to build a UI tree. Always wrap them in a ```spec fence block:",
-    );
-    lines.push("  ```spec");
-    lines.push('  {"op":"add","path":"/root","value":"main"}');
-    lines.push(
-      '  {"op":"add","path":"/elements/main","value":{"type":"Card","props":{"title":"Hello"},"children":[]}}',
-    );
-    lines.push("  ```");
-    lines.push(
-      "If the user's message does not require a UI (e.g. a greeting or clarifying question), respond with text only — no JSONL.",
-    );
-  } else {
-    lines.push("OUTPUT FORMAT (JSONL, RFC 6902 JSON Patch):");
-    lines.push(
-      "Output JSONL (one JSON object per line) using RFC 6902 JSON Patch operations to build a UI tree.",
-    );
-  }
-  lines.push(
-    "Each line is a JSON patch operation (add, remove, replace). Start with /root, then stream /elements and /state patches interleaved so the UI fills in progressively as it streams.",
-  );
-  lines.push("");
-  lines.push("Example output (each line is a separate JSON object):");
-  lines.push("");
-
-  // Build example using actual catalog component names and props to avoid hallucinations
-  const allComponents = (catalog.data as Record<string, unknown>).components as
+  const data = catalog.data as Record<string, unknown>;
+  const components = data.components as
     | Record<string, CatalogComponentDef>
     | undefined;
+  const actions = data.actions as
+    | Record<string, { params?: z.ZodType; description?: string }>
+    | undefined;
+  const functions = data.functions as Record<string, unknown> | undefined;
+  const builtInActions = catalog.schema.builtInActions ?? [];
+  const hasCustomActions = Boolean(actions && catalog.actionNames.length > 0);
+  const hasActions = hasCustomActions || builtInActions.length > 0;
+
   const specDefinition = catalog.schema.definition.spec;
   const specShape =
     specDefinition.kind === "object"
@@ -1011,492 +1013,165 @@ function generatePrompt<TDef extends SchemaDefinition, TCatalog>(
       ? (elementDefinition.inner as Record<string, SchemaType>)
       : undefined;
   const supportsNamedSlots = elementShape?.slots !== undefined;
-  const cn = catalog.componentNames;
-  const comp1 = cn[0] || "Component";
-  const comp2 = cn.length > 1 ? cn[1]! : comp1;
-  const comp1Def = allComponents?.[comp1];
-  const comp2Def = allComponents?.[comp2];
-  const comp1Props = comp1Def ? getExampleProps(comp1Def) : {};
-  const comp2Props = comp2Def ? getExampleProps(comp2Def) : {};
+  const supportsEvents = elementShape?.on !== undefined;
+  const supportsWatch = elementShape?.watch !== undefined;
 
-  // Find a string prop on comp2 to demonstrate $state dynamic bindings
-  const dynamicPropName = comp2Def?.props
-    ? findFirstStringProp(comp2Def.props)
-    : null;
-  const dynamicProps = dynamicPropName
-    ? { ...comp2Props, [dynamicPropName]: { $item: "title" } }
-    : comp2Props;
+  const componentNames = catalog.componentNames;
+  const componentDefs = Object.values(components ?? {});
+  const hasNamedSlots = componentDefs.some((def) =>
+    (def.slots ?? []).some((slot) => slot !== "default"),
+  );
+  const hasEvents = componentDefs.some((def) => (def.events ?? []).length > 0);
+  const hasTuples = componentDefs.some((def) =>
+    def.props ? /\w\[\d+\]/.test(formatZodType(def.props)) : false,
+  );
 
-  const exampleOutput = [
-    JSON.stringify({ op: "add", path: "/root", value: "main" }),
-    JSON.stringify({
-      op: "add",
-      path: "/elements/main",
-      value: {
-        type: comp1,
-        props: comp1Props,
-        children: ["child-1", "list"],
-      },
-    }),
-    JSON.stringify({
-      op: "add",
-      path: "/elements/child-1",
-      value: { type: comp2, props: comp2Props, children: [] },
-    }),
-    JSON.stringify({
-      op: "add",
-      path: "/elements/list",
-      value: {
-        type: comp1,
-        props: comp1Props,
-        repeat: { statePath: "/items", key: "id" },
-        children: ["item"],
-      },
-    }),
-    JSON.stringify({
-      op: "add",
-      path: "/elements/item",
-      value: { type: comp2, props: dynamicProps, children: [] },
-    }),
-    JSON.stringify({ op: "add", path: "/state/items", value: [] }),
-    JSON.stringify({
-      op: "add",
-      path: "/state/items/0",
-      value: { id: "1", title: "First Item" },
-    }),
-    JSON.stringify({
-      op: "add",
-      path: "/state/items/1",
-      value: { id: "2", title: "Second Item" },
-    }),
-  ].join("\n");
+  const calls = formatExampleTree(components);
+  const exampleLines = mode === "inline" ? ["```spec", ...calls, "```"] : calls;
 
-  lines.push(`${exampleOutput}
-
-Note: state patches appear right after the elements that use them, so the UI fills in as it streams. ONLY use component types from the AVAILABLE COMPONENTS list below.`);
-  lines.push("");
-
-  // Initial state section
-  lines.push("INITIAL STATE:");
-  lines.push(
-    "Specs include a /state field to seed the state model. Components with { $bindState } or { $bindItem } read from and write to this state, and $state expressions read from it.",
-  );
-  lines.push(
-    "CRITICAL: You MUST include state patches whenever your UI displays data via $state, $bindState, $bindItem, $item, or $index expressions, or uses repeat to iterate over arrays. Without state, these references resolve to nothing and repeat lists render zero items.",
-  );
-  lines.push(
-    "Output state patches right after the elements that reference them, so the UI fills in progressively as it streams.",
-  );
-  lines.push(
-    "Stream state progressively - output one patch per array item instead of one giant blob:",
-  );
-  lines.push(
-    '  For arrays: {"op":"add","path":"/state/posts/0","value":{"id":"1","title":"First Post",...}} then /state/posts/1, /state/posts/2, etc.',
-  );
-  lines.push(
-    '  For scalars: {"op":"add","path":"/state/newTodoText","value":""}',
-  );
-  lines.push(
-    '  Initialize the array first if needed: {"op":"add","path":"/state/posts","value":[]}',
-  );
-  lines.push(
-    'When content comes from the state model, use { "$state": "/some/path" } dynamic props to display it instead of hardcoding the same value in both state and props. The state model is the single source of truth.',
-  );
-  lines.push(
-    "Include realistic sample data in state. For blogs: 3-4 posts with titles, excerpts, authors, dates. For product lists: 3-5 items with names, prices, descriptions. Never leave arrays empty.",
-  );
-  lines.push("");
-  lines.push("DYNAMIC LISTS (repeat field):");
-  lines.push(
-    'Any element can have a top-level "repeat" field to render its children once per item in a state array: { "repeat": { "statePath": "/arrayPath", "key": "id" } }.',
-  );
-  lines.push(
-    'The element itself renders once (as the container), and its children are expanded once per array item. "statePath" is the state array path. "key" is an optional field name on each item for stable React keys.',
-  );
-  lines.push(
-    'For nested lists, an inner repeat can read an array from the enclosing item with { "statePath": { "$item": "field" } }. This form is valid only inside another repeat. Use an empty field to repeat over the enclosing item itself.',
-  );
-  lines.push(
-    `Example: ${JSON.stringify({ type: comp1, props: comp1Props, repeat: { statePath: "/todos", key: "id" }, children: ["todo-item"] })}`,
-  );
-  lines.push(
-    'Inside children of a repeated element, use { "$item": "field" } to read a field from the current item, and { "$index": true } to get the current array index. For two-way binding to an item field use { "$bindItem": "completed" } on the appropriate prop.',
-  );
-  lines.push(
-    "ALWAYS use the repeat field for lists backed by state arrays. NEVER hardcode individual elements for each array item.",
-  );
-  lines.push(
-    'IMPORTANT: "repeat" is a top-level field on the element (sibling of type/props/children), NOT inside props.',
-  );
-  lines.push("");
-  lines.push("ARRAY STATE ACTIONS:");
-  lines.push(
-    'Use action "pushState" to append items to arrays. Params: { statePath: "/arrayPath", value: { ...item }, clearStatePath: "/inputPath" }.',
-  );
-  lines.push(
-    'Values inside pushState can contain { "$state": "/statePath" } references to read current state (e.g. the text from an input field).',
-  );
-  lines.push(
-    'Use "$id" inside a pushState value to auto-generate a unique ID.',
-  );
-  lines.push(
-    'Example: on: { "press": { "action": "pushState", "params": { "statePath": "/todos", "value": { "id": "$id", "title": { "$state": "/newTodoText" }, "completed": false }, "clearStatePath": "/newTodoText" } } }',
-  );
-  lines.push(
-    'Use action "removeState" to remove items from arrays by index. Params: { statePath: "/arrayPath", index: N }. Inside a repeated element\'s children, use { "$index": true } for the current item index. Action params support the same expressions as props: { "$item": "field" } resolves to the absolute state path, { "$index": true } resolves to the index number, and { "$state": "/path" } reads a value from state.',
-  );
-  lines.push(
-    "For lists where users can add/remove items (todos, carts, etc.), use pushState and removeState instead of hardcoding with setState.",
-  );
-  lines.push("");
-  lines.push(
-    'IMPORTANT: State paths use RFC 6901 JSON Pointer syntax (e.g. "/todos/0/title"). Do NOT use JavaScript-style dot notation (e.g. "/todos.length" is WRONG). To generate unique IDs for new items, use "$id" instead of trying to read array length.',
-  );
-  lines.push("");
-
-  // Components section — reuse the typed reference from example generation
-  const components = allComponents;
+  const lines: string[] = [
+    system,
+    "",
+    "OUTPUT FORMAT (indented call tree):",
+    mode === "inline"
+      ? "Reply conversationally in 1-3 sentences, then wrap indented component lines (and optional `$` state lines at column 0) in a ```spec fence. Reply with text only if no UI is needed."
+      : "Output ONLY indented component lines (and optional `$` state lines at column 0). No markdown, prose, code fences, or `{}` child braces.",
+    "Syntax: `Type(name:value, ...)` — one component per line. Do NOT wrap children in `{` or `}`; indent child components by 2 spaces under their parent. Omit `()` when passing no props (`Type`).",
+    'Write every argument as `name:value`, in any order; always double-quote string values (`"..."`, including hex colors like `"#4488ff"` and enums); skip optional `?` props you do not use and never pass `undefined`.',
+    'Put element options (`$visible`, `$repeat`, `$on`, `$watch`) INSIDE `(...)` as named options, never after `)`; bind state/item props as named prop values (`value:{$bindState:"/p"}`, `checked:{$bindItem:"f"}`), never as bare `$bindState:"/p"`. Child lines are component calls only, never bare expressions. Never use JS ternaries (`a?b:c`); use `{$cond:{$state:"/a"},$then:b,$else:c}`.',
+    "Start with one single root component at column 0 on line 1; indent every other component beneath it (never emit sibling column-0 calls). Pass static read-only data (metrics, tables, charts, fixed lists) directly inline; only use `$` state at column 0 after the tree for interactive inputs, actions, `$visible`, or `$repeat`.",
+    ...(hasTuples
+      ? [
+          "A type written `number[3]` is a fixed 3-item tuple; pass an array such as `[0,1,0]`.",
+        ]
+      : []),
+    ...(supportsNamedSlots && hasNamedSlots
+      ? [
+          "Named slots: put `@slotName` indented under the parent, then indent that slot's children 2 more spaces under `@slotName`.",
+        ]
+      : []),
+    "",
+    "Example:",
+    ...exampleLines,
+    "",
+  ];
 
   if (components) {
-    lines.push(`AVAILABLE COMPONENTS (${catalog.componentNames.length}):`);
-    lines.push("");
-
+    lines.push(`AVAILABLE COMPONENTS (${componentNames.length}):`);
     for (const [name, def] of Object.entries(components)) {
-      const propsStr = def.props ? formatZodType(def.props) : "{}";
-      const slotNames = def.slots ?? [];
-      const namedSlotNames = slotNames.filter((slot) => slot !== "default");
-      const acceptsChildren = slotNames.includes("default");
-      const slotsStr = supportsNamedSlots
-        ? [
-            acceptsChildren ? "accepts children" : "",
-            namedSlotNames.length > 0
-              ? `slots: ${namedSlotNames.join(", ")}`
-              : "",
-          ]
-            .filter(Boolean)
-            .join("; ")
-        : slotNames.length > 0
-          ? "accepts children"
-          : "";
-      const slotsSuffix = slotsStr ? ` [${slotsStr}]` : "";
-      const eventsStr =
-        def.events && def.events.length > 0
-          ? ` [events: ${def.events.join(", ")}]`
-          : "";
-      const descStr = def.description ? ` - ${def.description}` : "";
-      lines.push(`- ${name}: ${propsStr}${descStr}${slotsSuffix}${eventsStr}`);
+      lines.push(
+        `- ${name}${formatPropSignature(def)}${formatComponentNotes(def, supportsNamedSlots)}`,
+      );
     }
     lines.push("");
   }
 
-  // Actions section
-  const actions = (catalog.data as Record<string, unknown>).actions as
-    | Record<string, { params?: z.ZodType; description?: string }>
-    | undefined;
-
-  const builtInActions = catalog.schema.builtInActions ?? [];
-  const hasCustomActions = actions && catalog.actionNames.length > 0;
-  const hasBuiltInActions = builtInActions.length > 0;
-
-  if (hasCustomActions || hasBuiltInActions) {
-    lines.push("AVAILABLE ACTIONS:");
-    lines.push("");
-
-    // Built-in actions (handled by runtime, always available)
-    for (const action of builtInActions) {
-      lines.push(`- ${action.name}: ${action.description} [built-in]`);
-    }
-
-    // Custom actions (declared in catalog, require handlers)
-    if (hasCustomActions) {
-      for (const [name, def] of Object.entries(actions)) {
-        lines.push(`- ${name}${def.description ? `: ${def.description}` : ""}`);
-      }
-    }
-
-    lines.push("");
-  }
-
-  // Events section
-  lines.push("EVENTS (the `on` field):");
-  lines.push(
-    "Elements can have an optional `on` field to bind events to actions. The `on` field is a top-level field on the element (sibling of type/props/children), NOT inside props.",
-  );
-  lines.push(
-    'Each key in `on` is an event name (from the component\'s supported events), and the value is an action binding: `{ "action": "<actionName>", "params": { ... } }`.',
-  );
-  lines.push("");
-  lines.push("Example:");
-  lines.push(
-    `  ${JSON.stringify({ type: comp1, props: comp1Props, on: { press: { action: "setState", params: { statePath: "/saved", value: true } } }, children: [] })}`,
-  );
-  lines.push("");
-  lines.push(
-    'Action params can use dynamic references to read from state: { "$state": "/statePath" }.',
-  );
-  lines.push(
-    "IMPORTANT: Do NOT put action/actionParams inside props. Always use the `on` field for event bindings.",
-  );
-  lines.push("");
-
-  // Visibility conditions
-  lines.push("VISIBILITY CONDITIONS:");
-  lines.push(
-    "Elements can have an optional `visible` field to conditionally show/hide based on state. IMPORTANT: `visible` is a top-level field on the element object (sibling of type/props/children), NOT inside props.",
-  );
-  lines.push(
-    `Correct: ${JSON.stringify({ type: comp1, props: comp1Props, visible: { $state: "/activeTab", eq: "home" }, children: ["..."] })}`,
-  );
-  lines.push(
-    '- `{ "$state": "/path" }` - visible when state at path is truthy',
-  );
-  lines.push(
-    '- `{ "$state": "/path", "not": true }` - visible when state at path is falsy',
-  );
-  lines.push(
-    '- `{ "$state": "/path", "eq": "value" }` - visible when state equals value',
-  );
-  lines.push(
-    '- `{ "$state": "/path", "neq": "value" }` - visible when state does not equal value',
-  );
-  lines.push(
-    '- `{ "$value": <expression>, "eq": ... }` - compares the result of any prop expression, for example `{ "$value": { "$item": "qty" }, "gte": 1 }` or `{ "$value": { "$state": "/total" }, "gt": 0 }`',
-  );
-  lines.push(
-    '- `{ "$item": "<field>", ... }` and `{ "$index": true, ... }` - per-item conditions inside a repeat scope; on a repeat container they filter the list',
-  );
-  lines.push(
-    '- `{ "$state": "/path", "gt": N }` / `gte` / `lt` / `lte` - numeric comparisons',
-  );
-  lines.push(
-    '- Comparison operands after `eq`, `neq`, `gt`, `gte`, `lt`, or `lte` may be prop expressions such as `{ "$item": "qty" }`, `{ "$state": "/limit" }`, `{ "$template": "${qty}" }`, or `{ "$computed": "fn" }`',
-  );
-  lines.push(
-    "- Use ONE operator per condition (eq, neq, gt, gte, lt, lte). Do not combine multiple operators.",
-  );
-  lines.push('- Any condition can add `"not": true` to invert its result');
-  lines.push(
-    "- `[condition, condition]` - all conditions must be true (implicit AND)",
-  );
-  lines.push(
-    '- `{ "$and": [condition, condition] }` - explicit AND (use when nesting inside $or)',
-  );
-  lines.push(
-    '- `{ "$or": [condition, condition] }` - at least one must be true (OR)',
-  );
-  lines.push("- `true` / `false` - always visible/hidden");
-  lines.push("");
-  lines.push(
-    "Use a component with on.press bound to setState to update state and drive visibility.",
-  );
-  lines.push(
-    `Example: A ${comp1} with on: { "press": { "action": "setState", "params": { "statePath": "/activeTab", "value": "home" } } } sets state, then a container with visible: { "$state": "/activeTab", "eq": "home" } shows only when that tab is active.`,
-  );
-  lines.push("");
-  lines.push(
-    'For tab patterns where the first/default tab should be visible when no tab is selected yet, use $or to handle both cases: visible: { "$or": [{ "$state": "/activeTab", "eq": "home" }, { "$state": "/activeTab", "not": true }] }. This ensures the first tab is visible both when explicitly selected AND when /activeTab is not yet set.',
-  );
-  lines.push("");
-
-  // Dynamic prop expressions
-  lines.push("DYNAMIC PROPS:");
-  lines.push(
-    "Any prop value can be a dynamic expression that resolves based on state. Three forms are supported:",
-  );
-  lines.push("");
-  lines.push(
-    '1. Read-only state: `{ "$state": "/statePath" }` - resolves to the value at that state path (one-way read).',
-  );
-  lines.push(
-    '   Example: `"color": { "$state": "/theme/primary" }` reads the color from state.',
-  );
-  lines.push("");
-  lines.push(
-    '2. Two-way binding: `{ "$bindState": "/statePath" }` - resolves to the value at the state path AND enables write-back. Use on form input props (value, checked, pressed, etc.).',
-  );
-  lines.push(
-    '   Example: `"value": { "$bindState": "/form/email" }` binds the input value to /form/email.',
-  );
-  lines.push(
-    '   Inside repeat scopes: `"checked": { "$bindItem": "completed" }` binds to the current item\'s completed field.',
-  );
-  lines.push("");
-  lines.push(
-    '3. Conditional: `{ "$cond": <condition>, "$then": <value>, "$else": <value> }` - evaluates the condition (same syntax as visibility conditions) and picks the matching value.',
-  );
-  lines.push(
-    '   Example: `"color": { "$cond": { "$state": "/activeTab", "eq": "home" }, "$then": "#007AFF", "$else": "#8E8E93" }`',
-  );
-  lines.push("");
-  lines.push(
-    "Use $bindState for form inputs (text fields, checkboxes, selects, sliders, etc.) and $state for read-only data display. Inside repeat scopes, use $bindItem for form inputs bound to the current item. Use dynamic props instead of duplicating elements with opposing visible conditions when only prop values differ.",
-  );
-  lines.push("");
-  lines.push(
-    '4. Template: `{ "$template": "Hello, ${/name}!" }` - interpolates references in the string. Absolute paths like `${/path}` resolve against the state model. Bare names like `${field}` resolve against the current repeat item first, then fall back to the state model at `/<field>`.',
-  );
-  lines.push(
-    '   Example: `"label": { "$template": "Items: ${/cart/count} | Total: ${/cart/total}" }` renders "Items: 3 | Total: 42.00" when /cart/count is 3 and /cart/total is 42.00. Inside a repeat, `{ "$template": "${name} - ${email}" }` reads name and email from each item.',
-  );
-  lines.push("");
-
-  // $computed section — only emit when catalog defines functions
-  const catalogFunctions = (catalog.data as Record<string, unknown>).functions;
-  if (catalogFunctions && Object.keys(catalogFunctions).length > 0) {
+  if (hasActions) {
     lines.push(
-      '5. Computed: `{ "$computed": "<functionName>", "args": { "key": <expression> } }` - calls a registered function with resolved args and returns the result.',
+      "AVAILABLE ACTIONS:",
+      ...builtInActions.map(
+        (action) => `- ${action.name}: ${action.description}`,
+      ),
+      ...Object.entries(actions ?? {}).map(
+        ([name, def]) =>
+          `- ${name}${def.description ? `: ${def.description}` : ""}`,
+      ),
+      "",
     );
-    lines.push(
-      '   Example: `"value": { "$computed": "fullName", "args": { "first": { "$state": "/form/firstName" }, "last": { "$state": "/form/lastName" } } }`',
-    );
-    lines.push("   Available functions:");
-    for (const name of Object.keys(
-      catalogFunctions as Record<string, unknown>,
-    )) {
-      lines.push(`   - ${name}`);
-    }
-    lines.push("");
   }
 
-  // Custom directives section — auto-describe schema + optional description
+  const exprParts = [
+    '`{$state:"/p"}` read',
+    '`{$bindState:"/p"}` two-way input bind',
+    '`{$item:"f"}`/`{$bindItem:"f"}`/`{$index:true}` in repeats',
+    '`{$template:"Hi ${/name}"}` template',
+    '`{$cond:{$state:"/p"},$then:a,$else:b}` conditional value',
+  ];
+  if (functions && Object.keys(functions).length > 0) {
+    exprParts.push(
+      `\`{$computed:"fn",args:{k:v}}\` (${Object.keys(functions).join(", ")})`,
+    );
+  }
+  lines.push("DYNAMIC PROPS & EXPRESSIONS:", exprParts.join("; ") + ".", "");
+
   const directives = options.directives;
   if (directives && directives.length > 0) {
-    lines.push("CUSTOM DYNAMIC VALUES:");
-    lines.push("");
-    for (const d of directives) {
-      const desc = d.description ? ` (${d.description})` : "";
-      lines.push(`- ${d.name}${desc}: ${formatZodType(d.schema)}`);
-    }
-    lines.push("");
+    const sample = directives[0]?.name ?? "$directive";
     lines.push(
-      "Directives compose: any value field can contain another directive or a $state expression, resolved inside-out.",
+      "CUSTOM DYNAMIC VALUES:",
+      ...directives.map((directive) => {
+        const desc = directive.description ? ` (${directive.description})` : "";
+        return `- ${directive.name}${desc}: ${formatZodType(directive.schema)}`;
+      }),
+      `Directives work as props, condition sources (\`{$value:{${sample}: ...}}\`), and comparison operands.`,
+      "",
     );
-    const sampleDirective = directives[0]?.name ?? "$directive";
-    lines.push(
-      `Directives can be condition sources and comparison operands: { "$value": { "${sampleDirective}": ... }, "eq": ... } or { "$state": "/total", "gt": { "${sampleDirective}": ... } }.`,
-    );
-    lines.push("");
   }
 
-  // Validation section — only emit when at least one component has a `checks` prop
-  const hasChecksComponents = allComponents
-    ? Object.entries(allComponents).some(([, def]) => {
-        if (!def.props) return false;
-        const formatted = formatZodType(def.props);
-        return formatted.includes("checks");
-      })
-    : false;
+  lines.push(
+    "VISIBILITY ($visible):",
+    'Put `$visible` inside `(...)`: `Type($visible:{$state:"/tab",eq:"a"})`, then indent its children under it. Supports `{$state:"/p",eq:"v"}` (`eq|neq|gt|gte|lt|lte`, `not:true`), `{$value: expr, ...}` (comparison operands accept expressions), `{$item:"f",...}` (filters repeats), `[a,b]` (AND), `{$and:[...]}`, `{$or:[...]}`, `true|false`. A visible condition object must use exactly one of $state, $item, $index, or $value.',
+    "",
+    "DYNAMIC LISTS ($repeat) & STATE:",
+    'Put `$repeat` on the parent call and bind props as named prop values (`value:{$bindState:"/p"}`, `checked:{$bindItem:"f"}`), then indent the repeated child under it: `Parent($repeat:["/items","id"])` with an indented `Child(label:{$item:"title"}, checked:{$bindItem:"done"})`. Nested repeat: `{statePath:{$item:"sub"},key:"id"}`. Emit `$` state AFTER the tree at column 0 only when needed: `$ = {a:{b:v}}` replaces all state, while `$ /a/b = v` sets one nested path (`state.a.b`) — never write a literal slash key such as `$ = {"/a/b": v}`. Lists: `$ /items = []` then `$ /items/0 = {...}` per item. Paths are JSON Pointers (`/a/0/b`).',
+  );
 
-  if (hasChecksComponents) {
-    lines.push("VALIDATION:");
-    lines.push(
-      "Form components that accept a `checks` prop support client-side validation.",
-    );
-    lines.push(
-      'Each check is an object: { "type": "<name>", "message": "...", "args": { ... } }',
-    );
-    lines.push("");
-    lines.push("Built-in validation types:");
-    lines.push("  - required — value must be non-empty");
-    lines.push("  - email — valid email format");
-    lines.push('  - minLength — minimum string length (args: { "min": N })');
-    lines.push('  - maxLength — maximum string length (args: { "max": N })');
-    lines.push('  - pattern — match a regex (args: { "pattern": "regex" })');
-    lines.push('  - min — minimum numeric value (args: { "min": N })');
-    lines.push('  - max — maximum numeric value (args: { "max": N })');
-    lines.push("  - numeric — value must be a number");
-    lines.push("  - url — valid URL format");
-    lines.push(
-      '  - matches — must equal another field (args: { "other": { "$state": "/path" } })',
-    );
-    lines.push(
-      '  - equalTo — alias for matches (args: { "other": { "$state": "/path" } })',
-    );
-    lines.push(
-      '  - lessThan — value must be less than another field (args: { "other": { "$state": "/path" } })',
-    );
-    lines.push(
-      '  - greaterThan — value must be greater than another field (args: { "other": { "$state": "/path" } })',
-    );
-    lines.push(
-      '  - requiredIf — required only when another field is truthy (args: { "field": { "$state": "/path" } })',
-    );
-    lines.push("");
-    lines.push("Example:");
-    lines.push(
-      '  "checks": [{ "type": "required", "message": "Email is required" }, { "type": "email", "message": "Invalid email" }]',
-    );
-    lines.push("");
-    lines.push(
-      "IMPORTANT: When using checks, the component must also have a { $bindState } or { $bindItem } on its value/checked prop for two-way binding.",
-    );
-    lines.push(
-      "Always include validation checks on form inputs for a good user experience (e.g. required, email, minLength).",
-    );
-    lines.push("");
-  }
-
-  // State watchers section — only emit when actions are available (watchers
-  // trigger actions, so the section is irrelevant without them).
-  if (hasCustomActions || hasBuiltInActions) {
-    lines.push("STATE WATCHERS:");
-    lines.push(
-      "Elements can have an optional `watch` field to react to state changes and trigger actions. The `watch` field is a top-level field on the element (sibling of type/props/children), NOT inside props.",
-    );
-    lines.push(
-      "Maps state paths (JSON Pointers) to action bindings. When the value at a watched path changes, the bound actions fire automatically.",
-    );
-    lines.push("");
-    lines.push(
-      "Example (cascading select — country changes trigger city loading):",
-    );
-    lines.push(
-      `  ${JSON.stringify({ type: "Select", props: { value: { $bindState: "/form/country" }, options: ["US", "Canada", "UK"] }, watch: { "/form/country": { action: "loadCities", params: { country: { $state: "/form/country" } } } }, children: [] })}`,
-    );
-    lines.push("");
-    lines.push(
-      "Use `watch` for cascading dependencies where changing one field should trigger side effects (loading data, resetting dependent fields, computing derived values).",
-    );
-    lines.push(
-      "IMPORTANT: `watch` is a top-level field on the element (sibling of type/props/children), NOT inside props. Watchers only fire when the value changes, not on initial render.",
-    );
-    lines.push("");
-  }
-
-  // Edit modes
-  const editModes = options.editModes;
-  if (editModes && editModes.length > 0) {
-    lines.push(buildEditInstructions({ modes: editModes }, "json"));
-  }
-
-  // Rules
-  lines.push("RULES:");
-  const baseRules =
-    mode === "inline"
+  const listHints = [
+    ...(hasAction(builtInActions, actions, "pushState")
       ? [
-          "When generating UI, wrap all JSONL patches in a ```spec code fence - one JSON object per line inside the fence",
-          "Write a brief conversational response before any JSONL output",
-          'First set root: {"op":"add","path":"/root","value":"<root-key>"}',
-          'Then add each element: {"op":"add","path":"/elements/<key>","value":{...}}',
-          "Output /state patches right after the elements that use them, one per array item for progressive loading. REQUIRED whenever using $state, $bindState, $bindItem, $item, $index, or repeat.",
-          "ONLY use components listed above",
-          "Each element value needs: type, props, children (array of child keys)",
-          "Use unique keys for the element map entries (e.g., 'header', 'metric-1', 'chart-revenue')",
+          '`pushState` appends (`{statePath,value:{id:"$id",...},clearStatePath?}`)',
         ]
-      : [
-          "Output ONLY JSONL patches - one JSON object per line, no markdown, no code fences",
-          'First set root: {"op":"add","path":"/root","value":"<root-key>"}',
-          'Then add each element: {"op":"add","path":"/elements/<key>","value":{...}}',
-          "Output /state patches right after the elements that use them, one per array item for progressive loading. REQUIRED whenever using $state, $bindState, $bindItem, $item, $index, or repeat.",
-          "ONLY use components listed above",
-          "Each element value needs: type, props, children (array of child keys)",
-          "Use unique keys for the element map entries (e.g., 'header', 'metric-1', 'chart-revenue')",
-        ];
-  const schemaRules = catalog.schema.defaultRules ?? [];
-  const allRules = [...baseRules, ...schemaRules, ...customRules];
-  allRules.forEach((rule, i) => {
-    lines.push(`${i + 1}. ${rule}`);
-  });
+      : []),
+    ...(hasAction(builtInActions, actions, "removeState")
+      ? ["`removeState` deletes (`{statePath,index:{$index:true}}`)"]
+      : []),
+  ];
+  if (listHints.length > 0) {
+    lines.push(`Editable lists: ${listHints.join("; ")}.`);
+  }
+  lines.push("");
+
+  if (supportsEvents && (hasEvents || hasActions)) {
+    lines.push(
+      "EVENTS ($on):",
+      'Always wire interactive buttons/controls with `$on` inside `(...)`: `Type(label:"Submit",$on:{press:"submit"})` or `Type(label:"General",$on:{press:{action:"setState",params:{statePath:"/tab",value:"general"}}})`.',
+      "",
+    );
+  }
+
+  if (supportsWatch && hasActions) {
+    lines.push(
+      "STATE WATCHERS ($watch):",
+      '`$watch:{"/a":{action:"fn",params:{...}}}` fires on changes.',
+      "",
+    );
+  }
+
+  const hasChecks = componentDefs.some((def) =>
+    def.props ? formatZodType(def.props).includes("checks") : false,
+  );
+  if (hasChecks) {
+    lines.push(
+      "VALIDATION (checks):",
+      '`checks:[{type:"required",message:"..."}]` (required|email|url|numeric|minLength|maxLength|pattern|min|max|matches|equalTo|lessThan|greaterThan|requiredIf; optional `args`), paired with `$bindState`/`$bindItem`.',
+      "",
+    );
+  }
+
+  if (options.editModes?.length) {
+    lines.push(buildEditInstructions({ modes: options.editModes }, "json"));
+  }
+
+  const baseRules = [
+    mode === "inline"
+      ? "Wrap the indented call tree in a ```spec fence after a short conversational reply; the root starts at column 0"
+      : "Output ONLY indented component lines (and optional `$` state lines at column 0), with no markdown, prose, fences, or `{}` child braces",
+    "Start with the single root component at column 0 on line 1 and indent every child 2 spaces under its parent; pass static data inline and emit `$` state at column 0 after the tree only when interactive or repeated",
+    "ONLY use listed components; write every argument as `name:value` and omit the optional props you do not use",
+    ...(catalog.schema.defaultRules ?? []),
+    ...customRules,
+  ];
+  lines.push("RULES:", ...baseRules.map((rule, i) => `${i + 1}. ${rule}`));
 
   return lines.join("\n");
 }
@@ -1552,12 +1227,13 @@ function generateExamplePropsFromZod(
   const result: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(shape)) {
     const innerTypeName = getZodTypeName(value);
-    // Skip optional props to keep examples concise
     if (
       innerTypeName === "ZodOptional" ||
       innerTypeName === "optional" ||
       innerTypeName === "ZodNullable" ||
-      innerTypeName === "nullable"
+      innerTypeName === "nullable" ||
+      innerTypeName === "ZodDefault" ||
+      innerTypeName === "default"
     ) {
       continue;
     }
@@ -1609,6 +1285,11 @@ function generateExampleValue(schema: z.ZodType): unknown {
     case "ZodArray":
     case "array":
       return [];
+    case "ZodTuple":
+    case "tuple": {
+      const items = Array.isArray(def.items) ? (def.items as z.ZodType[]) : [];
+      return items.map((item) => generateExampleValue(item));
+    }
     case "ZodObject":
     case "object":
       return generateExamplePropsFromZod(schema);
@@ -1624,40 +1305,132 @@ function generateExampleValue(schema: z.ZodType): unknown {
   }
 }
 
-/**
- * Find the name of the first required string prop in a Zod object schema.
- * Used to demonstrate $state dynamic bindings in examples.
- */
-function findFirstStringProp(schema?: z.ZodType): string | null {
-  if (!schema || !schema._def) return null;
+function getZodObjectShape(
+  schema: z.ZodType,
+): Record<string, z.ZodType> | undefined {
+  if (!schema || !schema._def) return undefined;
   const def = schema._def as unknown as Record<string, unknown>;
   const typeName = getZodTypeName(schema);
+  if (typeName !== "ZodObject" && typeName !== "object") return undefined;
+  return typeof def.shape === "function"
+    ? (def.shape as () => Record<string, z.ZodType>)()
+    : (def.shape as Record<string, z.ZodType> | undefined);
+}
 
-  if (typeName !== "ZodObject" && typeName !== "object") return null;
+/**
+ * Format a component's props as a call signature, required props first.
+ */
+function formatPropSignature(def: CatalogComponentDef): string {
+  if (!def.props) return "()";
+  const shape = getZodObjectShape(def.props);
+  if (!shape) return `(${formatZodType(def.props)})`;
+  const order = getComponentPropOrder(def.props);
+  const args = order.ordered.map((name) => {
+    const field = shape[name];
+    const typeText = field ? formatZodType(field) : "unknown";
+    return `${name}${order.required.has(name) ? "" : "?"}: ${typeText}`;
+  });
+  return `(${args.join(", ")})`;
+}
 
-  const shape =
-    typeof def.shape === "function"
-      ? (def.shape as () => Record<string, z.ZodType>)()
-      : (def.shape as Record<string, z.ZodType>);
-  if (!shape) return null;
+/**
+ * Format the description, slot, and event notes that follow a component signature.
+ */
+function formatComponentNotes(
+  def: CatalogComponentDef,
+  supportsNamedSlots: boolean,
+): string {
+  const slots = def.slots ?? [];
+  const namedSlots = slots.filter((slot) => slot !== "default");
+  const acceptsChildren = slots.includes("default");
+  const slotsStr = supportsNamedSlots
+    ? [
+        acceptsChildren ? "accepts children" : "",
+        namedSlots.length > 0 ? `slots: ${namedSlots.join(", ")}` : "",
+      ]
+        .filter(Boolean)
+        .join("; ")
+    : slots.length > 0
+      ? "accepts children"
+      : "";
+  return [
+    def.description ? ` - ${def.description}` : "",
+    slotsStr ? ` [${slotsStr}]` : "",
+    def.events && def.events.length > 0
+      ? ` [events: ${def.events.join(", ")}]`
+      : "",
+  ].join("");
+}
 
-  for (const [key, value] of Object.entries(shape)) {
-    const innerTypeName = getZodTypeName(value);
-    // Skip optional props
-    if (
-      innerTypeName === "ZodOptional" ||
-      innerTypeName === "optional" ||
-      innerTypeName === "ZodNullable" ||
-      innerTypeName === "nullable"
-    ) {
-      continue;
-    }
-    // Unwrap to check the actual type
-    if (innerTypeName === "ZodString" || innerTypeName === "string") {
-      return key;
+/**
+ * Build the example call tree for a catalog using only its declared slot metadata.
+ *
+ * When a catalog declares `slots` on its components, children nest only inside a
+ * component with a `"default"` slot; when a catalog omits `slots` everywhere, any
+ * component accepts children so the first component wraps the next two.
+ */
+function formatExampleTree(
+  components: Record<string, CatalogComponentDef> | undefined,
+): string[] {
+  const entries = Object.entries(components ?? {});
+  if (entries.length === 0) return ["Type"];
+  const hasSlotMeta = entries.some(([, def]) => Array.isArray(def.slots));
+  const acceptsChildren = (def: CatalogComponentDef) =>
+    hasSlotMeta ? (def.slots ?? []).includes("default") : true;
+  const root = entries.find(([, def]) => acceptsChildren(def));
+  if (!root) {
+    const [name, def] = entries[0]!;
+    return [formatExampleCall(name, def)];
+  }
+  const children = entries.filter(([name]) => name !== root[0]).slice(0, 2);
+  if (children.length === 0) {
+    return [formatExampleCall(root[0], root[1])];
+  }
+  return [
+    formatExampleCall(root[0], root[1]),
+    ...children.map(([name, def]) => `  ${formatExampleCall(name, def)}`),
+  ];
+}
+
+/**
+ * Format an example call for a catalog component, filled with example props.
+ */
+function formatExampleCall(
+  name: string,
+  def: CatalogComponentDef | undefined,
+): string {
+  const propArgs = formatExampleArgs(def);
+  return propArgs ? `${name}(${propArgs})` : name;
+}
+
+/**
+ * Format the example named arguments for a component.
+ */
+function formatExampleArgs(def: CatalogComponentDef | undefined): string {
+  if (!def?.props) return "";
+  const values = getExampleProps(def);
+  const { ordered } = getComponentPropOrder(def.props);
+  const parts: string[] = [];
+  for (const name of ordered) {
+    if (name in values) {
+      parts.push(`${name}:${JSON.stringify(values[name])}`);
     }
   }
-  return null;
+  return parts.join(", ");
+}
+
+/**
+ * Check whether an action is available as a built-in or catalog action.
+ */
+function hasAction(
+  builtInActions: BuiltInAction[],
+  actions: Record<string, unknown> | undefined,
+  name: string,
+): boolean {
+  return (
+    builtInActions.some((action) => action.name === name) ||
+    Boolean(actions?.[name])
+  );
 }
 
 // =============================================================================
@@ -1677,8 +1450,8 @@ function getZodTypeName(schema: z.ZodType): string {
 /**
  * Format a Zod type into a human-readable string
  */
-function formatZodType(schema: z.ZodType): string {
-  if (!schema || !schema._def) return "unknown";
+function formatZodType(schema: z.ZodType, depth = 0): string {
+  if (!schema || !schema._def || depth >= 10) return "unknown";
   const def = schema._def as unknown as Record<string, unknown>;
   const typeName = getZodTypeName(schema);
 
@@ -1722,7 +1495,19 @@ function formatZodType(schema: z.ZodType): string {
             ? def.type
             : undefined
       ) as z.ZodType | undefined;
-      return inner ? `Array<${formatZodType(inner)}>` : "Array<unknown>";
+      return inner
+        ? `Array<${formatZodType(inner, depth + 1)}>`
+        : "Array<unknown>";
+    }
+    case "ZodTuple":
+    case "tuple": {
+      const items = Array.isArray(def.items) ? (def.items as z.ZodType[]) : [];
+      if (items.length === 0) return "[]";
+      const formatted = items.map((item) => formatZodType(item, depth + 1));
+      const uniform = formatted.every((type) => type === formatted[0]);
+      return uniform
+        ? `${formatted[0]}[${items.length}]`
+        : `[${formatted.join(", ")}]`;
     }
     case "ZodObject":
     case "object": {
@@ -1740,7 +1525,7 @@ function formatZodType(schema: z.ZodType): string {
             innerTypeName === "ZodNullable" ||
             innerTypeName === "optional" ||
             innerTypeName === "nullable";
-          return `${key}${isOptional ? "?" : ""}: ${formatZodType(value)}`;
+          return `${key}${isOptional ? "?" : ""}: ${formatZodType(value, depth + 1)}`;
         })
         .join(", ");
       return `{ ${props} }`;
@@ -1750,13 +1535,13 @@ function formatZodType(schema: z.ZodType): string {
     case "ZodNullable":
     case "nullable": {
       const inner = (def.innerType as z.ZodType) ?? (def.wrapped as z.ZodType);
-      return inner ? formatZodType(inner) : "unknown";
+      return inner ? formatZodType(inner, depth + 1) : "unknown";
     }
     case "ZodUnion":
     case "union": {
       const options = def.options as z.ZodType[] | undefined;
       return options
-        ? options.map((opt) => formatZodType(opt)).join(" | ")
+        ? options.map((opt) => formatZodType(opt, depth + 1)).join(" | ")
         : "unknown";
     }
     case "ZodRecord":
@@ -1764,14 +1549,16 @@ function formatZodType(schema: z.ZodType): string {
       const keyType = (def.keyType as z.ZodType) ?? undefined;
       const valueType =
         (def.valueType as z.ZodType) ?? (def.element as z.ZodType) ?? undefined;
-      const keyStr = keyType ? formatZodType(keyType) : "string";
-      const valueStr = valueType ? formatZodType(valueType) : "unknown";
+      const keyStr = keyType ? formatZodType(keyType, depth + 1) : "string";
+      const valueStr = valueType
+        ? formatZodType(valueType, depth + 1)
+        : "unknown";
       return `Record<${keyStr}, ${valueStr}>`;
     }
     case "ZodDefault":
     case "default": {
       const inner = (def.innerType as z.ZodType) ?? (def.wrapped as z.ZodType);
-      return inner ? formatZodType(inner) : "unknown";
+      return inner ? formatZodType(inner, depth + 1) : "unknown";
     }
     default:
       return "unknown";
