@@ -25,6 +25,11 @@ import { JsonRenderDevtools } from "@json-render/devtools-solid";
 </JSONUIProvider>;
 ```
 
+While devtools is mounted, the renderer wraps each element in a `display: contents`
+`span` with `data-jr-key` for the DOM picker. Toggling devtools switches the
+wrapper branch (remounting elements cleanly, matching the React, Vue, and Svelte
+renderers) while keeping spec content visible.
+
 - Floating toggle appears bottom-right.
 - Hotkey: `Ctrl`/`Cmd` + `Shift` + `J`.
 - Tree-shakes to `null` in production builds.

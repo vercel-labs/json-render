@@ -138,15 +138,21 @@ final class ExpressionTests: XCTestCase {
         )
     }
 
-    func testTemplateLimitCountsUnicodeScalars() {
-        // A run of combining marks is a single character, so a character count
-        // would let a template repeat it far past the limit.
+    func testTemplateLimitCountsUTF8Bytes() {
+        // A run of combining marks is a single character but two bytes each,
+        // so a character count would let a template repeat it far past the
+        // limit, and a byte count must not cut one mark in half.
         let marks = String(repeating: "\u{0301}", count: 1_000)
         XCTAssertEqual(marks.count, 1)
-        XCTAssertEqual(marks.unicodeScalars.count, 1_000)
+        XCTAssertEqual(marks.utf8.count, 2_000)
 
         let result = interpolatePaths("${/x}${/x}", limit: 100) { _ in marks }
-        XCTAssertEqual(result.unicodeScalars.count, 100)
+        XCTAssertEqual(result.utf8.count, 100)
+        XCTAssertEqual(result.unicodeScalars.count, 50)
+        XCTAssertTrue(
+            result.unicodeScalars.allSatisfy { $0 == "\u{0301}" },
+            "The cut stays on a character boundary"
+        )
     }
 
     func testTemplateExpansionsShareOneBudget() {
@@ -171,6 +177,24 @@ final class ExpressionTests: XCTestCase {
             0,
             "A spent budget produces nothing"
         )
+    }
+
+    func testBudgetSpendsWhenAChargeFillsIt() {
+        let budget = ResolutionBudget(limit: 10)
+        budget.charge(bytes: 6, truncated: false)
+        XCTAssertFalse(budget.isSpent)
+        XCTAssertEqual(budget.remaining, 4)
+
+        budget.charge(bytes: 4, truncated: false)
+        XCTAssertTrue(budget.isSpent, "A charge that uses the rest of the budget spends it")
+        XCTAssertEqual(budget.remaining, 0)
+    }
+
+    func testBudgetSpendsWhenAChargePassesIt() {
+        let budget = ResolutionBudget(limit: 10)
+        budget.charge(bytes: 12, truncated: false)
+        XCTAssertTrue(budget.isSpent, "A charge past the limit spends the budget")
+        XCTAssertEqual(budget.remaining, 0)
     }
 
     func testResolvedContainersCountAgainstTheBudget() {

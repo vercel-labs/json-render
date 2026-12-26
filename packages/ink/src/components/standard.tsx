@@ -7,6 +7,7 @@ import {
   useInput,
 } from "ink";
 import { marked, type Token, type Tokens } from "marked";
+import { linkText } from "./link-text";
 import type { ComponentRenderProps, ComponentRegistry } from "../renderer";
 import { useBoundProp } from "../hooks";
 import { useFocus } from "../contexts/focus";
@@ -508,13 +509,12 @@ function LinkComponent({ element }: ComponentRenderProps) {
     color?: string;
   };
 
-  const url = p.url ?? "";
-  const label = p.label ?? url;
+  const { label, suffix } = linkText(p);
 
   return (
     <Text color={safeColor(p.color) ?? "cyan"} underline>
       {label}
-      {label !== url ? ` (${url})` : ""}
+      {suffix}
     </Text>
   );
 }

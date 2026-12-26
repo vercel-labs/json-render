@@ -129,7 +129,7 @@ final class ActionTests: XCTestCase {
         await dispatcher.dispatch(
             ActionBinding(
                 action: "save",
-                onSuccess: .set(["/saved": .bool(true)])
+                onSuccess: .actionOnSuccessStep(.set(["/saved": .bool(true)]))
             )
         )
         XCTAssertEqual(store.get("/saved"), .bool(true))
@@ -137,10 +137,321 @@ final class ActionTests: XCTestCase {
         await dispatcher.dispatch(
             ActionBinding(
                 action: "save",
-                onSuccess: .navigate("/done")
+                onSuccess: .actionOnSuccessStep(.navigate("/done"))
             )
         )
         XCTAssertEqual(navigated.value, "/done")
+    }
+
+    func testSuccessStepsRunInOrder() async {
+        let order = Box<[String]>([])
+        let loadingCleared = Box<Bool?>(nil)
+        let store = StateStore(["isLoading": .bool(true)])
+        let dispatcher = ActionDispatcher(
+            store: store,
+            handlers: [
+                "save": { _ in },
+                "check": { _ in
+                    loadingCleared.value = store.get("/isLoading") == .bool(false)
+                    order.value.append("action:check")
+                },
+            ],
+            navigate: { path in order.value.append("nav:\(path)") }
+        )
+        dispatcher.deliverToHost = { $0() }
+
+        await dispatcher.dispatch(
+            ActionBinding(
+                action: "save",
+                onSuccess: .array([
+                    .set(["/isLoading": .bool(false)]),
+                    .action(ActionOnSuccessStepAction(action: "check")),
+                    .navigate("/done"),
+                ])
+            )
+        )
+
+        XCTAssertEqual(loadingCleared.value, true, "The set step runs before the next step")
+        XCTAssertEqual(store.get("/isLoading"), .bool(false))
+        XCTAssertEqual(order.value, ["action:check", "nav:/done"])
+    }
+
+    func testChainedStepsStopAtTheChainBudget() async throws {
+        let recorder = WarningRecorder()
+        let (dispatcher, store) = makeDispatcher(
+            handlers: ["save": { _ in }],
+            state: ["list": .array([])]
+        )
+        dispatcher.maxChainSteps = 8
+
+        // A handler list that repeats one push a thousand times would run every
+        // copy from a single dispatch without a budget.
+        let steps = (0..<1000).map { _ in
+            ActionOnSuccessStep.action(
+                ActionOnSuccessStepAction(
+                    action: "pushState",
+                    params: [
+                        "statePath": .value(.string("/list")),
+                        "value": .value(.string("x")),
+                    ]
+                )
+            )
+        }
+
+        await dispatcher.dispatch(
+            ActionBinding(action: "save", onSuccess: .array(steps))
+        )
+
+        XCTAssertEqual(
+            store.get("/list")?.arrayValue?.count,
+            8,
+            "The list stops at the chain budget"
+        )
+        XCTAssertEqual(
+            recorder.messages.filter { $0.contains("Stopped chained steps") }.count,
+            1,
+            "Cutting a handler list short warns once"
+        )
+    }
+
+    func testZeroAndNegativeChainLimitsRunOnlyTheHandler() async throws {
+        for limit in [0, -1] {
+            let recorder = WarningRecorder()
+            let (dispatcher, store) = makeDispatcher(
+                handlers: ["save": { _ in }],
+                state: ["list": .array([])]
+            )
+            dispatcher.maxChainSteps = limit
+
+            let steps = (0..<10).map { _ in
+                ActionOnSuccessStep.action(
+                    ActionOnSuccessStepAction(
+                        action: "pushState",
+                        params: [
+                            "statePath": .value(.string("/list")),
+                            "value": .value(.string("x")),
+                        ]
+                    )
+                )
+            }
+
+            await dispatcher.dispatch(
+                ActionBinding(action: "save", onSuccess: .array(steps))
+            )
+
+            XCTAssertEqual(
+                store.get("/list")?.arrayValue?.count,
+                0,
+                "A limit of \(limit) allows no chained step"
+            )
+            XCTAssertEqual(
+                recorder.messages.filter { $0.contains("Stopped chained steps") }.count,
+                1,
+                "A limit of \(limit) warns once"
+            )
+        }
+    }
+
+    func testChainedErrorStepsStopAtTheChainBudget() async throws {
+        struct Failure: LocalizedError {
+            var errorDescription: String? { "boom" }
+        }
+
+        let recorder = WarningRecorder()
+        let (dispatcher, store) = makeDispatcher(
+            handlers: ["save": { _ in throw Failure() }],
+            state: ["list": .array([])]
+        )
+        dispatcher.maxChainSteps = 4
+
+        let steps = (0..<100).map { _ in
+            ActionOnErrorStep.action(
+                ActionOnErrorStepAction(
+                    action: "pushState",
+                    params: [
+                        "statePath": .value(.string("/list")),
+                        "value": .value(.string("x")),
+                    ]
+                )
+            )
+        }
+
+        await dispatcher.dispatch(
+            ActionBinding(action: "save", onError: .array(steps))
+        )
+
+        XCTAssertEqual(
+            store.get("/list")?.arrayValue?.count,
+            4,
+            "Error steps share the chain budget"
+        )
+        XCTAssertEqual(
+            recorder.messages.filter { $0.contains("Stopped chained steps") }.count,
+            1,
+            "Cutting an error list short warns once"
+        )
+    }
+
+    func testErrorStepsRunInOrder() async {
+        struct Failure: LocalizedError {
+            var errorDescription: String? { "boom" }
+        }
+
+        let order = Box<[String]>([])
+        let store = StateStore([:])
+        let dispatcher = ActionDispatcher(
+            store: store,
+            handlers: [
+                "save": { _ in throw Failure() },
+                "toast": { _ in order.value.append("action:toast") },
+            ]
+        )
+
+        await dispatcher.dispatch(
+            ActionBinding(
+                action: "save",
+                onError: .array([
+                    .set(["/page": .number(1), "/message": .string("$error.message")]),
+                    .action(ActionOnErrorStepAction(action: "toast", params: ["message": .value(.string("Failed"))])),
+                ])
+            )
+        )
+
+        XCTAssertEqual(store.get("/page"), .number(1))
+        XCTAssertEqual(store.get("/message"), .string("boom"))
+        XCTAssertEqual(order.value, ["action:toast"])
+    }
+
+    func testThrowingSuccessStepStopsTheSequenceAndRunsOnError() async {
+        struct Failure: LocalizedError {
+            var errorDescription: String? { "toast failed" }
+        }
+
+        let (dispatcher, store) = makeDispatcher(
+            handlers: [
+                "save": { _ in },
+                "toast": { _ in throw Failure() },
+            ]
+        )
+
+        await dispatcher.dispatch(
+            ActionBinding(
+                action: "save",
+                onSuccess: .array([
+                    .set(["/isLoading": .bool(false)]),
+                    .action(ActionOnSuccessStepAction(action: "toast")),
+                    .set(["/saved": .bool(true)]),
+                ]),
+                onError: .array([
+                    .set(["/error": .string("$error.message")]),
+                ])
+            )
+        )
+
+        XCTAssertEqual(store.get("/isLoading"), .bool(false), "The step before the failure ran")
+        XCTAssertNil(store.get("/saved"), "The step after the failure did not run")
+        XCTAssertEqual(store.get("/error"), .string("toast failed"), "The failure reaches onError")
+    }
+
+    func testChainedSuccessActionResolvesItsParams() async {
+        let received = Box<[String: JSONValue]?>(nil)
+        let (dispatcher, _) = makeDispatcher(
+            handlers: [
+                "save": { _ in },
+                "toast": { params in received.value = params },
+            ],
+            state: ["name": .string("Ada")]
+        )
+
+        await dispatcher.dispatch(
+            ActionBinding(
+                action: "save",
+                onSuccess: .actionOnSuccessStep(
+                    .action(
+                        ActionOnSuccessStepAction(
+                            action: "toast",
+                            params: ["message": .state("/name")]
+                        )
+                    )
+                )
+            )
+        )
+
+        XCTAssertEqual(received.value?["message"], .string("Ada"))
+    }
+
+    func testThrowingErrorStepPropagates() async {
+        struct Failure: Error {}
+
+        let store = StateStore([:])
+        let context = ActionExecutionContext(
+            action: ResolvedAction(
+                action: "save",
+                onError: .array([
+                    .set(["/isLoading": .bool(false)]),
+                    .action(ActionOnErrorStepAction(action: "toast")),
+                ])
+            ),
+            handler: { _ in throw Failure() },
+            setState: { path, value in store.set(path, value) },
+            executeAction: { _ in throw Failure() }
+        )
+
+        do {
+            try await executeAction(context)
+            XCTFail("Expected the error step to propagate")
+        } catch {
+            XCTAssertEqual(store.get("/isLoading"), .bool(false), "Steps before the failure ran")
+        }
+    }
+
+    func testExecuteActionRethrowsWithoutAnErrorHandler() async {
+        struct Failure: LocalizedError {
+            var errorDescription: String? { "unhandled" }
+        }
+
+        let context = ActionExecutionContext(
+            action: ResolvedAction(action: "save"),
+            handler: { _ in throw Failure() },
+            setState: { _, _ in }
+        )
+
+        do {
+            try await executeAction(context)
+            XCTFail("Expected the failure to propagate")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "unhandled")
+        }
+    }
+
+    func testDecodesArrayActionCallbacks() async throws {
+        let spec = try XCTUnwrap(
+            Spec.decodePartial(
+                #"{"root":"b","elements":{"b":{"type":"Button","props":{},"on":{"press":{"action":"save","onSuccess":[{"set":{"/isLoading":false}},{"navigate":"/done"}],"onError":[{"set":{"/error":"$error.message"}},{"action":"report","params":{"event":"failed"}}]}}}}}"#
+            )
+        )
+        let element = try XCTUnwrap(spec.elements["b"], "Element with array action callbacks decodes")
+        let binding = try XCTUnwrap(element.on?["press"]?.bindings.first)
+        XCTAssertEqual(
+            binding.onSuccess,
+            .array([
+                .set(["/isLoading": .bool(false)]),
+                .navigate("/done"),
+            ])
+        )
+        XCTAssertEqual(
+            binding.onError,
+            .array([
+                .set(["/error": .string("$error.message")]),
+                .action(ActionOnErrorStepAction(action: "report", params: ["event": .value(.string("failed"))])),
+            ])
+        )
+
+        let encoded = try JSONEncoder().encode(binding)
+        XCTAssertEqual(try JSONDecoder().decode(ActionBinding.self, from: encoded), binding)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        XCTAssertNotNil(object["onSuccess"] as? [Any], "The steps stay an array through encoding")
+        XCTAssertNotNil(object["onError"] as? [Any], "The steps stay an array through encoding")
     }
 
     func testDecodesActionCallbacks() async throws {
@@ -153,9 +464,11 @@ final class ActionTests: XCTestCase {
         let binding = try XCTUnwrap(element.on?["press"]?.bindings.first)
         XCTAssertEqual(
             binding.onSuccess,
-            .action(ActionOnSuccessAction(action: "track", params: ["event": .value(.string("saved"))]))
+            .actionOnSuccessStep(
+                .action(ActionOnSuccessStepAction(action: "track", params: ["event": .value(.string("saved"))]))
+            )
         )
-        XCTAssertEqual(binding.onError, .action(ActionOnErrorAction(action: "report")))
+        XCTAssertEqual(binding.onError, .actionOnErrorStep(.action(ActionOnErrorStepAction(action: "report"))))
 
         let encoded = try JSONEncoder().encode(binding)
         XCTAssertEqual(try JSONDecoder().decode(ActionBinding.self, from: encoded), binding)
@@ -185,7 +498,7 @@ final class ActionTests: XCTestCase {
         await dispatcher.dispatch(
             ActionBinding(
                 action: "save",
-                onError: .set(["/error": .string("$error.message")])
+                onError: .actionOnErrorStep(.set(["/error": .string("$error.message")]))
             )
         )
         XCTAssertEqual(store.get("/error"), .string("Network down"))
@@ -225,7 +538,7 @@ final class ActionTests: XCTestCase {
         }
 
         await dispatcher.dispatch(
-            ActionBinding(action: "save", onSuccess: .navigate("/done"))
+            ActionBinding(action: "save", onSuccess: .actionOnSuccessStep(.navigate("/done")))
         )
 
         XCTAssertEqual(deliveries.value, 1, "Navigate goes through host delivery")
@@ -491,7 +804,7 @@ final class ActionTests: XCTestCase {
             await dispatcher.dispatch(
                 ActionBinding(
                     action: "noop",
-                    onSuccess: .set(["/list/-": .string(chunk)])
+                    onSuccess: .actionOnSuccessStep(.set(["/list/-": .string(chunk)]))
                 )
             )
         }

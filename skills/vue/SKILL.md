@@ -207,3 +207,11 @@ const Card = ({ props, children }: BaseComponentProps<{ title?: string }>) =>
 | `useUIStream`, `useChatUI` | Streaming composables |
 | `createStateStore` | Create in-memory `StateStore` |
 | `BaseComponentProps` | Catalog-agnostic component props type |
+
+## Server Rendering (`@json-render/vue/server`)
+
+Use `@json-render/vue/server` to render static specs with `vue/server-renderer` without `JSONUIProvider` or reactive providers:
+
+- Exports: `renderSpec(spec, options)`, `ServerRenderer`, and types `ServerComponentProps`, `ServerElementInfo`, `ServerComponent`, `ServerComponents<C>`, `ServerRegistry`, `ServerRenderOptions`, `ServerRendererProps`.
+- Components receive `{ props, element }` and standard Vue slots (`default` for `children` and named slots for element `slots`). `element` is `{ key, type, repeatIndex? }` (`repeatIndex` only on repeated children, keeping the original array index after filtering).
+- Materializes children and slots eagerly, rejects Vue internal slot names (`_`, `_ctx`, `$stable`), throws `StaticEvalError` on fatal results, and throws on element errors unless `onError` is provided.

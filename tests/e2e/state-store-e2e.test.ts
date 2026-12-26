@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { beforeAll, describe, it, expect } from "vitest";
 import { streamText } from "ai";
 import { z } from "zod";
 import {
@@ -165,9 +165,11 @@ describe.skipIf(!HAS_API_KEY)(
   () => {
     let spec: Spec;
 
-    it("generates a valid spec with state bindings from Claude Haiku 4.5", async () => {
+    beforeAll(async () => {
       spec = await generateSpec();
+    }, 60_000);
 
+    it("generates a valid spec with state bindings from Claude Haiku 4.5", () => {
       expect(spec.root).toBeTruthy();
       expect(spec.elements).toBeTruthy();
       expect(Object.keys(spec.elements).length).toBeGreaterThan(0);

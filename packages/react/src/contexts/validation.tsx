@@ -10,6 +10,7 @@ import React, {
   type ReactNode,
 } from "react";
 import {
+  getByPath,
   runValidation,
   type ValidationConfig,
   type ValidationFunction,
@@ -130,7 +131,7 @@ function validationConfigEqual(
 export function ValidationProvider({
   customFunctions = EMPTY_VALIDATION_FUNCTIONS,
   children,
-}: ValidationProviderProps) {
+}: ValidationProviderProps): React.ReactElement {
   const { state, getSnapshot } = useStateStore();
 
   const [fieldStates, setFieldStates] = useState<
@@ -164,16 +165,7 @@ export function ValidationProvider({
       // same synchronous handler (e.g. setValue then validate in onChange).
       // Using React state would return the stale pre-render snapshot.
       const currentState = getSnapshot();
-      const segments = path.split("/").filter(Boolean);
-      let value: unknown = currentState;
-      for (const seg of segments) {
-        if (value != null && typeof value === "object") {
-          value = (value as Record<string, unknown>)[seg];
-        } else {
-          value = undefined;
-          break;
-        }
-      }
+      const value = getByPath(currentState, path);
       const result = runValidation(config, {
         value,
         stateModel: currentState,

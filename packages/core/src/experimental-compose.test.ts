@@ -5,6 +5,7 @@ import {
   defineCatalog,
   defineSchema,
   experimental_composeSpec,
+  type ActionBinding,
   type Experimental_ComposeSpecOptions,
   type Experimental_CompositionCandidate,
   type Experimental_CompositionEvaluator,
@@ -412,6 +413,162 @@ describe("experimental_composeSpec", () => {
       recipes[3]!.element.visible,
     );
   });
+
+  it("accepts action step arrays in onSuccess and onError", async () => {
+    const recipes = structuredClone(candidates);
+    const binding = {
+      action: "inspect",
+      params: { reading: { $state: "/temperature" } },
+      onSuccess: [
+        { action: "inspect", params: { reading: 1 } },
+        { action: "setState", params: { statePath: "/done", value: true } },
+      ],
+      onError: [{ action: "inspect", params: { reading: 2 } }],
+    };
+    recipes[3]!.element.on = { activate: binding };
+    const result = (await collect({ candidates: recipes })).at(-1);
+    expect(result?.spec?.elements.node_2?.on).toEqual({ activate: binding });
+  });
+
+  it("accepts callback step arrays on an initial spec", async () => {
+    const initialSpec = await seed();
+    const element = initialSpec.elements.node_2!;
+    element.on = {
+      activate: {
+        action: "inspect",
+        params: { reading: { $state: "/temperature" } },
+        onSuccess: [{ action: "inspect", params: { reading: 1 } }],
+        onError: [{ action: "inspect", params: { reading: 2 } }],
+      },
+    };
+    const events = await collect({
+      initialSpec,
+      evaluate: scripted([["finish"]]),
+    });
+    expect(events.at(-1)?.spec?.elements.node_2?.on).toEqual(element.on);
+  });
+
+  it("rejects a callback array that names an unknown action", async () => {
+    const recipes = structuredClone(candidates);
+    recipes[3]!.element.on = {
+      activate: {
+        action: "inspect",
+        params: { reading: 1 },
+        onSuccess: [
+          { action: "inspect", params: { reading: 1 } },
+          { action: "deleteAll" },
+        ],
+      },
+    };
+    const evaluate = scripted([]);
+    await expect(collect({ candidates: recipes, evaluate })).rejects.toThrow(
+      "Unknown catalog action: deleteAll",
+    );
+    expect(evaluate).not.toHaveBeenCalled();
+  });
+
+  it("rejects an onError array that names an unknown action", async () => {
+    const recipes = structuredClone(candidates);
+    const candidate = recipes[3]!;
+    candidate.element = {
+      ...candidate.element,
+      on: {
+        activate: {
+          action: "inspect",
+          params: { reading: 1 },
+          onError: [{ action: "missingAction" }],
+        },
+      },
+    };
+    const evaluate = scripted([]);
+    await expect(collect({ candidates: recipes, evaluate })).rejects.toThrow(
+      "Unknown catalog action: missingAction",
+    );
+    expect(evaluate).not.toHaveBeenCalled();
+  });
+
+  it("rejects a callback array step that does not name an action", async () => {
+    const recipes = structuredClone(candidates);
+    const candidate = recipes[3]!;
+    candidate.element = {
+      ...candidate.element,
+      on: {
+        activate: {
+          action: "inspect",
+          params: { reading: 1 },
+          onSuccess: [
+            { action: "inspect", params: { reading: 1 } },
+            { navigate: "/done" },
+          ],
+        },
+      },
+    };
+    const evaluate = scripted([]);
+    await expect(collect({ candidates: recipes, evaluate })).rejects.toThrow(
+      "Composition callbacks must reference catalog actions.",
+    );
+    expect(evaluate).not.toHaveBeenCalled();
+  });
+
+  it.each([null, false, 0, ""])(
+    "rejects a non-step onSuccess value on a candidate: %j",
+    async (value) => {
+      const recipes = structuredClone(candidates);
+      recipes[3]!.element.on = {
+        activate: {
+          action: "inspect",
+          params: { reading: 1 },
+          onSuccess: value,
+        } as unknown as ActionBinding,
+      };
+      const evaluate = scripted([]);
+      await expect(collect({ candidates: recipes, evaluate })).rejects.toThrow(
+        "Composition callbacks must reference catalog actions.",
+      );
+      expect(evaluate).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects a null onError value on a candidate", async () => {
+    const recipes = structuredClone(candidates);
+    recipes[3]!.element.on = {
+      activate: {
+        action: "inspect",
+        params: { reading: 1 },
+        onError: null,
+      } as unknown as ActionBinding,
+    };
+    const evaluate = scripted([]);
+    await expect(collect({ candidates: recipes, evaluate })).rejects.toThrow(
+      "Composition callbacks must reference catalog actions.",
+    );
+    expect(evaluate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["onSuccess", null],
+    ["onSuccess", false],
+    ["onSuccess", 0],
+    ["onSuccess", ""],
+    ["onError", null],
+  ] as const)(
+    "rejects a non-step %s value on an initial spec: %j",
+    async (field, value) => {
+      const initialSpec = await seed();
+      initialSpec.elements.node_2!.on = {
+        activate: {
+          action: "inspect",
+          params: { reading: 1 },
+          [field]: value,
+        } as unknown as ActionBinding,
+      };
+      const evaluate = scripted([]);
+      await expect(collect({ initialSpec, evaluate })).rejects.toThrow(
+        "Composition callbacks must reference catalog actions.",
+      );
+      expect(evaluate).not.toHaveBeenCalled();
+    },
+  );
 
   it("builds a custom catalog's named slots, bindings and actions", async () => {
     const events = await collect();

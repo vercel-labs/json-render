@@ -20,6 +20,12 @@ export const schema = defineSchema(
           repeat: { ...s.any(), ...s.optional() },
         }),
       ),
+      /**
+       * Initial state. `toCard` and `toModal` resolve `$state`, `$item`,
+       * `$index`, and `$template` expressions against it, so validation has to
+       * keep it instead of stripping it.
+       */
+      state: { ...s.record(s.any()), ...s.optional() },
     }),
     catalog: s.object({
       components: s.map({
@@ -37,7 +43,8 @@ export const schema = defineSchema(
       "Pick components by the shape of the data: Fields for a few key numbers, Table for row data, Chart for a trend or a share of a whole, Actions for next steps.",
       'For a Table backed by state, set rows to { "$state": "/path" } where the path holds an array of rows (arrays or objects with one value per header).',
       "Text content uses markdown: **bold**, _italic_, `code` and [label](https://url). Do not use headings inside Text.",
-      "Field elements MUST be children of a Fields element. Button and LinkButton elements MUST be children of an Actions element.",
+      "Field elements MUST be children of a Fields element. Button, LinkButton, Select and RadioSelect elements MUST be children of an Actions element.",
+      "Control ids MUST be unique within one Actions element and at most 255 characters. For one control per item, repeat a Section that holds the Actions and keep a fixed id.",
       "Every series in a bar, line or area Chart has exactly one value per category, in category order.",
       'Every element MUST include a "children" array. Leaf elements use "children": [].',
     ],
@@ -45,3 +52,49 @@ export const schema = defineSchema(
 );
 
 export type ChatSchema = typeof schema;
+
+/**
+ * The schema for @json-render/chat modals
+ *
+ * Modals are form dialogs. The root element is a Modal, its children are
+ * inputs, text and fields, and the submitted values arrive keyed by input id.
+ */
+export const modalSchema = defineSchema(
+  (s) => ({
+    spec: s.object({
+      root: s.string(),
+      elements: s.record(
+        s.object({
+          type: s.ref("catalog.components"),
+          props: s.propsOf("catalog.components"),
+          children: s.array(s.string()),
+          visible: { ...s.any(), ...s.optional() },
+          repeat: { ...s.any(), ...s.optional() },
+        }),
+      ),
+      /** Initial state, resolved by `toModal` the same way as a card. */
+      state: { ...s.record(s.any()), ...s.optional() },
+    }),
+    catalog: s.object({
+      components: s.map({
+        props: s.zod(),
+        slots: s.array(s.string()),
+        description: s.string(),
+        example: s.any(),
+      }),
+    }),
+  }),
+  {
+    defaultRules: [
+      "The root element MUST be a Modal. Its children are TextInput, DateInput, NumberInput, Select, RadioSelect, Text and Fields elements.",
+      "Field elements MUST be children of a Fields element. Inputs and Text are leaves and have no children.",
+      "Input ids MUST be unique across the whole modal and at most 255 characters. The submitted form arrives keyed by id.",
+      "DateInput initialValue uses YYYY-MM-DD. NumberInput holds integers unless decimal is true, and initialValue MUST stay within min and max.",
+      "Select and RadioSelect option values MUST be unique, and initialOption MUST match one of them.",
+      "A modal is static markup. $state, $item, $index, $template, repeat and visible are resolved when the modal is built, so do not use $bindState or $bindItem.",
+      'Every element MUST include a "children" array. Leaf elements use "children": [].',
+    ],
+  },
+);
+
+export type ChatModalSchema = typeof modalSchema;

@@ -35,6 +35,9 @@ export interface StateContextValue {
 }
 
 const StateContext = createContext<StateContextValue | null>(null);
+// Binding writes only need a stable setter. Keeping it in its own context
+// avoids rerendering every bound input whenever the state snapshot changes.
+const StateSetterContext = createContext<StateContextValue["set"] | null>(null);
 
 /**
  * Props for StateProvider
@@ -78,7 +81,7 @@ export function StateProvider({
   initialState = {},
   onStateChange,
   children,
-}: StateProviderProps) {
+}: StateProviderProps): React.ReactElement {
   const internalStoreRef = useRef<StateStore | undefined>(undefined);
   if (!externalStore && !internalStoreRef.current) {
     internalStoreRef.current = createStateStore(initialState);
@@ -180,7 +183,11 @@ export function StateProvider({
   );
 
   return (
-    <StateContext.Provider value={value}>{children}</StateContext.Provider>
+    <StateContext.Provider value={value}>
+      <StateSetterContext.Provider value={set}>
+        {children}
+      </StateSetterContext.Provider>
+    </StateContext.Provider>
   );
 }
 
@@ -201,6 +208,37 @@ export function useStateStore(): StateContextValue {
 export function useStateValue<T>(path: string): T | undefined {
   const { state } = useStateStore();
   return getByPath(state, path) as T | undefined;
+}
+
+/**
+ * Hook for two-way bound props. Returns `[value, setValue]` where:
+ *
+ * - `value` is the already-resolved prop value (passed through from render props)
+ * - `setValue` writes back to the bound state path (no-op if not bound)
+ *
+ * Uses the state setter only, so a component rerenders when its own props
+ * change, not when unrelated state paths change.
+ *
+ * @example
+ * ```tsx
+ * const [value, setValue] = useBoundProp<string>(props.value, bindings?.value);
+ * ```
+ */
+export function useBoundProp<T>(
+  propValue: T | undefined,
+  bindingPath: string | undefined,
+): [T | undefined, (value: T) => void] {
+  const set = useContext(StateSetterContext);
+  if (!set) {
+    throw new Error("useBoundProp must be used within a StateProvider");
+  }
+  const setValue = useCallback(
+    (value: T) => {
+      if (bindingPath) set(bindingPath, value);
+    },
+    [bindingPath, set],
+  );
+  return [propValue, setValue];
 }
 
 /**

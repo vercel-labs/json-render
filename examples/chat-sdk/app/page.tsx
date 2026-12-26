@@ -21,16 +21,26 @@ import {
   Moon,
   Sun,
 } from "lucide-react";
-import { CardSpecError, toCard, toPartialCard } from "@json-render/chat";
-import { cardToSlackBlocks, type SlackBlock } from "@chat-adapter/slack/blocks";
+import {
+  CardSpecError,
+  cardToSpec,
+  toCard,
+  toPartialCard,
+} from "@json-render/chat";
+import {
+  SlackBlockError,
+  cardToSlackBlocks,
+  type SlackBlock,
+} from "@chat-adapter/slack/blocks";
 import { cardToAdaptiveCard } from "@chat-adapter/teams/cards";
 import type { CardElement } from "chat";
 import { slackLimits } from "@/lib/catalog";
 import { SlackPreview } from "@/components/slack-preview";
+import { WebPreview } from "@/components/web-preview";
 
 type Mode = "scratch" | "example";
 type MobileView = "json" | "preview";
-type PreviewTab = "slack" | "teams";
+type PreviewTab = "slack" | "teams" | "web";
 
 interface Rendered {
   card: CardElement | null;
@@ -39,7 +49,9 @@ interface Rendered {
 }
 
 // Streaming specs render best effort. Complete specs are validated against
-// Slack's limits so problems show up before a bot would post them.
+// Slack's limits so problems show up before a bot would post them. A card Slack
+// itself rejects, such as one with too many visibleTo ids, reports the problem
+// and leaves the other previews usable.
 function render(spec: Spec | null, partial: boolean): Rendered {
   if (!spec) return { card: null, blocks: [], issues: [] };
   let card: CardElement | null = null;
@@ -54,7 +66,16 @@ function render(spec: Spec | null, partial: boolean): Rendered {
       card = toPartialCard(spec);
     }
   }
-  return { card, blocks: card ? cardToSlackBlocks(card as never) : [], issues };
+  let blocks: SlackBlock[] = [];
+  if (card) {
+    try {
+      blocks = cardToSlackBlocks(card as never);
+    } catch (e) {
+      if (!(e instanceof SlackBlockError)) throw e;
+      issues = [...issues, e.message];
+    }
+  }
+  return { card, blocks, issues };
 }
 
 interface Selection {
@@ -141,6 +162,12 @@ export default function Page() {
   const adaptiveCard = rendered.card
     ? JSON.stringify(cardToAdaptiveCard(rendered.card as never), null, 2)
     : "";
+  const cardPayload = rendered.card
+    ? JSON.stringify(rendered.card, null, 2)
+    : "";
+  const specPayload = rendered.card
+    ? JSON.stringify(cardToSpec(rendered.card), null, 2)
+    : "";
 
   const handleGenerate = useCallback(async () => {
     if (!prompt.trim()) return;
@@ -165,7 +192,7 @@ export default function Page() {
         if (!reader) throw new Error("No response body");
         const decoder = new TextDecoder();
         const compiler = createSpecStreamCompiler<Spec>(
-          startingSpec ? { ...startingSpec } : {},
+          startingSpec ? structuredClone(startingSpec) : {},
         );
         while (true) {
           const { done, value } = await reader.read();
@@ -370,7 +397,13 @@ export default function Page() {
   // ---------------------------------------------------------------------------
   const previewControls = (
     <>
-      {(["slack", "teams"] as const).map((tab) => (
+      {(
+        [
+          ["slack", "Slack"],
+          ["teams", "Teams"],
+          ["web", "Web"],
+        ] as const
+      ).map(([tab, label]) => (
         <button
           key={tab}
           onClick={() => setPreviewTab(tab)}
@@ -381,7 +414,7 @@ export default function Page() {
               : "text-muted-foreground hover:text-foreground",
           )}
         >
-          {tab}
+          {label}
         </button>
       ))}
       {generating && (
@@ -391,7 +424,13 @@ export default function Page() {
       {previewTab === "slack" && rendered.blocks.length > 0 && (
         <CopyButton text={builderPayload} label="copy for block kit builder" />
       )}
-      {previewTab === "slack" && (
+      {previewTab === "web" && rendered.card && (
+        <>
+          <CopyButton text={cardPayload} label="copy data-card" />
+          <CopyButton text={specPayload} label="copy spec" />
+        </>
+      )}
+      {previewTab !== "teams" && (
         <button
           onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
           className="text-muted-foreground hover:text-foreground transition-colors"
@@ -436,6 +475,8 @@ export default function Page() {
             </div>
           )}
         </div>
+      ) : previewTab === "web" ? (
+        <WebPreview card={rendered.card} theme={theme} />
       ) : (
         <div className="flex-1 overflow-auto">
           <pre className="p-3 text-xs leading-relaxed font-mono text-muted-foreground whitespace-pre">

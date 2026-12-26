@@ -185,8 +185,11 @@ private func buildElement<Render>(
     // than hiding the container, unless the container is already inside a
     // repeat scope.
     let split = element.repeat != nil && scope == nil
-    let containerVisibility = split ? splitRepeatVisibility(element.visible).container : element.visible
-    let itemFilter = split ? splitRepeatVisibility(element.visible).itemFilter : nil
+    let splitVisibility = split
+        ? splitRepeatVisibility(element.visible, directives: registry.directives)
+        : (container: element.visible, itemFilter: nil as VisibilityCondition?)
+    let containerVisibility = splitVisibility.container
+    let itemFilter = splitVisibility.itemFilter
 
     var baseContext = PropResolutionContext(
         stateModel: state,
@@ -200,9 +203,11 @@ private func buildElement<Render>(
     // so repeated props cannot each take the whole limit.
     baseContext.expansionBudget = budget.resolutionBudget
 
-    guard evaluateVisibility(containerVisibility, baseContext.visibility) else {
-        return nil
-    }
+    let containerVisible = evaluateVisibility(containerVisibility, baseContext.visibility)
+    // A condition's `$value` or comparison operand can expand templates, so
+    // the build stops when that spending exhausts the shared budget.
+    guard budget.resolutionFits() else { return nil }
+    guard containerVisible else { return nil }
 
     guard registry.canRender(element.type) else {
         JSONRenderLog.warn("No renderer for component type: \(element.type)")
@@ -392,16 +397,24 @@ private func buildRepeatChildren<Render>(
     var rendered: [RenderedElement<Render>] = []
     for (index, item) in items.enumerated() {
         guard !budget.isExhausted else { break }
+        let basePath = resolveRepeatItemStatePath(statePath, index: index)
         if let itemFilter {
-            let filterContext = VisibilityContext(
+            var filterContext = VisibilityContext(
                 stateModel: state,
                 repeatItem: item,
-                repeatIndex: index
+                repeatIndex: index,
+                repeatBasePath: basePath,
+                functions: registry.functions,
+                directives: registry.directives
             )
-            guard evaluateVisibility(itemFilter, filterContext) else { continue }
+            // A filter expression draws from the same cumulative budget as the
+            // rest of the build.
+            filterContext.expansionBudget = budget.resolutionBudget
+            let itemVisible = evaluateVisibility(itemFilter, filterContext)
+            guard budget.resolutionFits() else { break }
+            guard itemVisible else { continue }
         }
 
-        let basePath = resolveRepeatItemStatePath(statePath, index: index)
         let itemScope = RepeatScope(
             item: item,
             index: index,
@@ -882,11 +895,32 @@ public final class WatchTracker: @unchecked Sendable {
         for list in item.record.bindings {
             for binding in list.bindings {
                 guard beginDispatch(item) else { return true }
-                await dispatch(item, binding)
+                await dispatch(
+                    item,
+                    binding,
+                    chainSteps: chainBudget(for: item, action: binding.action)
+                )
                 endDispatch(item)
             }
         }
         return false
+    }
+
+    /// The step budget of one watch binding.
+    ///
+    /// Its chained `onSuccess` and `onError` steps run inside the binding's
+    /// dispatch, so they honor both the dispatcher's `maxChainSteps` and the
+    /// cascade budget the tracker shares across the chain.
+    private func chainBudget(
+        for item: PendingRecord,
+        action: String
+    ) -> ActionChainBudget {
+        item.dispatcher.makeChainBudget(
+            for: action,
+            takeFromOwner: { [weak self] in
+                self?.takeCascadeDispatch() ?? false
+            }
+        )
     }
 
     /// Runs a synchronous critical section.
@@ -896,30 +930,66 @@ public final class WatchTracker: @unchecked Sendable {
         return body()
     }
 
+    /// One take from the cascade budget: whether the chain may run another
+    /// dispatch, and whether the cut still has to be reported.
+    private struct CascadeTake {
+        let allowed: Bool
+        let shouldWarn: Bool
+    }
+
     /// Takes one dispatch from the budget shared by the current chain of state
-    /// changes, and warns once when the chain has spent it.
+    /// changes. A chain that spends the budget is reported once, after the lock
+    /// is released.
     private func beginDispatch(_ item: PendingRecord) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        if activeDispatches == 0, lastOwnWriteVersion != item.store.version {
-            // The change that led here did not come from an action this
-            // tracker dispatched, so it starts a new chain and a full budget.
-            remainingCascadeDispatches = maxCascadeDispatches
-            warnedAboutCascade = false
-            lastOwnWriteVersion = item.store.version
-        }
-        guard remainingCascadeDispatches > 0 else {
-            if !warnedAboutCascade {
-                warnedAboutCascade = true
-                JSONRenderLog.warn(
-                    "Stopped watch actions after \(maxCascadeDispatches) in one chain of state changes; the watched state keeps changing."
-                )
+        let take = withLock { () -> CascadeTake in
+            if activeDispatches == 0, lastOwnWriteVersion != item.store.version {
+                // The change that led here did not come from an action this
+                // tracker dispatched, so it starts a new chain and a full
+                // budget.
+                remainingCascadeDispatches = maxCascadeDispatches
+                warnedAboutCascade = false
+                lastOwnWriteVersion = item.store.version
             }
-            return false
+            let take = takeCascadeDispatchLocked()
+            if take.allowed {
+                activeDispatches += 1
+            }
+            return take
+        }
+        if take.shouldWarn {
+            warnCascadeExhausted()
+        }
+        return take.allowed
+    }
+
+    /// Takes one dispatch from the remaining cascade budget. The caller holds
+    /// the lock, and reports through `warnCascadeExhausted()` after releasing
+    /// it, so a logger that reads the tracker cannot deadlock.
+    private func takeCascadeDispatchLocked() -> CascadeTake {
+        guard remainingCascadeDispatches > 0 else {
+            let shouldWarn = !warnedAboutCascade
+            warnedAboutCascade = true
+            return CascadeTake(allowed: false, shouldWarn: shouldWarn)
         }
         remainingCascadeDispatches -= 1
-        activeDispatches += 1
-        return true
+        return CascadeTake(allowed: true, shouldWarn: false)
+    }
+
+    /// Takes one dispatch from the cascade budget for a chained step, and warns
+    /// after releasing the lock.
+    private func takeCascadeDispatch() -> Bool {
+        let take = withLock { takeCascadeDispatchLocked() }
+        if take.shouldWarn {
+            warnCascadeExhausted()
+        }
+        return take.allowed
+    }
+
+    /// Warns that one chain of state changes spent the cascade budget.
+    private func warnCascadeExhausted() {
+        JSONRenderLog.warn(
+            "Stopped watch actions after \(maxCascadeDispatches) in one chain of state changes; the watched state keeps changing."
+        )
     }
 
     /// Finishes one dispatch and records the store version it left behind.
@@ -935,7 +1005,11 @@ public final class WatchTracker: @unchecked Sendable {
     /// The context is built per binding, so a later binding reads the value an
     /// earlier one wrote, the way an event's bindings and React's watch effects
     /// do.
-    private func dispatch(_ item: PendingRecord, _ binding: ActionBinding) async {
+    private func dispatch(
+        _ item: PendingRecord,
+        _ binding: ActionBinding,
+        chainSteps: ActionChainBudget
+    ) async {
         var context = PropResolutionContext(
             stateModel: item.store.snapshot,
             repeatItem: item.record.scope?.item,
@@ -961,7 +1035,8 @@ public final class WatchTracker: @unchecked Sendable {
         }
         await item.dispatcher.dispatch(
             binding,
-            resolvedParams: binding.params == nil ? nil : resolved
+            resolvedParams: binding.params == nil ? nil : resolved,
+            chainSteps: chainSteps
         )
     }
 }

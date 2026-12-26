@@ -11,4 +11,6 @@ export const slackLimits = {
   charts: 2,
   chartLabel: 20,
   chartTitle: 50,
+  selectOptions: 100,
+  radioOptions: 10,
 };

@@ -6,6 +6,8 @@ import React, {
   useMemo,
 } from "react";
 import type {
+  ComputedFunction,
+  DirectiveDefinition,
   UIElement,
   Spec,
   ActionBinding,
@@ -34,6 +36,10 @@ import { ActionProvider } from "./contexts/actions";
 import { ValidationProvider } from "./contexts/validation";
 import { standardComponents } from "./components/standard";
 import { RepeatScopeProvider, useRepeatScope } from "./contexts/repeat-scope";
+import {
+  filterRepeatEntries,
+  splitContainerRepeatVisibility,
+} from "./repeat-visibility";
 
 // =============================================================================
 // Types
@@ -140,10 +146,16 @@ const ElementRenderer = React.memo(function ElementRenderer({
     [ctx, repeatScope],
   );
 
+  const repeatVisibility = splitContainerRepeatVisibility(
+    element,
+    repeatScope !== null,
+    ctx.directives,
+  );
+
   const isVisible =
-    element.visible === undefined
+    repeatVisibility.container === undefined
       ? true
-      : evaluateVisibility(element.visible, fullCtx);
+      : evaluateVisibility(repeatVisibility.container, fullCtx);
 
   const onBindings = element.on;
   const emit = useCallback(
@@ -201,6 +213,7 @@ const ElementRenderer = React.memo(function ElementRenderer({
       registry={registry}
       loading={loading}
       fallback={fallback}
+      itemFilter={repeatVisibility.itemFilter}
     />
   ) : (
     resolvedElement.children?.map((childKey) => {
@@ -250,14 +263,17 @@ function RepeatChildren({
   registry,
   loading,
   fallback,
+  itemFilter,
 }: {
   element: UIElement;
   spec: Spec;
   registry: ComponentRegistry;
   loading?: boolean;
   fallback?: ComponentRenderer;
+  itemFilter?: UIElement["visible"];
 }) {
   const { state } = useStateStore();
+  const { ctx } = useVisibility();
   const parentScope = useRepeatScope();
   const repeat = element.repeat!;
   const statePath = resolveRepeatStatePath(
@@ -272,10 +288,11 @@ function RepeatChildren({
   }
 
   const items = (getByPath(state, statePath) as unknown[] | undefined) ?? [];
+  const entries = filterRepeatEntries(items, statePath, itemFilter, ctx);
 
   return (
     <>
-      {items.map((itemValue, index) => {
+      {entries.map(({ item: itemValue, index }) => {
         const key =
           repeat.key && typeof itemValue === "object" && itemValue !== null
             ? String(
@@ -375,6 +392,10 @@ export interface JSONUIProviderProps {
     (value: unknown, args?: Record<string, unknown>) => boolean
   >;
   onStateChange?: (changes: Array<{ path: string; value: unknown }>) => void;
+  /** Named functions for `$computed` expressions. */
+  functions?: Record<string, ComputedFunction>;
+  /** Custom directives for user-defined `$`-prefixed values. */
+  directives?: DirectiveDefinition[];
   children: ReactNode;
 }
 
@@ -385,6 +406,8 @@ export function JSONUIProvider({
   navigate,
   validationFunctions,
   onStateChange,
+  functions,
+  directives,
   children,
 }: JSONUIProviderProps) {
   return (
@@ -393,7 +416,7 @@ export function JSONUIProvider({
       initialState={initialState}
       onStateChange={onStateChange}
     >
-      <VisibilityProvider>
+      <VisibilityProvider functions={functions} directives={directives}>
         <ActionProvider handlers={handlers} navigate={navigate}>
           <ValidationProvider customFunctions={validationFunctions}>
             {children}
@@ -460,6 +483,10 @@ export interface CreateRendererProps {
   state?: Record<string, unknown>;
   onAction?: (actionName: string, params?: Record<string, unknown>) => void;
   onStateChange?: (changes: Array<{ path: string; value: unknown }>) => void;
+  /** Named functions for `$computed` expressions. */
+  functions?: Record<string, ComputedFunction>;
+  /** Custom directives for user-defined `$`-prefixed values. */
+  directives?: DirectiveDefinition[];
   loading?: boolean;
   fallback?: ComponentRenderer;
 }
@@ -492,6 +519,8 @@ export function createRenderer<
     state,
     onAction,
     onStateChange,
+    functions,
+    directives,
     loading,
     fallback,
   }: CreateRendererProps) {
@@ -517,7 +546,7 @@ export function createRenderer<
         initialState={state}
         onStateChange={onStateChange}
       >
-        <VisibilityProvider>
+        <VisibilityProvider functions={functions} directives={directives}>
           <ActionProvider handlers={actionHandlers}>
             <ValidationProvider>
               <Renderer

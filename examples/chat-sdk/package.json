@@ -28,9 +28,9 @@
     "@upstash/redis": "^1.37.0",
     "zod": "4.3.6",
     "@json-render/chat": "workspace:*",
-    "@chat-adapter/slack": "^4.43.0",
-    "@chat-adapter/teams": "^4.43.0",
-    "chat": "^4.43.0"
+    "@chat-adapter/slack": "^4.48.0",
+    "@chat-adapter/teams": "^4.48.0",
+    "chat": "^4.48.0"
   },
   "devDependencies": {
     "@internal/typescript-config": "workspace:*",

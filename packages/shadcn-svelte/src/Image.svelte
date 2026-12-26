@@ -1,15 +1,18 @@
 <script lang="ts">
+  import { sanitizeUrl } from "@json-render/core";
   import type { BaseComponentProps } from "@json-render/svelte";
   import type { ShadcnProps } from "./catalog.js";
 
   interface Props extends BaseComponentProps<ShadcnProps<"Image">> {}
 
   let { props }: Props = $props();
+
+  const src = $derived(sanitizeUrl(props.src));
 </script>
 
-{#if props.src}
+{#if src}
   <img
-    src={props.src}
+    src={src}
     alt={props.alt}
     width={props.width ?? undefined}
     height={props.height ?? undefined}

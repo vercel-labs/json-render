@@ -1,6 +1,6 @@
 {
   "name": "@json-render/chat",
-  "version": "0.23.1",
+  "version": "0.24.0",
   "license": "Apache-2.0",
   "description": "Chat SDK renderer for @json-render/core. JSON becomes native cards on Slack, Teams, Discord, Google Chat and more.",
   "keywords": [
@@ -32,9 +32,24 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.mjs",
-      "require": "./dist/index.js"
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    },
+    "./mcp": {
+      "import": {
+        "types": "./dist/mcp.d.mts",
+        "default": "./dist/mcp.mjs"
+      },
+      "require": {
+        "types": "./dist/mcp.d.ts",
+        "default": "./dist/mcp.js"
+      }
     }
   },
   "files": [
@@ -54,10 +69,11 @@
     "zod": "^4.0.0"
   },
   "devDependencies": {
-    "@chat-adapter/slack": "^4.43.0",
-    "@chat-adapter/teams": "^4.43.0",
+    "@chat-adapter/slack": "^4.48.0",
+    "@chat-adapter/teams": "^4.48.0",
+    "@chat-adapter/web": "^4.48.0",
     "@internal/typescript-config": "workspace:*",
-    "chat": "^4.43.0",
+    "chat": "^4.48.0",
     "tsup": "^8.0.2",
     "typescript": "^5.4.5",
     "zod": "^4.0.0"
