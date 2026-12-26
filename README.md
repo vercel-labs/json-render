@@ -59,6 +59,8 @@ Each renderer turns a spec constrained to a catalog into output for one platform
 | `@json-render/mcp` | MCP Apps integration for Claude, ChatGPT, Cursor, and VS Code |
 | `@json-render/yaml` | YAML wire format with a streaming parser, edit modes, and an AI SDK transform |
 
+For iOS and macOS, use the [Swift package](swift/JSONRender/README.md) to render json-render specs as native SwiftUI views. Apply the [Liquid Glass appearance](swift/JSONRender/README.md#liquid-glass-appearance) to a native catalog view or its parent.
+
 ## Build a UI
 
 Define a catalog of the components AI can use (`catalog.ts`):
