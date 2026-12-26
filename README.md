@@ -1,5 +1,7 @@
 # json-render
 
+[![Metatext security grade](https://metatext.io/api/badge/repo/vercel-labs/json-render.svg)](https://metatext.io/tools/skills/vercel-labs-json-render-core)
+
 <p>
   <a href="https://vercel.com/labs#labs-products"><img alt="Vercel Labs Product" src="https://img.shields.io/badge/LABS-PRODUCT-0a0a0a.svg?style=for-the-badge&amp;logo=Vercel&amp;labelColor=000000" height="28"></a>
   <a href="https://www.npmjs.com/package/@json-render/core"><img alt="npm version: @json-render/core" src="https://img.shields.io/npm/v/%40json-render%2Fcore.svg?style=for-the-badge&amp;labelColor=000000" height="28"></a>
