@@ -64,6 +64,7 @@ export const isoDate = z
 const OPTION_VALUE_MAX = 150;
 const BUTTON_VALUE_MAX = 2000;
 const CALLBACK_ID_MAX = 255;
+const FEEDBACK_ID_MAX = 255 - ":positive".length;
 
 // Chat SDK adapters treat a null option description as present, so drop it
 // instead of passing it through. Slack truncates option values past 150
@@ -209,6 +210,65 @@ export const standardComponentDefinitions = {
     slots: ["default"],
     description: "Groups related elements.",
     example: {},
+  },
+  Columns: {
+    props: z.object({}),
+    slots: ["default"],
+    description:
+      "Related Section or Card children arranged as columns when the adapter supports layout hints; otherwise stacked in order.",
+    example: {},
+  },
+  Carousel: {
+    props: z.object({}),
+    slots: ["default"],
+    description:
+      "Section or Card items presented as a carousel when supported; otherwise stacked with their content and controls.",
+    example: {},
+  },
+  TaskList: {
+    props: z.object({ title: z.string().nullish() }),
+    slots: ["default"],
+    description:
+      "A snapshot of related Task children, optionally headed by a title. Not a live Chat SDK Plan.",
+    example: { title: "Deploy" },
+  },
+  Task: {
+    props: z.object({
+      title: z.string().min(1),
+      status: z.enum(["pending", "in_progress", "complete", "error"]),
+      details: z.string().nullish(),
+      output: z.string().nullish(),
+    }),
+    slots: [],
+    description:
+      "Task title, status, optional details and output, rendered as portable text. Use inside TaskList.",
+    example: { title: "Build", status: "complete", output: "Build passed" },
+  },
+  Feedback: {
+    props: z.object({
+      // The button ids add ":positive" and ":negative", so leave room for the
+      // suffix within the 255 characters Slack allows in an action_id.
+      id: z
+        .string()
+        .min(1)
+        .max(
+          FEEDBACK_ID_MAX,
+          `feedback id allows at most ${FEEDBACK_ID_MAX} characters`,
+        ),
+      label: z.string().nullish(),
+      positiveLabel: z.string().min(1).nullish(),
+      negativeLabel: z.string().min(1).nullish(),
+    }),
+    slots: [],
+    description:
+      "Two ordinary action buttons using id:positive and id:negative action IDs, with positive and negative values. Supports the adapter's normal button behavior.",
+    example: { id: "answer-feedback", label: "Was this helpful?" },
+  },
+  Link: {
+    props: z.object({ label: z.string().min(1), url: navUrl }),
+    slots: [],
+    description: "An inline link rendered in each platform's text format.",
+    example: { label: "Build log", url: "https://example.com/build" },
   },
   Text: {
     props: z.object({

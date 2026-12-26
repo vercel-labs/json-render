@@ -191,9 +191,9 @@
       "title": "@json-render/chat",
       "metadataTitle": "@json-render/chat API | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\"\nexport const metadata = pageMetadata(\"docs/api/chat\")\n\n# @json-render/chat\n",
-      "sourceSha256": "0ef3cfbf785b357ebd8373fc945a87b29f6513087d93a8360cc38b6effa39e3d",
-      "bodySha256": "8defa79d965e3da2fedb40800dc6fa0ebd1e829ebc676c5b00e5c24b120fb6d1",
-      "markdownSha256": "267dd8831d7515ec733e3abc9b7276f30fe8587c581384a9a01395d491d46081",
+      "sourceSha256": "5f96a25bef2b2cf377935799475a8be369e7d245187b52b26a84ea9a8313159d",
+      "bodySha256": "12f993fe2d2c868b23bc0663fa3ed33cccec0e00de422db6c96b6bc6bc2ec04b",
+      "markdownSha256": "0012c2ce6d057bb22fc3424f2e5654820a87a6f79432dd1376464433647a9a05",
       "headings": [
         {
           "title": "Install",
@@ -214,6 +214,10 @@
         {
           "title": "toCard",
           "id": "tocard"
+        },
+        {
+          "title": "Portable composition",
+          "id": "portable-composition"
         },
         {
           "title": "cardToSpec",

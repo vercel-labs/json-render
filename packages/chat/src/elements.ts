@@ -10,6 +10,7 @@ import type {
   FieldsElement,
   ImageElement,
   LinkButtonElement,
+  LinkElement,
   ModalElement,
   NumberInputElement,
   RadioSelectElement,
@@ -50,9 +51,21 @@ export const image = (url: string, alt?: string): ImageElement => ({
 
 export const divider = (): DividerElement => ({ type: "divider" });
 
-export const section = (children: CardChild[]): SectionElement => ({
+// Older Chat SDK adapters ignore layout hints and keep the section's content.
+export type SectionLayout = "stack" | "columns" | "carousel";
+export const section = (
+  children: CardChild[],
+  layout?: SectionLayout,
+): SectionElement & { layout?: SectionLayout } => ({
   type: "section",
   children,
+  ...(layout ? { layout } : {}),
+});
+
+export const link = (label: string, url: string): LinkElement => ({
+  type: "link",
+  label,
+  url,
 });
 
 export const field = (label: string, value: string): FieldElement => ({

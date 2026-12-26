@@ -135,8 +135,8 @@ const escapeLinkTarget = (value: string) =>
   );
 
 /**
- * A link has no element of its own in the card catalog, so it becomes a
- * markdown link. An unsafe URL keeps the label as literal text.
+ * A link becomes a markdown link inside a Text element. An unsafe URL keeps the
+ * label as literal text.
  */
 function linkText(link: LinkElement) {
   const label = escapeMarkdown(asText(link.label));

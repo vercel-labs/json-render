@@ -224,13 +224,23 @@ Form schema validation, including submission validation, allows at most 100 prop
 
 ## State, repeat, and visibility
 
-`$state`, `$item`, `$index`, and `$template` resolve against `spec.state`. `visible` conditions drop elements. `repeat` renders an element's children once per item. A repeated `Table` expands its rows as a template, and object rows map to headers by key name. `$bindState` and `$bindItem` have no effect because posted messages have no inputs. Expansion stops at `maxElements` (default 1000 elements and table rows), and a separate work budget bounds child-reference validation and traversal, including duplicate, missing, and hidden references. `toCard` throws `CardSpecError` and `toModal` throws `ModalSpecError` past either budget, even when the spec has few unique elements.
+`$state`, `$item`, `$index`, and `$template` resolve against `spec.state`. `visible` conditions drop elements. `repeat` renders an element's children once per item. A repeated `Table` expands its rows as a template, and object rows map to headers by key name. Selections report events to the bot; `$bindState` and `$bindItem` do not create local form state. Expansion stops at `maxElements` (default 1000 elements and table rows), and a separate work budget bounds child-reference validation and traversal, including duplicate, missing, and hidden references. `toCard` throws `CardSpecError` and `toModal` throws `ModalSpecError` past either budget, even when the spec has few unique elements.
 
 ## Validation and limits
 
 `toCard` throws `CardSpecError` with an `issues` array (one entry per problem). Send the issues back to the model to repair the spec. When `streamCard` throws `CardSpecError` after it posted the card, `postedMessage` is the message showing the partial card; edit it rather than posting a second one. Other errors propagate unchanged. Pass `limits` to reject specs that a platform would degrade, for example `{ tables: 1, charts: 2 }` for Slack. Available limits: `tables`, `charts`, `fields`, `tableRows`, `tableColumns`, `chartTitle`, `chartLabel`, `chartSeries`, `chartPoints`, `selectOptions`, `radioOptions`.
 
 `toModal` throws `ModalSpecError` the same way. `ModalLimits` covers `title`, `submitLabel`, `closeLabel`, `privateMetadata`, `inputs` (text, date and number), `fields`, `blocks` (top-level blocks, e.g. Slack's 100), `selectOptions` and `radioOptions`.
+
+## Portable composition
+
+`Columns` and `Carousel` hold `Section` or nested `Card` items and emit section layout hints. Older or unsupported adapters render the same items vertically. Native layouts depend on adapter support and valid platform-specific content; do not promise identical presentation across platforms.
+
+For `Select` and `RadioSelect`, use the adapter's normal action/submission handlers, including Teams' card submission flow. Control availability and fallback behavior depend on the adapter and its configuration.
+
+`TaskList` contains `Task` elements. A task has `title`, `status` (`pending`, `in_progress`, `complete`, `error`), and optional `details` and `output`; it renders a text snapshot, not a live SDK Plan. `Feedback` has `id`, optional `label`, `positiveLabel`, and `negativeLabel`; its buttons use `<id>:positive` and `<id>:negative` action IDs and corresponding values. `Link` takes `label` and `url`.
+
+All of these use `toCard`/`streamCard` and the shared catalog. Nested Card images are retained. Empty layouts and untitled empty task lists are pruned. Do not send native Slack payloads to these portable APIs.
 
 ## Runtime
 

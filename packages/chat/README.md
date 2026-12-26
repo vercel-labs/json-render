@@ -37,13 +37,37 @@ chat.onNewMention(async (thread, message) => {
 
 ## Components
 
-`Card` is the root. Inside it you can use `Section`, `Text`, `Fields` and `Field`, `Table`, `Chart` (pie, bar, line, area), `Divider`, `Image`, and `Actions` with `Button`, `LinkButton`, `Select` and `RadioSelect`. Each one maps to a Chat SDK card element.
+`Card` is the root. Inside it you can use `Section`, `Text`, `Fields` and `Field`, `Table`, `Chart` (pie, bar, line, area), `Divider`, `Image`, and `Actions` with `Button`, `LinkButton`, `Select` and `RadioSelect`. Additional portable components are `Columns`, `Carousel`, `TaskList` with `Task`, `Feedback` and `Link`. Each component maps to Chat SDK elements.
 
 `Button` also accepts `actionType`, `disabled`, `tooltip` and `visibleTo`; `LinkButton` accepts `style`, `tooltip` and `visibleTo`. `Select` and `RadioSelect` take `id`, `label`, `options`, `initialOption`, `optional` and `dispatchAction`, and `Select` also takes `placeholder`.
 
 `visibleTo` hides a control from other people on Slack, and the Web adapter strips it from the card it serves to everyone else and rejects an action that user never received. It is not authorization: other adapters show the control to everyone and Slack only hides it, so check permissions on the server. `actionType: "modal"` tells adapters that a click opens a dialog; your `onAction` handler still calls `openModal` with the modal spec.
 
 Specs never carry `callbackUrl`. Chat SDK would POST interaction and form payloads to that URL before your handlers run, so a model-authored URL is an SSRF and data-exfiltration risk. Attach trusted webhook URLs to the returned `CardElement` or `ModalElement` in application code after validation.
+
+## Portable composition
+
+Use `Columns` and `Carousel` to group `Section` or nested `Card` items. They produce ordinary Chat SDK sections with a layout hint. Adapters that do not support the hint keep their existing vertical rendering; all items remain in source order. Native rendering of these hints is proposed in [Chat SDK PR #1126](https://github.com/vercel/chat/pull/1126). The released adapters currently used here stack the items; this package does not require an unreleased SDK dependency.
+
+`Select` and `RadioSelect` option values must be unique, and `initialOption` must match one of them. Interaction and submission behavior follow the adapter: Slack reports selections as actions, Teams uses its card submission flow, and support on other platforms follows Chat SDK and the adapter configuration. For example, Discord select controls require Components V2; the existing Embeds format does not render them.
+
+`Feedback` produces ordinary buttons with action IDs `<id>:positive` and `<id>:negative`, and values `positive` and `negative`. Optional `label`, `positiveLabel`, and `negativeLabel` customize their text. Handle these through Chat SDK's normal action handlers.
+
+`TaskList` holds `Task` children and accepts an optional `title`. Tasks take `title`, `status` (`pending`, `in_progress`, `complete`, or `error`), and optional `details` and `output`. They render as text sections representing a snapshot. For a live plan with lifecycle methods, use Chat SDK's `Plan` API directly. `Link` takes `label` and `url` and renders an inline link.
+
+```json
+{
+  "root": "report",
+  "elements": {
+    "report": { "type": "Card", "props": { "title": "Deployment" }, "children": ["tasks", "rating"] },
+    "tasks": { "type": "TaskList", "props": { "title": "Progress" }, "children": ["build"] },
+    "build": { "type": "Task", "props": { "title": "Build", "status": "complete", "output": "Build passed" }, "children": [] },
+    "rating": { "type": "Feedback", "props": { "id": "deployment-rating", "label": "Was this helpful?" }, "children": [] }
+  }
+}
+```
+
+Post these specs with `thread.post(toCard(spec))`, or use `streamCard` to stream them. State expressions, visibility, repeats, validation, and expansion budgets apply as for the existing components. Nested cards retain their title, subtitle, image, and children. A `Columns`, `Carousel`, or untitled `TaskList` with no visible children is omitted.
 
 ## Cards in the browser
 
@@ -65,7 +89,7 @@ for (const part of message.parts) {
 
 `cardToSpec` is pure and runs in the browser, because the renderer imports `chat` for types only. It sanitizes every URL with `sanitizeUrl`, drops `Fields`, `Actions` and `Section` groups left empty, and stops at `maxElements` (1000 by default). A `text_input` has no card component, so it is dropped.
 
-A card and its spec round trip through `toCard`, minus what the catalog cannot express: the card width hint, table layout options, a link button's own id, and `callbackUrl`.
+A card and its spec round trip through `toCard`, minus what the catalog cannot express: the card width hint, table layout options, a link button's own id, and `callbackUrl`. `Columns` and `Carousel` come back as a plain `Section`, and a `Link` comes back as `Text` with a markdown link.
 
 Card controls post back through `sendAction` from the same hook:
 
@@ -208,7 +232,7 @@ Form schema validation, including submission validation, allows at most 100 prop
 
 ## State and repeat
 
-`toCard` and `toModal` resolve `$state`, `$item`, `$index`, and `$template` expressions against `spec.state`, honor `visible` conditions, and expand `repeat`. A posted message has no inputs, so `$bindState` and `$bindItem` have no effect. Expansion stops at `maxElements` (1000 elements and table rows by default), and a separate work budget bounds child-reference validation and traversal, including duplicate, missing, and hidden references. `toCard` throws `CardSpecError` and `toModal` throws `ModalSpecError` past either budget, even when the spec has few unique elements.
+`toCard` and `toModal` resolve `$state`, `$item`, `$index`, and `$template` expressions against `spec.state`, honor `visible` conditions, and expand `repeat`. Selections report events to the bot; `$bindState` and `$bindItem` do not create local form state. Expansion stops at `maxElements` (1000 elements and table rows by default), and a separate work budget bounds child-reference validation and traversal, including duplicate, missing, and hidden references. `toCard` throws `CardSpecError` and `toModal` throws `ModalSpecError` past either budget, even when the spec has few unique elements.
 
 ## Validation and limits
 

@@ -76,6 +76,12 @@ const CARD_CHILDREN = [
   "Table",
   "Chart",
   "Actions",
+  "Columns",
+  "Carousel",
+  "TaskList",
+  "Task",
+  "Feedback",
+  "Link",
 ];
 
 // Teams reads card inputs into one submission object, so these ids would
@@ -138,6 +144,13 @@ function validateStructure(
         issues.push(
           `${key}: Actions only holds Button, LinkButton, Select and RadioSelect elements`,
         );
+      if (
+        ["Columns", "Carousel"].includes(el.type) &&
+        !["Section", "Card"].includes(child.type)
+      )
+        issues.push(`${key}: ${el.type} only holds Section and Card elements`);
+      if (el.type === "TaskList" && child.type !== "Task")
+        issues.push(`${key}: TaskList only holds Task elements`);
     }
     if (el.type === "Actions") {
       // Slack rejects a block whose controls repeat an action_id, and the
@@ -270,11 +283,60 @@ function toChild(key: string, elements: Record<string, Element>): CardChild {
   switch (el.type) {
     case "Section":
       return build.section(el.children.map((k) => toChild(k, elements)));
+    case "Columns":
+    case "Carousel":
+      return build.section(
+        el.children.map((k) => toChild(k, elements)),
+        el.type === "Columns" ? "columns" : "carousel",
+      );
+    case "TaskList":
+      return build.section([
+        ...(p.title ? [build.text(p.title, "bold")] : []),
+        ...el.children.map((k) => toChild(k, elements)),
+      ]);
+    case "Task":
+      return build.section([
+        build.text(p.title, "bold"),
+        build.text(
+          (
+            {
+              pending: "Pending",
+              in_progress: "In progress",
+              complete: "Complete",
+              error: "Error",
+            } as Record<string, string>
+          )[p.status]!,
+          "muted",
+        ),
+        ...(p.details ? [build.text(p.details)] : []),
+        ...(p.output ? [build.text(p.output)] : []),
+      ]);
+    case "Feedback":
+      return build.section([
+        ...(p.label ? [build.text(p.label)] : []),
+        build.actions([
+          build.button({
+            id: `${p.id}:positive`,
+            label: p.positiveLabel ?? "Helpful",
+            value: "positive",
+          }),
+          build.button({
+            id: `${p.id}:negative`,
+            label: p.negativeLabel ?? "Not helpful",
+            value: "negative",
+          }),
+        ]),
+      ]);
+    case "Link":
+      return build.link(p.label, sanitizeUrl(p.url)!);
     case "Card":
       // Chat cards cannot nest, so an inner Card becomes a titled Section.
       return build.section([
         ...(p.title ? [build.text(p.title, "bold")] : []),
         ...(p.subtitle ? [build.text(p.subtitle, "muted")] : []),
+        ...(sanitizeUrl(p.imageUrl)
+          ? [build.image(sanitizeUrl(p.imageUrl)!, p.title || "Card image")]
+          : []),
         ...el.children.map((k) => toChild(k, elements)),
       ]);
     case "Text":
@@ -391,8 +453,18 @@ const ACCEPTS: Record<string, string[]> = {
   Section: CARD_CHILDREN,
   Fields: ["Field"],
   Actions: ["Button", "LinkButton", "Select", "RadioSelect"],
+  Columns: ["Section", "Card"],
+  Carousel: ["Section", "Card"],
+  TaskList: ["Task"],
 };
-const GROUPS = new Set(["Fields", "Actions", "Section"]);
+const GROUPS = new Set([
+  "Fields",
+  "Actions",
+  "Section",
+  "Columns",
+  "Carousel",
+  "TaskList",
+]);
 
 const hasContent = (el: Element) =>
   Boolean(
@@ -436,8 +508,8 @@ function prune(elements: Record<string, Element>, rootKey: string) {
       )
         return false;
       if (
-        (target.type === "Image" && !sanitizeUrl(target.props.url)) ||
-        (target.type === "LinkButton" && !sanitizeUrl(target.props.url))
+        ["Image", "Link", "LinkButton"].includes(target.type) &&
+        !sanitizeUrl(target.props.url)
       )
         return false;
       if (target.type === "Select" || target.type === "RadioSelect") {
@@ -459,7 +531,8 @@ function prune(elements: Record<string, Element>, rootKey: string) {
     const keep =
       key === rootKey ||
       (GROUPS.has(el.type)
-        ? el.children.length > 0
+        ? el.children.length > 0 ||
+          (el.type === "TaskList" && Boolean(el.props.title))
         : el.type !== "Card" || hasContent(el));
     kept.set(key, keep);
     return keep;
