@@ -141,6 +141,20 @@ export function GeneratedUI({ spec }: { spec: Spec }) {
 
 `JSONUIProvider` supplies the state, visibility, action, and validation contexts for `Renderer` and rendered components. The [quick start](https://json-render.dev/docs/quick-start) shows wiring the individual providers and custom handlers.
 
+### Jetpack Compose (Android)
+
+The Kotlin renderer reads json-render specs and renders them with app-registered Jetpack Compose components.
+
+```kotlin
+import com.vercel.jsonrender.compose.JsonRender
+import com.vercel.jsonrender.compose.Spec
+
+val spec = Spec.decode(json)
+JsonRender(spec)
+```
+
+See the [Android package guide](android/README.md) for Gradle setup, custom components, state, and actions.
+
 ## Generate with AI
 
 Create a streaming API route. `catalog.prompt()` returns a system prompt describing your components, prop schemas, actions, and the spec format:
