@@ -117,6 +117,82 @@ describe("$format", () => {
     );
     expect(result).toBe("just now");
   });
+
+  it("formats a date-only ISO string as that calendar day", () => {
+    const ctx = makeCtx();
+    const result = resolvePropValue(
+      {
+        $format: "date",
+        value: "2024-01-15",
+        locale: "en-US",
+        options: { year: "numeric", month: "2-digit", day: "2-digit" },
+      },
+      ctx,
+    );
+    expect(result).toBe("01/15/2024");
+  });
+
+  it("keeps an explicit timeZone for a date-only ISO string", () => {
+    const ctx = makeCtx();
+    const result = resolvePropValue(
+      {
+        $format: "date",
+        value: "2024-01-15",
+        locale: "en-US",
+        options: {
+          timeZone: "America/Los_Angeles",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+        },
+      },
+      ctx,
+    );
+    expect(result).toBe("01/14/2024");
+  });
+
+  it("formats a full timestamp in the given timeZone", () => {
+    const ctx = makeCtx();
+    const formatIn = (timeZone: string) =>
+      resolvePropValue(
+        {
+          $format: "date",
+          value: "2024-01-15T01:00:00Z",
+          locale: "en-US",
+          options: {
+            timeZone,
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+          },
+        },
+        ctx,
+      );
+    expect(formatIn("America/Los_Angeles")).toBe("01/14/2024");
+    expect(formatIn("Asia/Tokyo")).toBe("01/15/2024");
+  });
+
+  it.each(["not-a-date", "", "2024-13-45", "2024-02-30"])(
+    "returns the raw value for the invalid date %j",
+    (value) => {
+      const ctx = makeCtx();
+      expect(resolvePropValue({ $format: "date", value }, ctx)).toBe(value);
+    },
+  );
+
+  it.each(["not-a-date", "", "2024-13-45", "2024-02-30"])(
+    "returns the raw value for the invalid relative date %j",
+    (value) => {
+      const ctx = makeCtx();
+      const now = new Date("2024-06-15T12:00:00Z").getTime();
+      expect(
+        resolvePropValue(
+          { $format: "date", value, style: "relative", now },
+          ctx,
+        ),
+      ).toBe(value);
+    },
+  );
 });
 
 // ============================================================================
@@ -273,15 +349,14 @@ describe("$count", () => {
 // ============================================================================
 
 describe("$truncate", () => {
-  it("truncates long text", () => {
+  it("truncates long text to the length budget", () => {
     const ctx = makeCtx();
-    const text = "a".repeat(200);
     const result = resolvePropValue(
-      { $truncate: text, length: 10, suffix: "..." },
+      { $truncate: "Hello, world!", length: 10, suffix: "..." },
       ctx,
     ) as string;
-    expect(result.length).toBe(13);
-    expect(result).toBe("a".repeat(10) + "...");
+    expect(result).toBe("Hello, ...");
+    expect([...result]).toHaveLength(10);
   });
 
   it("does not truncate short text", () => {
@@ -295,7 +370,8 @@ describe("$truncate", () => {
     const ctx = makeCtx();
     const text = "a".repeat(200);
     const result = resolvePropValue({ $truncate: text }, ctx) as string;
-    expect(result.length).toBe(103); // 100 + "..."
+    expect(result).toBe("a".repeat(97) + "...");
+    expect([...result]).toHaveLength(100);
   });
 
   it("resolves dynamic values", () => {
@@ -305,7 +381,95 @@ describe("$truncate", () => {
         { $truncate: { $state: "/body" }, length: 11, suffix: "…" },
         ctx,
       ),
-    ).toBe("hello world…");
+    ).toBe("hello worl…");
+  });
+
+  it("counts the length budget in unicode code points", () => {
+    const ctx = makeCtx();
+    expect(
+      resolvePropValue(
+        { $truncate: "Great \u{1F600} day yes", length: 11 },
+        ctx,
+      ),
+    ).toBe("Great \u{1F600} ...");
+    expect(
+      resolvePropValue(
+        { $truncate: "Great \u{1F600} day yes", length: 9 },
+        ctx,
+      ),
+    ).toBe("Great ...");
+  });
+
+  it("never splits a surrogate pair", () => {
+    const ctx = makeCtx();
+    const result = resolvePropValue(
+      { $truncate: "\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}", length: 4 },
+      ctx,
+    ) as string;
+    expect(result).toBe("\u{1F600}...");
+    expect(result.length).toBe(5);
+    expect([...result]).toHaveLength(4);
+  });
+
+  it("does not truncate text whose code point length fits", () => {
+    const ctx = makeCtx();
+    expect(
+      resolvePropValue({ $truncate: "\u{1F600}\u{1F600}", length: 2 }, ctx),
+    ).toBe("\u{1F600}\u{1F600}");
+  });
+
+  it("clamps the suffix when the length is shorter than it", () => {
+    const ctx = makeCtx();
+    expect(
+      resolvePropValue({ $truncate: "abcdef", length: 2, suffix: "..." }, ctx),
+    ).toBe("..");
+  });
+
+  it("keeps only the suffix when the length equals its size", () => {
+    const ctx = makeCtx();
+    expect(
+      resolvePropValue({ $truncate: "abcdef", length: 3, suffix: "..." }, ctx),
+    ).toBe("...");
+  });
+
+  it("returns an empty string when no length remains", () => {
+    const ctx = makeCtx();
+    expect(resolvePropValue({ $truncate: "abcdef", length: 0 }, ctx)).toBe("");
+    expect(resolvePropValue({ $truncate: "", length: 0 }, ctx)).toBe("");
+    expect(resolvePropValue({ $truncate: "abcdef", length: -1 }, ctx)).toBe("");
+  });
+
+  it("counts suffix emoji as single code points", () => {
+    const ctx = makeCtx();
+    expect(
+      resolvePropValue(
+        { $truncate: "abcdef", length: 3, suffix: "\u{1F600}" },
+        ctx,
+      ),
+    ).toBe("ab\u{1F600}");
+    expect(
+      resolvePropValue(
+        { $truncate: "abcdef", length: 1, suffix: "\u{1F600}\u{1F600}" },
+        ctx,
+      ),
+    ).toBe("\u{1F600}");
+  });
+
+  it("keeps the text when the suffix is empty", () => {
+    const ctx = makeCtx();
+    expect(
+      resolvePropValue({ $truncate: "abcdef", length: 3, suffix: "" }, ctx),
+    ).toBe("abc");
+  });
+
+  it("normalizes fractional and NaN lengths", () => {
+    const ctx = makeCtx();
+    expect(
+      resolvePropValue({ $truncate: "Hello, world!", length: 10.9 }, ctx),
+    ).toBe("Hello, ...");
+    expect(resolvePropValue({ $truncate: "abcdef", length: NaN }, ctx)).toBe(
+      "",
+    );
   });
 });
 
@@ -455,6 +619,86 @@ describe("createI18nDirective", () => {
         ctx,
       ),
     ).toBe("3 items in cart");
+  });
+});
+
+describe("$t literal interpolation", () => {
+  const tDirective = createI18nDirective({
+    locale: "en",
+    messages: {
+      en: {
+        greeting: "Hello, {{name}}!",
+        price: "Total: {{amount}} ({{note}})",
+        "customer.braces": "Hello {{customer{primary}}}!",
+      },
+    },
+  });
+
+  function makeLiteralCtx(): PropResolutionContext {
+    return {
+      stateModel: {},
+      directives: createDirectiveRegistry([tDirective]),
+    };
+  }
+
+  it("inserts parameter values without replacement patterns", () => {
+    const ctx = makeLiteralCtx();
+    expect(
+      resolvePropValue({ $t: "greeting", params: { name: "$& and $'" } }, ctx),
+    ).toBe("Hello, $& and $'!");
+    expect(
+      resolvePropValue({ $t: "greeting", params: { name: "$` and $$" } }, ctx),
+    ).toBe("Hello, $` and $$!");
+  });
+
+  it("does not re-substitute placeholders inside parameter values", () => {
+    const ctx = makeLiteralCtx();
+    expect(
+      resolvePropValue(
+        { $t: "price", params: { amount: "$$5.00", note: "gift" } },
+        ctx,
+      ),
+    ).toBe("Total: $$5.00 (gift)");
+    expect(
+      resolvePropValue(
+        { $t: "price", params: { amount: "{{note}}", note: "gift" } },
+        ctx,
+      ),
+    ).toBe("Total: {{note}} (gift)");
+  });
+
+  it("matches parameter keys literally", () => {
+    const ctx = makeLiteralCtx();
+    expect(
+      resolvePropValue({ $t: "greeting", params: { "na(me": "x" } }, ctx),
+    ).toBe("Hello, {{name}}!");
+    expect(
+      resolvePropValue({ $t: "greeting", params: { "n.me": "x" } }, ctx),
+    ).toBe("Hello, {{name}}!");
+  });
+
+  it("leaves unresolved placeholders untouched", () => {
+    const ctx = makeLiteralCtx();
+    expect(
+      resolvePropValue({ $t: "price", params: { note: "gift" } }, ctx),
+    ).toBe("Total: {{amount}} (gift)");
+  });
+
+  it("matches parameter keys containing braces", () => {
+    const ctx = makeLiteralCtx();
+    expect(
+      resolvePropValue(
+        { $t: "customer.braces", params: { "customer{primary}": "Ada" } },
+        ctx,
+      ),
+    ).toBe("Hello Ada!");
+  });
+
+  it("returns the template untouched without params", () => {
+    const ctx = makeLiteralCtx();
+    expect(resolvePropValue({ $t: "price", params: {} }, ctx)).toBe(
+      "Total: {{amount}} ({{note}})",
+    );
   });
 });
 

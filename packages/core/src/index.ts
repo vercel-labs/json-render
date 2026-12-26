@@ -12,6 +12,8 @@ export type {
   StateCondition,
   ItemCondition,
   IndexCondition,
+  ValueCondition,
+  ComparisonValue,
   SingleCondition,
   AndCondition,
   OrCondition,
@@ -27,6 +29,11 @@ export type {
   // Mixed stream types (chat + GenUI)
   MixedStreamCallbacks,
   MixedStreamParser,
+  // Splitting a complete text into the segments the transform streams
+  SpecTextSegment,
+  SpecPatchSegment,
+  SpecSegment,
+  SplitSpecTextResult,
   // AI SDK stream transform
   StreamChunk,
   SpecDataPart,
@@ -54,6 +61,8 @@ export {
   createSpecStreamCompiler,
   // Mixed stream parser (chat + GenUI)
   createMixedStreamParser,
+  // Whole-text split that matches what the transform streams
+  splitSpecText,
   // AI SDK stream transform
   createJsonRenderTransform,
   pipeJsonRender,
@@ -64,6 +73,16 @@ export {
 // State Store
 export type { StoreAdapterConfig } from "./state-store";
 export { createStateStore } from "./state-store";
+
+// JSON Pointer codec
+export {
+  appendPointerSegment,
+  escapePointerToken,
+  formatJsonPointer,
+  parseArrayIndex,
+  parseJsonPointer,
+  unescapePointerToken,
+} from "./pointer";
 
 // Visibility
 export type { VisibilityContext } from "./visibility";
@@ -91,6 +110,40 @@ export {
   resolveActionParam,
 } from "./props";
 
+// Expanded text budgets
+export type {
+  TextBudgetOptions,
+  TemplateReferenceResolver,
+  ResolvedValueOptions,
+} from "./text-budget";
+
+export {
+  DEFAULT_MAX_EXPANDED_STRING,
+  DEFAULT_MAX_EXPANDED_TEXT,
+  DEFAULT_MAX_RESOLVED_ENTRIES,
+  TextBudget,
+  TextBudgetError,
+  chargeResolvedValue,
+  expandTemplate,
+} from "./text-budget";
+
+export type {
+  StaticEvalErrorCode,
+  StaticEvalIssue,
+  StaticEvalCatalog,
+  StaticEvalOptions,
+  ResolvedNode,
+  StaticEvalResult,
+  ServerElementInfo,
+  ServerComponentProps,
+} from "./static-eval";
+
+export {
+  StaticEvalError,
+  evaluateStaticSpec,
+  toServerElementInfo,
+} from "./static-eval";
+
 // Custom Directives
 export type { DirectiveDefinition, DirectiveRegistry } from "./directives";
 
@@ -107,11 +160,15 @@ export type {
   Action,
   ActionConfirm,
   ActionOnSuccess,
+  ActionOnSuccessStep,
   ActionOnError,
+  ActionOnErrorStep,
   ActionHandler,
   ActionDefinition,
   ResolvedAction,
+  ActionStepBudget,
   ActionExecutionContext,
+  ResolveActionOptions,
 } from "./actions";
 
 // Action observer (devtools hook)
@@ -135,12 +192,15 @@ export {
 } from "./devtools-flag";
 
 export {
+  DEFAULT_MAX_ACTION_STEPS,
   ActionBindingSchema,
   /** @deprecated Use ActionBindingSchema instead */
   ActionSchema,
   ActionConfirmSchema,
   ActionOnSuccessSchema,
+  ActionOnSuccessStepSchema,
   ActionOnErrorSchema,
+  ActionOnErrorStepSchema,
   resolveAction,
   executeAction,
   interpolateString,
@@ -198,6 +258,7 @@ export type {
   JsonSchemaOptions,
   PromptOptions,
   PromptContext,
+  ValidateOptions,
   SpecValidationResult,
   InferCatalogInput,
   InferSpec,
@@ -244,3 +305,12 @@ export type {
 } from "./experimental-compose";
 export { experimental_createEvaluator } from "./experimental-evaluator";
 export type { Experimental_EvaluatorOptions } from "./experimental-evaluator";
+
+// URL safety
+export type { UrlSanitizeOptions } from "./url";
+export {
+  SAFE_URL_SCHEMES,
+  sanitizeUrl,
+  isSafeUrl,
+  sanitizeTerminalUrl,
+} from "./url";

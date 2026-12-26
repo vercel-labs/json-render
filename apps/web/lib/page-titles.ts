@@ -75,6 +75,7 @@ export const PAGE_TITLES: Record<string, string> = {
   "docs/api/xstate": "@json-render/xstate API",
   "docs/api/material3-expressive": "Material 3 Expressive API",
   "docs/api/ink": "@json-render/ink API",
+  "docs/api/tui": "@json-render/tui API",
   "docs/api/yaml": "@json-render/yaml API",
 };
 

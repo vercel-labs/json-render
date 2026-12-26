@@ -3,12 +3,12 @@ import Foundation
 /// Names for `$computed` expressions.
 public typealias ComputedFunction = @Sendable ([String: JSONValue]) -> JSONValue
 
-/// The most Unicode scalars a `$template` expands to by default.
+/// The most UTF-8 bytes a `$template` expands to by default.
 ///
 /// A template can repeat a state value, as `"${/x}${/x}"` does, and a watch
 /// that writes the result back to the path it watches doubles it on every
 /// pass. Bounding the output keeps one template from growing the state until
-/// the app runs out of memory. Scalars are counted rather than characters,
+/// the app runs out of memory. Bytes are counted rather than characters,
 /// because a long run of combining marks is a single character but can still
 /// be megabytes.
 public let defaultTemplateOutputLimit = 1_000_000
@@ -52,10 +52,13 @@ final class ResolutionBudget: @unchecked Sendable {
 
     /// Counts what one expansion produced. `truncated` reports that the
     /// expansion was cut short by this budget, so the caller can stop instead
-    /// of using or rendering partial data.
+    /// of using or rendering partial data. A charge that uses up or passes
+    /// what the budget has left spends it as well, so the next expansion or
+    /// container cannot start even when this one happened to fit.
     func charge(bytes: Int, truncated: Bool) {
-        used += max(0, bytes)
-        if truncated { isSpent = true }
+        let (total, overflow) = used.addingReportingOverflow(max(0, bytes))
+        used = overflow ? limit : total
+        if truncated || used >= limit { isSpent = true }
     }
 
     /// Counts the members of an array the resolver is about to build.
@@ -105,16 +108,24 @@ public struct PropResolutionContext: Sendable {
     /// State and repeat scope used by expression resolution.
     public var visibility: VisibilityContext
     /// Absolute state path of the current repeat item, e.g. `/todos/0`.
-    public var repeatBasePath: String?
+    public var repeatBasePath: String? {
+        didSet { visibility.repeatBasePath = repeatBasePath }
+    }
     /// Named functions for `$computed`.
-    public var functions: [String: ComputedFunction]
+    public var functions: [String: ComputedFunction] {
+        didSet { visibility.functions = functions }
+    }
     /// Custom directives by name.
-    public var directives: [String: Directive]
-    /// The most Unicode scalars a `$template` may expand to.
+    public var directives: [String: Directive] {
+        didSet { visibility.directives = directives }
+    }
+    /// The most UTF-8 bytes a `$template` may expand to.
     public var templateOutputLimit: Int
     /// The shared budget this context's templates expand within, when a caller
     /// has one. The renderer sets it so the props of one build stay bounded.
-    var expansionBudget: ResolutionBudget?
+    var expansionBudget: ResolutionBudget? {
+        didSet { visibility.expansionBudget = expansionBudget }
+    }
 
     public init(
         visibility: VisibilityContext,
@@ -123,11 +134,24 @@ public struct PropResolutionContext: Sendable {
         directives: [String: Directive] = [:],
         templateOutputLimit: Int = defaultTemplateOutputLimit
     ) {
+        // A caller that only has a visibility context inherits the repeat
+        // scope and registries it carries.
+        let resolvedBasePath = repeatBasePath ?? visibility.repeatBasePath
+        let resolvedFunctions = functions.isEmpty ? visibility.functions : functions
+        let resolvedDirectives = directives.isEmpty ? visibility.directives : directives
         self.visibility = visibility
-        self.repeatBasePath = repeatBasePath
-        self.functions = functions
-        self.directives = directives
+        self.repeatBasePath = resolvedBasePath
+        self.functions = resolvedFunctions
+        self.directives = resolvedDirectives
         self.templateOutputLimit = templateOutputLimit
+        self.expansionBudget = visibility.expansionBudget
+        // Keep the visibility context in step with this one so conditions
+        // evaluated from it resolve the same expressions within the same
+        // budget.
+        self.visibility.repeatBasePath = resolvedBasePath
+        self.visibility.functions = resolvedFunctions
+        self.visibility.directives = resolvedDirectives
+        self.visibility.expansionBudget = visibility.expansionBudget
     }
 
     public init(
@@ -143,7 +167,10 @@ public struct PropResolutionContext: Sendable {
             visibility: VisibilityContext(
                 stateModel: stateModel,
                 repeatItem: repeatItem,
-                repeatIndex: repeatIndex
+                repeatIndex: repeatIndex,
+                repeatBasePath: repeatBasePath,
+                functions: functions,
+                directives: directives
             ),
             repeatBasePath: repeatBasePath,
             functions: functions,
@@ -260,6 +287,27 @@ private func resolveObjectExpression(
     return .object(resolved)
 }
 
+/// Whether an object is a prop expression that resolves at runtime instead of
+/// a concrete literal. Mirrors core's `isPropExpression`: built-in keys must
+/// have their expected shape, and a custom directive counts only when its
+/// registry has registered it. Objects without any of these stay literals.
+func isPropExpression(
+    _ object: [String: JSONValue],
+    directives: [String: Directive]
+) -> Bool {
+    if object["$state"]?.stringValue != nil { return true }
+    if object["$item"]?.stringValue != nil { return true }
+    if object["$index"] == .bool(true) { return true }
+    if object["$bindState"]?.stringValue != nil { return true }
+    if object["$bindItem"]?.stringValue != nil { return true }
+    if object["$cond"] != nil, object["$then"] != nil, object["$else"] != nil {
+        return true
+    }
+    if object["$computed"]?.stringValue != nil { return true }
+    if object["$template"]?.stringValue != nil { return true }
+    return findDirective(object, directives) != nil
+}
+
 private func findDirective(
     _ object: [String: JSONValue],
     _ directives: [String: Directive]
@@ -307,8 +355,18 @@ private func interpolateTemplate(_ template: String, _ context: PropResolutionCo
 
 private func warnTemplateTruncated(limit: Int) {
     JSONRenderLog.warn(
-        "Template output stopped at the \(limit)-scalar limit. The rest of the template was dropped."
+        "Template output stopped at the \(limit)-byte limit. The rest of the template was dropped."
     )
+}
+
+/// The number of UTF-8 bytes `scalar` is encoded as.
+private func utf8Width(_ scalar: Unicode.Scalar) -> Int {
+    switch scalar.value {
+    case 0...0x7F: return 1
+    case 0x80...0x7FF: return 2
+    case 0x800...0xFFFF: return 3
+    default: return 4
+    }
 }
 
 /// Replaces each `${path}` in a string with `value(path)`.
@@ -317,12 +375,12 @@ private func warnTemplateTruncated(limit: Int) {
 /// between the braces, so `${}` and an unterminated `${` stay as written. Prop
 /// templates and confirm titles share this loop so the two stay in step.
 ///
-/// The result stops at `limit` Unicode scalars and warns when it is cut
-/// short. Counting scalars rather than characters keeps the bound meaningful:
-/// a long run of combining marks is one character but many scalars, so a
-/// character count would let it through. Without a limit, a template that
-/// repeats a state value grows the string on every expansion, and a watch that
-/// writes the result back to that path turns that into an unbounded loop.
+/// The result stops at `limit` UTF-8 bytes and warns when it is cut short.
+/// Counting bytes rather than characters keeps the bound meaningful: a long
+/// run of combining marks is one character but many bytes, so a character
+/// count would let it through. Without a limit, a template that repeats a
+/// state value grows the string on every expansion, and a watch that writes
+/// the result back to that path turns that into an unbounded loop.
 func interpolatePaths(
     _ template: String,
     limit: Int = defaultTemplateOutputLimit,
@@ -361,13 +419,25 @@ func interpolatePathsReporting(
             truncated = true
             return
         }
-        let scalars = text.unicodeScalars
-        if scalars.count <= remaining {
+        let bytes = text.utf8.count
+        if bytes <= remaining {
             result += text
-            length += scalars.count
+            length += bytes
         } else {
-            result += String(scalars.prefix(remaining))
-            length = limit
+            // Cut on a scalar boundary so the result stays valid UTF-8 and
+            // never holds more than `remaining` bytes. Scalars are walked
+            // rather than characters because a combining mark is its own
+            // scalar inside a single character.
+            var cut = text.startIndex
+            var cutBytes = 0
+            for scalar in text.unicodeScalars {
+                let width = utf8Width(scalar)
+                if cutBytes + width > remaining { break }
+                cutBytes += width
+                cut = text.unicodeScalars.index(after: cut)
+            }
+            result += text[..<cut]
+            length += cutBytes
             truncated = true
         }
     }

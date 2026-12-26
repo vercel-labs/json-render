@@ -8,6 +8,7 @@ const sharedExternal = [
   "next/navigation",
   "@json-render/core",
   "@json-render/react",
+  "@json-render/react/server",
 ];
 
 export default defineConfig([

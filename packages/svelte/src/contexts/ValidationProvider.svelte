@@ -94,6 +94,7 @@
 <script lang="ts">
   import { setContext, type Snippet } from "svelte";
   import {
+    getByPath,
     runValidation,
     type ValidationConfig as CoreValidationConfig,
     type ValidationFunction as CoreValidationFunction,
@@ -117,16 +118,7 @@
     path: string,
     config: CoreValidationConfig,
   ): CoreValidationResult => {
-    const segments = path.split("/").filter(Boolean);
-    let value: unknown = stateCtx.state;
-    for (const seg of segments) {
-      if (value != null && typeof value === "object") {
-        value = (value as Record<string, unknown>)[seg];
-      } else {
-        value = undefined;
-        break;
-      }
-    }
+    const value = getByPath(stateCtx.state, path);
 
     const result = runValidation(config, {
       value,

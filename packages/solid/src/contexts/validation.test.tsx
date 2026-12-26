@@ -192,3 +192,27 @@ describe("validateAll", () => {
     expect(validationCtx.validateAll()).toBe(false);
   });
 });
+
+describe("path resolution via getByPath", () => {
+  const required = { checks: [{ type: "required", message: "Required" }] };
+
+  it("resolves nested and RFC 6901 escaped pointer keys", () => {
+    const { validationCtx } = withBothContexts({
+      user: { email: "a@b.c" },
+      fields: { "a/b": "ok", "c~d": "ok" },
+    });
+
+    expect(validationCtx.validate("/user/email", required).valid).toBe(true);
+    expect(validationCtx.validate("/fields/a~1b", required).valid).toBe(true);
+    expect(validationCtx.validate("/fields/c~0d", required).valid).toBe(true);
+  });
+
+  it("rejects non-strict array indexes and prototype keys", () => {
+    const { validationCtx } = withBothContexts({ items: ["a", "b"] });
+
+    expect(validationCtx.validate("/items/1", required).valid).toBe(true);
+    expect(validationCtx.validate("/items/01", required).valid).toBe(false);
+    expect(validationCtx.validate("/items/1x", required).valid).toBe(false);
+    expect(validationCtx.validate("/__proto__", required).valid).toBe(false);
+  });
+});

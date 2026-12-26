@@ -91,9 +91,78 @@ export type ComponentRegistry = Record<string, ComponentRenderer<any>>;
 
 const registryMetadata = new WeakMap<
   ComponentRegistry,
-  Record<string, { slots?: string[] }>
+  Record<
+    string,
+    {
+      slots?: string[];
+      propKeys?: ReadonlySet<string>;
+      warnedProps?: Set<string>;
+    }
+  >
 >();
+const MAX_WARNED_UNKNOWN_PROPS = 500;
+let warnedUnknownPropCount = 0;
 const EMPTY_ELEMENT_PROPS: Record<string, unknown> = {};
+
+function getPropKeys(props: unknown): ReadonlySet<string> | undefined {
+  const obj = props as {
+    shape?: unknown;
+    def?: { catchall?: { def?: { type?: string } } };
+  } | null;
+  const catchallType = obj?.def?.catchall?.def?.type;
+  if (catchallType !== undefined && catchallType !== "never") {
+    return undefined;
+  }
+  const shape = obj?.shape;
+  return shape && typeof shape === "object" && !Array.isArray(shape)
+    ? new Set(Object.keys(shape))
+    : undefined;
+}
+
+function buildRegistryMetadata(
+  components: Record<string, { slots?: string[]; props?: unknown }>,
+): Record<string, { slots?: string[]; propKeys?: ReadonlySet<string> }> {
+  return Object.fromEntries(
+    Object.entries(components).map(([name, { slots, props }]) => [
+      name,
+      { slots, propKeys: getPropKeys(props) },
+    ]),
+  );
+}
+
+function warnUnknownProps(
+  elementType: string,
+  rawProps: Record<string, unknown>,
+  metadata:
+    | { propKeys?: ReadonlySet<string>; warnedProps?: Set<string> }
+    | undefined,
+): void {
+  const propKeys = metadata?.propKeys;
+  if (
+    process.env.NODE_ENV === "production" ||
+    !propKeys ||
+    warnedUnknownPropCount >= MAX_WARNED_UNKNOWN_PROPS
+  ) {
+    return;
+  }
+  const warned = (metadata.warnedProps ??= new Set<string>());
+  const unknown = Object.keys(rawProps).filter((key) => {
+    if (
+      propKeys.has(key) ||
+      warned.has(key) ||
+      warnedUnknownPropCount >= MAX_WARNED_UNKNOWN_PROPS
+    ) {
+      return false;
+    }
+    warned.add(key);
+    warnedUnknownPropCount += 1;
+    return true;
+  });
+  if (unknown.length === 0) return;
+  console.warn(
+    `[json-render] Unknown prop${unknown.length > 1 ? "s" : ""} ${unknown.map((key) => `"${key}"`).join(", ")} on component "${elementType}". Valid props: ${[...propKeys].join(", ") || "(none)"}`,
+  );
+}
 
 /**
  * Props for the Renderer component
@@ -505,7 +574,7 @@ function ReactiveElementRenderer({
   // container itself so a false gate hides the shell, not just the items.
   const repeatVisibility =
     element.repeat !== undefined && repeatScope == null
-      ? splitRepeatVisibility(element.visible)
+      ? splitRepeatVisibility(element.visible, directives)
       : { container: element.visible, itemFilter: undefined };
   const repeatItemFilter = repeatVisibility.itemFilter;
 
@@ -659,6 +728,9 @@ function ReactiveElementRenderer({
     stableBindingsRef,
   );
 
+  const metadata = registryMetadata.get(registry)?.[element.type];
+  warnUnknownProps(element.type, rawProps, metadata);
+
   // Resolve dynamic prop expressions ($state, $item, $index, $bindState, $bindItem, $cond/$then/$else)
   const resolvedProps = shareResolvedValue(
     stableResolvedPropsRef.current,
@@ -679,7 +751,6 @@ function ReactiveElementRenderer({
     return null;
   }
 
-  const metadata = registryMetadata.get(registry)?.[resolvedElement.type];
   if (resolvedElement.slots && metadata?.slots) {
     const availableSlots = new Set(metadata.slots);
     for (const slotName of Object.keys(resolvedElement.slots)) {
@@ -731,6 +802,8 @@ function ReactiveElementRenderer({
       loading={loading}
       fallback={fallback}
       itemFilter={repeatItemFilter}
+      functions={functions}
+      directives={directives}
       signatures={signatures}
     />
   ) : resolvedElement.children ? (
@@ -813,6 +886,8 @@ function RepeatChildren({
   fallback,
   signatures,
   itemFilter,
+  functions,
+  directives,
 }: {
   element: UIElement;
   spec: Spec;
@@ -821,6 +896,8 @@ function RepeatChildren({
   fallback?: ComponentRenderer;
   signatures: Record<string, number>;
   itemFilter?: UIElement["visible"];
+  functions?: Record<string, ComputedFunction>;
+  directives?: DirectiveRegistry;
 }) {
   const { state } = useStateStore();
   const { ctx } = useVisibility();
@@ -841,7 +918,9 @@ function RepeatChildren({
 
   // Per-item filter from the container's own $item/$index visible condition.
   // Original indices are preserved so item state paths still point at the
-  // right array entry.
+  // right array entry. The filter runs inside the item scope, so it receives
+  // the item's `repeatBasePath` (for `$bindItem`) plus the renderer's
+  // `$computed` functions and custom directives.
   const entries = items
     .map((itemValue, index) => ({ itemValue, index }))
     .filter(
@@ -851,6 +930,9 @@ function RepeatChildren({
           ...ctx,
           repeatItem: itemValue,
           repeatIndex: index,
+          repeatBasePath: resolveRepeatItemStatePath(statePath, index),
+          functions,
+          directives,
         }),
     );
 
@@ -905,7 +987,12 @@ function RepeatChildren({
 /**
  * Main renderer component
  */
-export function Renderer({ spec, registry, loading, fallback }: RendererProps) {
+export function Renderer({
+  spec,
+  registry,
+  loading,
+  fallback,
+}: RendererProps): React.ReactElement | null {
   const signatures = useElementSignatures(spec);
   if (!spec || !spec.root) {
     return null;
@@ -977,7 +1064,7 @@ export function JSONUIProvider({
   directives,
   onStateChange,
   children,
-}: JSONUIProviderProps) {
+}: JSONUIProviderProps): React.ReactElement {
   const directiveRegistry = useMemo(
     () => (directives ? createDirectiveRegistry(directives) : undefined),
     [directives],
@@ -988,7 +1075,10 @@ export function JSONUIProvider({
       initialState={initialState}
       onStateChange={onStateChange}
     >
-      <VisibilityProvider>
+      <VisibilityProvider
+        functions={functions ?? EMPTY_FUNCTIONS}
+        directives={directiveRegistry}
+      >
         <ValidationProvider customFunctions={validationFunctions}>
           <ActionProvider handlers={handlers} navigate={navigate}>
             <FunctionsContext.Provider value={functions ?? EMPTY_FUNCTIONS}>
@@ -1120,10 +1210,12 @@ export function defineRegistry<C extends Catalog>(
     }
   }
   const catalogComponents = (
-    catalog.data as { components?: Record<string, { slots?: string[] }> }
+    catalog.data as {
+      components?: Record<string, { slots?: string[]; props?: unknown }>;
+    }
   ).components;
   if (catalogComponents) {
-    registryMetadata.set(registry, catalogComponents);
+    registryMetadata.set(registry, buildRegistryMetadata(catalogComponents));
   }
 
   // Build action helpers
@@ -1257,10 +1349,12 @@ export function createRenderer<
   const registry: ComponentRegistry =
     components as unknown as ComponentRegistry;
   const catalogComponents = (
-    catalog.data as { components?: Record<string, { slots?: string[] }> }
+    catalog.data as {
+      components?: Record<string, { slots?: string[]; props?: unknown }>;
+    }
   ).components;
   if (catalogComponents) {
-    registryMetadata.set(registry, catalogComponents);
+    registryMetadata.set(registry, buildRegistryMetadata(catalogComponents));
   }
 
   // Return the renderer component
@@ -1303,7 +1397,10 @@ export function createRenderer<
         initialState={state}
         onStateChange={onStateChange}
       >
-        <VisibilityProvider>
+        <VisibilityProvider
+          functions={functions ?? EMPTY_FUNCTIONS}
+          directives={directiveRegistry}
+        >
           <ValidationProvider>
             <ActionProvider handlers={actionHandlers}>
               <FunctionsContext.Provider value={functions ?? EMPTY_FUNCTIONS}>

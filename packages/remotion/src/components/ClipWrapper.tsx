@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactElement } from "react";
 import { AbsoluteFill, useCurrentFrame } from "remotion";
 import { useTransition, useMotion } from "./hooks";
 import type { Clip } from "./types";
@@ -20,7 +21,10 @@ interface ClipWrapperProps {
  * - Opacity: multiplied (both affect final opacity)
  * - Transforms: added (both contribute to final position/scale/rotation)
  */
-export function ClipWrapper({ clip, children }: ClipWrapperProps) {
+export function ClipWrapper({
+  clip,
+  children,
+}: ClipWrapperProps): ReactElement {
   const frame = useCurrentFrame();
   const absoluteFrame = frame + clip.from;
 

@@ -1,4 +1,5 @@
 import React from "react";
+import { sanitizeUrl } from "@json-render/core";
 import type { ComponentRenderProps, ComponentRegistry } from "../types";
 import type { StandardComponentProps } from "../catalog";
 
@@ -44,6 +45,7 @@ function FrameComponent({
     <div
       style={cleanStyle({
         display: p.display ?? "flex",
+        boxSizing: "border-box",
         flexDirection: p.flexDirection ?? "column",
         width: p.width,
         height: p.height,
@@ -72,6 +74,7 @@ function BoxComponent({
     <div
       style={cleanStyle({
         display: "flex",
+        boxSizing: "border-box",
         flexDirection: p.flexDirection ?? "column",
         padding: p.padding,
         paddingTop: p.paddingTop,
@@ -171,7 +174,7 @@ function HeadingComponent({
         lineHeight: p.lineHeight ?? 1.2,
       })}
     >
-      {p.text}
+      {typeof p.text === "string" ? p.text : ""}
     </div>
   );
 }
@@ -195,7 +198,7 @@ function TextComponent({
         textDecoration: p.textDecoration,
       })}
     >
-      {p.text}
+      {typeof p.text === "string" ? p.text : ""}
     </div>
   );
 }
@@ -204,10 +207,23 @@ function ImageComponent({
   element,
 }: ComponentRenderProps<StandardComponentProps<"Image">>) {
   const p = element.props;
+  const src = sanitizeUrl(p.src);
+
+  if (!src) {
+    return (
+      <div
+        style={cleanStyle({
+          display: "flex",
+          width: p.width,
+          height: p.height,
+        })}
+      />
+    );
+  }
 
   return (
     <img
-      src={p.src}
+      src={src}
       width={p.width ?? undefined}
       height={p.height ?? undefined}
       style={cleanStyle({

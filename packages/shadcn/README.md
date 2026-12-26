@@ -8,6 +8,17 @@ Pre-built [shadcn/ui](https://ui.shadcn.com/) components for json-render. Drop-i
 npm install @json-render/shadcn @json-render/core @json-render/react zod
 ```
 
+The package includes `radix-ui` as a dependency.
+
+In your Tailwind CSS v4 stylesheet, add an `@source` directive so Tailwind generates styles for the installed components. This example assumes your stylesheet is at `src/index.css`.
+
+```css
+@import "tailwindcss";
+@source "../node_modules/@json-render/shadcn/dist";
+```
+
+The `@source` path is relative to the stylesheet. If your app doesn't already have a shadcn/ui theme, follow the [shadcn/ui theming guide](https://ui.shadcn.com/docs/theming) to define CSS variables such as `--primary` and `--border` and map them to Tailwind utilities.
+
 ## Quick Start
 
 ### 1. Create a Catalog
@@ -117,8 +128,8 @@ const { registry } = defineRegistry(catalog, {
 | Component | Description |
 |-----------|-------------|
 | `Card` | Container card with optional title and description |
-| `Stack` | Flex container (horizontal/vertical) with gap, alignment, justify |
-| `Grid` | Grid layout (1-6 columns) |
+| `Stack` | Flex container (horizontal/vertical) with gap (none, sm, md, lg, xl), alignment, justify |
+| `Grid` | Grid layout (1-6 columns, collapses to 1 or 2 on small screens) with gap (sm, md, lg, xl) |
 | `Separator` | Visual separator line |
 
 ### Navigation
@@ -166,12 +177,12 @@ const { registry } = defineRegistry(catalog, {
 | Component | Description |
 |-----------|-------------|
 | `Button` | Clickable button with variants |
-| `Link` | Anchor link |
+| `Link` | Anchor link with optional `target` (`_blank` opens a new tab with `rel="noopener noreferrer"`) |
 | `Input` | Text input with label, validation, and `validateOn` timing |
 | `Textarea` | Multi-line text input with validation and `validateOn` |
 | `Select` | Dropdown select with validation and `validateOn` |
 | `Checkbox` | Checkbox input with validation and `validateOn` |
-| `Radio` | Radio button group with validation and `validateOn` |
+| `Radio` | Radio button group with validation, `validateOn`, and `direction` (vertical/horizontal) |
 | `Switch` | Toggle switch with validation and `validateOn` |
 | `Slider` | Range slider |
 | `Toggle` | Toggle button |

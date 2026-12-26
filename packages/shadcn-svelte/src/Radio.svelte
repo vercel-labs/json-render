@@ -48,7 +48,13 @@
   {#if props.label}
     <span class="text-sm font-medium">{props.label}</span>
   {/if}
-  <RadioGroup {value} onValueChange={choose} name={props.name}>
+  <RadioGroup
+    {value}
+    orientation={props.direction ?? undefined}
+    class={props.direction === "horizontal" ? "flex flex-wrap items-center gap-4" : undefined}
+    onValueChange={choose}
+    name={props.name}
+  >
     {#each props.options ?? [] as option, i}
       {@const id = `${props.name}-${i}`}
       <div class="flex items-center gap-2">

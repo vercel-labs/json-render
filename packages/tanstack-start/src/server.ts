@@ -1,6 +1,15 @@
-/** Server-safe TanStack Start helpers with no React or router imports. */
+/** Server-safe TanStack Start helpers for server-side rendering. */
 
 export { createStartApp } from "./create-app";
+export { renderPage } from "./render-page";
+export type {
+  ServerComponentProps,
+  ServerElementInfo,
+  ServerComponent,
+  ServerComponents,
+  ServerRegistry,
+  ServerRenderOptions,
+} from "@json-render/react/server";
 export {
   startComponentDefinitions,
   type StartComponentDefinitions,

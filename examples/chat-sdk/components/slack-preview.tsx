@@ -1,5 +1,6 @@
 "use client";
 
+import { Fragment, type ReactNode } from "react";
 import type { SlackBlock } from "@chat-adapter/slack/blocks";
 
 type TextObject = { type: "mrkdwn" | "plain_text"; text: string };
@@ -37,29 +38,118 @@ const PALETTE = {
   ],
 };
 
-const escape = (s: string) =>
-  s.replace(
-    /[&<>"]/g,
-    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!,
-  );
+type Token =
+  | { kind: "text"; text: string }
+  | { kind: "code"; text: string }
+  | { kind: "code-block"; text: string }
+  | { kind: "bold"; text: string }
+  | { kind: "italic"; text: string }
+  | { kind: "strike"; text: string }
+  | { kind: "link"; text: string; href: string }
+  | { kind: "break" };
 
-// Slack mrkdwn to HTML. Input is escaped first, so only these tags can appear.
-function mrkdwn(text: string) {
-  return escape(text)
-    .replace(/```([\s\S]*?)```/g, (_, c) => `<pre>${c}</pre>`)
-    .replace(
-      /&lt;(https?:[^|&]+)\|([^&]+)&gt;/g,
-      '<a href="$1" target="_blank" rel="noreferrer">$2</a>',
-    )
-    .replace(
-      /&lt;(https?:[^&]+)&gt;/g,
-      '<a href="$1" target="_blank" rel="noreferrer">$1</a>',
-    )
-    .replace(/`([^`]+)`/g, "<code>$1</code>")
-    .replace(/(^|\W)\*([^*\n]+)\*/g, "$1<b>$2</b>")
-    .replace(/(^|\W)_([^_\n]+)_/g, "$1<i>$2</i>")
-    .replace(/~([^~\n]+)~/g, "<s>$1</s>")
-    .replace(/\n/g, "<br>");
+const isWebHref = (value: string) => {
+  try {
+    const { protocol } = new URL(value);
+    return protocol === "http:" || protocol === "https:";
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Read Slack mrkdwn in one pass. Every branch consumes at least one character,
+ * so the scanner always moves forward, and text reaches React as text nodes
+ * instead of an HTML string.
+ */
+function tokenizeMrkdwn(input: string): Token[] {
+  const tokens: Token[] = [];
+  let text = "";
+  let index = 0;
+
+  const flush = () => {
+    if (text) tokens.push({ kind: "text", text });
+    text = "";
+  };
+
+  // A delimited span ends at the next marker on the same line.
+  const delimited = (
+    marker: string,
+    kind: "code" | "bold" | "italic" | "strike",
+  ) => {
+    const end = input.indexOf(marker, index + marker.length);
+    if (end === -1) return false;
+    const body = input.slice(index + marker.length, end);
+    if (!body || body.includes("\n")) return false;
+    flush();
+    tokens.push({ kind, text: body });
+    index = end + marker.length;
+    return true;
+  };
+
+  while (index < input.length) {
+    const rest = input.slice(index);
+    if (rest.startsWith("```")) {
+      const end = input.indexOf("```", index + 3);
+      if (end !== -1) {
+        flush();
+        tokens.push({ kind: "code-block", text: input.slice(index + 3, end) });
+        index = end + 3;
+        continue;
+      }
+    }
+    if (rest.startsWith("`") && delimited("`", "code")) continue;
+    if (rest.startsWith("<")) {
+      const match = /^<([^>|]+)(?:\|([^>]*))?>/.exec(rest);
+      const href = match?.[1]?.trim();
+      if (match && href && isWebHref(href)) {
+        flush();
+        tokens.push({ kind: "link", text: match[2]?.trim() || href, href });
+        index += match[0].length;
+        continue;
+      }
+    }
+    if (rest.startsWith("*") && delimited("*", "bold")) continue;
+    if (rest.startsWith("_") && delimited("_", "italic")) continue;
+    if (rest.startsWith("~") && delimited("~", "strike")) continue;
+    if (rest.startsWith("\n")) {
+      flush();
+      tokens.push({ kind: "break" });
+      index += 1;
+      continue;
+    }
+    text += input[index];
+    index += 1;
+  }
+  flush();
+  return tokens;
+}
+
+function renderMarkdown(text: string): ReactNode[] {
+  return tokenizeMrkdwn(text).map((token, index) => {
+    switch (token.kind) {
+      case "code":
+        return <code key={index}>{token.text}</code>;
+      case "code-block":
+        return <pre key={index}>{token.text}</pre>;
+      case "bold":
+        return <b key={index}>{token.text}</b>;
+      case "italic":
+        return <i key={index}>{token.text}</i>;
+      case "strike":
+        return <s key={index}>{token.text}</s>;
+      case "link":
+        return (
+          <a key={index} href={token.href} target="_blank" rel="noreferrer">
+            {token.text}
+          </a>
+        );
+      case "break":
+        return <br key={index} />;
+      default:
+        return <Fragment key={index}>{token.text}</Fragment>;
+    }
+  });
 }
 
 function Text({
@@ -72,30 +162,42 @@ function Text({
   if (!value) return null;
   if (value.type === "plain_text")
     return <span className={className}>{value.text}</span>;
-  return (
-    <span
-      className={className}
-      dangerouslySetInnerHTML={{ __html: mrkdwn(value.text) }}
-    />
-  );
+  return <span className={className}>{renderMarkdown(value.text)}</span>;
 }
+
+// A card can carry any number, so the axis stops at a fixed tick count instead
+// of trusting the range.
+const MAX_TICKS = 24;
 
 // Axis ticks: about six intervals, steps of 1, 2, 2.5, 3 or 5 per decade.
 function niceTicks(min: number, max: number) {
-  const lo0 = Math.min(0, min);
-  const raw = (max - lo0 || 1) / 6;
-  const mag = 10 ** Math.floor(Math.log10(raw));
-  const step = [1, 2, 2.5, 3, 5, 10]
-    .map((m) => m * mag)
-    .find((v) => v >= raw - 1e-9)!;
+  const lo = Number.isFinite(min) ? Math.min(0, min) : 0;
+  const hi = Number.isFinite(max) && max > lo ? max : lo + 1;
+  const span = hi - lo;
+  if (!Number.isFinite(span) || span <= 0) return [0, 1];
+
+  const raw = span / 6;
+  const magnitude = 10 ** Math.floor(Math.log10(raw));
+  const step =
+    [1, 2, 2.5, 3, 5, 10]
+      .map((m) => m * magnitude)
+      .find((v) => Number.isFinite(v) && v >= raw - 1e-9) ?? raw;
+  const first = Math.floor(lo / step) * step;
+  const last = Math.ceil(hi / step) * step;
+  // A range near Number.MAX_VALUE overflows the rounding above.
+  if (!(step > 0) || !Number.isFinite(first) || !Number.isFinite(last))
+    return [lo, hi];
+
   const out: number[] = [];
   for (
-    let v = Math.floor(lo0 / step) * step;
-    v <= Math.ceil(max / step) * step + step / 1e6;
-    v += step
-  )
+    let v = first, count = 0;
+    v <= last + step / 1e6 && count < MAX_TICKS;
+    count++
+  ) {
     out.push(+v.toFixed(6));
-  return out;
+    v += step;
+  }
+  return out.length ? out : [lo, hi];
 }
 const formatTick = (v: number) =>
   Math.abs(v) >= 10000
@@ -210,11 +312,14 @@ function Chart({ block, colors }: { block: AnyBlock; colors: string[] }) {
   const ticks = niceTicks(Math.min(0, ...values), Math.max(1, ...values));
   const lo = ticks[0]!;
   const hi = ticks.at(-1)!;
+  const scale = Math.max(Math.abs(hi), Math.abs(lo), 1);
+  const nLo = lo / scale;
+  const nRange = hi / scale - nLo || 1;
   const W = 428;
   const T = 8;
   const B = 334;
   const L = 74;
-  const y = (v: number) => B - ((v - lo) / (hi - lo)) * (B - T);
+  const y = (v: number) => B - ((v / scale - nLo) / nRange) * (B - T);
   const isBar = chart.type === "bar";
   // Bars use a band scale over the full width. Lines end early so the last label fits.
   const R = isBar
@@ -272,8 +377,10 @@ function Chart({ block, colors }: { block: AnyBlock; colors: string[] }) {
                     x(i) - (barWidth * series.length) / 2 + barWidth * si;
                   const top = Math.min(y(d.value), y(0));
                   const h = Math.abs(y(0) - y(d.value));
-                  const w = barWidth - (series.length > 1 ? 2 : 0);
-                  const r = Math.min(4, h, w / 2);
+                  const gap =
+                    series.length > 1 ? Math.min(2, barWidth * 0.25) : 0;
+                  const w = Math.max(1, barWidth - gap);
+                  const r = Math.max(0, Math.min(4, h, w / 2));
                   return (
                     <path
                       key={`${si}-${i}`}
@@ -339,6 +446,61 @@ function Table({ block }: { block: AnyBlock }) {
   );
 }
 
+function ActionButton({ element }: { element: AnyBlock }) {
+  const visibleTo: string[] = element.visible_to_user_ids ?? [];
+  return (
+    <span className="sk-action">
+      <span className={`sk-btn ${element.style ?? ""}`}>
+        {element.text?.text}
+      </span>
+      {visibleTo.length > 0 && (
+        <span className="sk-visible" title={visibleTo.join(", ")}>
+          visible to {visibleTo.length}
+        </span>
+      )}
+    </span>
+  );
+}
+
+// A Slack static_select shows its initial option, or the placeholder when the
+// card leaves the choice open.
+function SelectAction({ element }: { element: AnyBlock }) {
+  const initial = element.initial_option;
+  const label = initial?.text?.text ?? element.placeholder?.text;
+  return (
+    <span className="sk-action">
+      <span className={`sk-select${initial ? "" : " empty"}`}>
+        <span>{label ?? "Select an option"}</span>
+        <svg viewBox="0 0 12 12" aria-hidden="true">
+          <path
+            d="M2.5 4.5 6 8l3.5-3.5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </span>
+    </span>
+  );
+}
+
+function RadioAction({ element }: { element: AnyBlock }) {
+  const options: AnyBlock[] = element.options ?? [];
+  const initial = element.initial_option?.value;
+  return (
+    <span className="sk-radio">
+      {options.map((option) => (
+        <span key={option.value} className="sk-radio-option">
+          <i className={option.value === initial ? "on" : ""} />
+          {option.text?.text}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 function Block({ block, colors }: { block: AnyBlock; colors: string[] }) {
   switch (block.type) {
     case "header":
@@ -386,11 +548,15 @@ function Block({ block, colors }: { block: AnyBlock; colors: string[] }) {
     case "actions":
       return (
         <div className="sk-actions">
-          {(block.elements ?? []).map((e: AnyBlock, i: number) => (
-            <span key={i} className={`sk-btn ${e.style ?? ""}`}>
-              {e.text?.text}
-            </span>
-          ))}
+          {(block.elements ?? []).map((e: AnyBlock, i: number) =>
+            e.type === "static_select" ? (
+              <SelectAction key={i} element={e} />
+            ) : e.type === "radio_buttons" ? (
+              <RadioAction key={i} element={e} />
+            ) : (
+              <ActionButton key={i} element={e} />
+            ),
+          )}
         </div>
       );
     case "data_visualization":
