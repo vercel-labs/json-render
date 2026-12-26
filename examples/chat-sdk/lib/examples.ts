@@ -69,6 +69,83 @@ export const examples: Example[] = [
     } as Spec,
   },
   {
+    name: "deploy-approval",
+    label: "Deploy approval",
+    description: "A workflow approval card with a rollout select",
+    spec: {
+      root: "card",
+      elements: {
+        card: {
+          type: "Card",
+          props: {
+            title: "Deploy v2.1.0 to production?",
+            subtitle: "Canary ran for 30 minutes",
+          },
+          children: ["summary", "kpis", "chart", "controls"],
+        },
+        summary: leaf("Text", {
+          content:
+            "The canary served **10% of traffic** for 30 minutes with no errors. Approving rolls the release out with the selected strategy.",
+        }),
+        kpis: {
+          type: "Fields",
+          props: {},
+          children: ["errors", "latency", "owner"],
+        },
+        errors: leaf("Field", { label: "Errors", value: "0" }),
+        latency: leaf("Field", { label: "p95 latency", value: "310ms" }),
+        owner: leaf("Field", { label: "Owner", value: "payments" }),
+        chart: leaf("Chart", {
+          title: "Error rate during canary",
+          chart: {
+            type: "line",
+            categories: ["0m", "10m", "20m", "30m"],
+            series: [{ name: "Canary", values: [0, 0.1, 0.2, 0] }],
+            yLabel: "Percent",
+          },
+        }),
+        controls: {
+          type: "Actions",
+          props: {},
+          children: ["rollout", "region", "approve", "deny"],
+        },
+        rollout: leaf("Select", {
+          id: "rollout",
+          label: "Rollout strategy",
+          options: [
+            { label: "Canary 10%", value: "canary" },
+            { label: "Gradual 50%", value: "gradual" },
+            { label: "Full", value: "full", description: "All at once" },
+          ],
+          initialOption: "canary",
+        }),
+        region: leaf("RadioSelect", {
+          id: "region",
+          label: "Region",
+          options: [
+            { label: "US", value: "us" },
+            { label: "EU", value: "eu" },
+          ],
+          initialOption: "us",
+        }),
+        approve: leaf("Button", {
+          id: "approve",
+          label: "Approve",
+          style: "primary",
+          value: "approved",
+          visibleTo: ["U01APPROVER"],
+        }),
+        deny: leaf("Button", {
+          id: "deny",
+          label: "Deny",
+          style: "danger",
+          value: "denied",
+          visibleTo: ["U01APPROVER"],
+        }),
+      },
+    } as Spec,
+  },
+  {
     name: "incident",
     label: "Incident update",
     description: "Fields and buttons, no chart",

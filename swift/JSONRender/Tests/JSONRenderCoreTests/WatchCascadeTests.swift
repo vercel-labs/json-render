@@ -282,6 +282,170 @@ final class WatchCascadeTests: XCTestCase {
             "The seed plus the one append the budget allows"
         )
     }
+
+    /// A spec whose only watch dispatches the completing action `save`, whose
+    /// success list repeats `count` pushes.
+    private func chainedPushSpec(count: Int) -> Spec {
+        let steps = (0..<count).map { _ in
+            ActionOnSuccessStep.action(
+                ActionOnSuccessStepAction(
+                    action: "pushState",
+                    params: [
+                        "statePath": .value(.string("/items")),
+                        "value": .value(.string("x")),
+                    ]
+                )
+            )
+        }
+        return Spec(
+            root: "t",
+            elements: [
+                "t": UIElement(
+                    type: "Text",
+                    props: [:],
+                    watch: [
+                        "/trigger": .actionBinding(
+                            ActionBinding(action: "save", onSuccess: .array(steps))
+                        )
+                    ]
+                )
+            ],
+            state: ["items": .array([])]
+        )
+    }
+
+    func testChainedWatchStepsShareTheCascadeBudget() async throws {
+        // A watch binding can dispatch an action whose handler list repeats a
+        // push thousands of times. Those steps run inside the binding's
+        // dispatch, so they draw from the same cascade budget as the binding.
+        let recorder = WarningRecorder()
+        let spec = chainedPushSpec(count: 5000)
+        let store = StateStore(spec: spec)
+        let dispatches = Box<Int>(0)
+        let dispatcher = ActionDispatcher(store: store, handlers: ["save": { _ in }])
+        dispatcher.onDispatch = { _ in dispatches.value += 1 }
+        let tracker = WatchTracker()
+        tracker.snapshot(watches(spec, store, dispatcher))
+
+        store.set("/trigger", .number(1))
+        await tracker.process(
+            watches(spec, store, dispatcher),
+            dispatcher: dispatcher,
+            store: store
+        )
+
+        XCTAssertEqual(
+            dispatches.value,
+            WatchTracker.defaultMaxCascadeDispatches,
+            "One root dispatch and 63 chained steps fill the shared budget"
+        )
+        XCTAssertEqual(
+            store.get("/items")?.arrayValue?.count,
+            WatchTracker.defaultMaxCascadeDispatches - 1,
+            "Every chained step after the root dispatch ran"
+        )
+        XCTAssertTrue(
+            recorder.messages.contains { $0.contains("Stopped watch actions") },
+            "Stopping the chained steps warns instead of failing silently"
+        )
+    }
+
+    func testWatchChainStopsAtZeroChainLimit() async throws {
+        let recorder = WarningRecorder()
+        let spec = chainedPushSpec(count: 5000)
+        let store = StateStore(spec: spec)
+        let handled = Box<Int>(0)
+        let dispatcher = ActionDispatcher(
+            store: store,
+            handlers: ["save": { _ in handled.value += 1 }]
+        )
+        // A zero or negative per-dispatch limit still lets the root handler run
+        // and allows no chained steps, whatever the cascade budget holds.
+        dispatcher.maxChainSteps = 0
+        let tracker = WatchTracker()
+        tracker.snapshot(watches(spec, store, dispatcher))
+
+        store.set("/trigger", .number(1))
+        await tracker.process(
+            watches(spec, store, dispatcher),
+            dispatcher: dispatcher,
+            store: store
+        )
+
+        XCTAssertEqual(handled.value, 1, "The root handler ran")
+        XCTAssertEqual(store.get("/items")?.arrayValue?.count, 0, "No chained step ran")
+        XCTAssertTrue(
+            recorder.messages.contains { $0.contains("Stopped chained steps") },
+            "The cut warns instead of failing silently"
+        )
+    }
+
+    func testWatchChainStopsAtNegativeChainLimit() async throws {
+        let spec = chainedPushSpec(count: 5000)
+        let store = StateStore(spec: spec)
+        let handled = Box<Int>(0)
+        let dispatcher = ActionDispatcher(
+            store: store,
+            handlers: ["save": { _ in handled.value += 1 }]
+        )
+        dispatcher.maxChainSteps = -1
+        let tracker = WatchTracker()
+        tracker.snapshot(watches(spec, store, dispatcher))
+
+        store.set("/trigger", .number(1))
+        await tracker.process(
+            watches(spec, store, dispatcher),
+            dispatcher: dispatcher,
+            store: store
+        )
+
+        XCTAssertEqual(handled.value, 1, "The root handler ran")
+        XCTAssertEqual(store.get("/items")?.arrayValue?.count, 0, "No chained step ran")
+    }
+
+    func testCascadeWarningLoggerCanReadTheTracker() async throws {
+        // The tracker reports a spent cascade budget after it releases its
+        // lock, so a logger that reads the tracker cannot deadlock it.
+        let spec = chainedPushSpec(count: 5000)
+        let store = StateStore(spec: spec)
+        let dispatcher = ActionDispatcher(store: store, handlers: ["save": { _ in }])
+        let tracker = WatchTracker(maxCascadeDispatches: 8)
+        tracker.snapshot(watches(spec, store, dispatcher))
+
+        let reentered = Box(false)
+        let previous = JSONRenderLog.handler
+        JSONRenderLog.handler = { message in
+            previous?(message)
+            guard message.contains("Stopped watch actions") else { return }
+            tracker.addBaselines([])
+            _ = tracker.trackedWatchCount
+            reentered.value = true
+        }
+        defer { JSONRenderLog.handler = previous }
+
+        store.set("/trigger", .number(1))
+        let done = DispatchSemaphore(value: 0)
+        Task.detached {
+            await tracker.process(
+                buildRenderTreeWithWatches(
+                    spec: spec,
+                    registry: Fixtures.recordingRegistry(),
+                    store: store,
+                    dispatcher: dispatcher
+                ).watches,
+                dispatcher: dispatcher,
+                store: store
+            )
+            done.signal()
+        }
+
+        XCTAssertEqual(
+            done.wait(timeout: .now() + 5),
+            .success,
+            "The warning logger can call back into the tracker"
+        )
+        XCTAssertTrue(reentered.value, "The cascade warning reached the logger")
+    }
 }
 
 /// Counts calls from concurrent action handlers.

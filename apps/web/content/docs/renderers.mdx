@@ -98,6 +98,13 @@ All renderers share the same workflow:
       </td>
       <td>Terminal UI (via Ink)</td>
     </tr>
+    <tr>
+      <td>TUI</td>
+      <td>
+        <code>@json-render/tui</code>
+      </td>
+      <td>Native terminal UI (via Vercel Labs tui)</td>
+    </tr>
   </tbody>
 </table>
 
@@ -330,6 +337,69 @@ const { registry } = defineRegistry(catalog, { components: {} });
 
 See the [@json-render/ink API reference](/docs/api/ink) for details.
 
+## TUI (Native Terminal)
+
+Render specs with [Vercel Labs `tui`](https://tui-sdk.dev) as immediate-mode terminal widgets, then run the same file on Node.js or compile it to a native executable with `scriptc`. Standard components cover layout, input, dialogs, diffs, meters, charts, and canvas drawing, and custom renderers merge in through the `components` option.
+
+```typescript
+import { runTui } from "@json-render/tui";
+
+const app = runTui({ spec });
+const outcome = await app.done();
+```
+
+TUI owns the session lifecycle: spec streaming, state, actions, confirmations, and exit results. It also exposes the running app over MCP through `tui/agent`. Ink renders React components, while TUI draws the terminal directly; use TUI when you need a compiled binary or agent access.
+
+See the [@json-render/tui API reference](/docs/api/tui) for details.
+
 ## Custom Renderers
 
 You can build your own renderer for any output target. See the [Custom Schema & Renderer](/docs/custom-schema) guide for how to define a custom schema and wire it to your own rendering logic.
+
+## Security
+
+Treat every value in a spec as untrusted input. Specs are frequently produced
+by an AI model or shared between users, and a URL prop is the most direct way
+for that input to run code: a `javascript:` URL in an `href` runs script when
+the user clicks it.
+
+The built-in components validate every URL prop (`href`, `src`, and similar),
+including URLs that are fetched rather than opened, such as image sources, 3D
+model and splat files, and extruded-text fonts. Validation uses `sanitizeUrl`
+from `@json-render/core`. It allows `http:`, `https:`, `mailto:`, `tel:`, and
+relative URLs such as `/path`, `./path`, `#hash`, and `?query`. It rejects
+`javascript:`, `data:`, `vbscript:`, `file:`, and every other scheme, including
+values that hide the scheme with uppercase letters, whitespace, control
+characters, or HTML character references.
+
+A rejected URL renders no navigation. Links point nowhere (or cancel the
+click), and images render their placeholder or nothing. The raw value is never
+passed to the DOM.
+
+Custom components must use the same check. Import `sanitizeUrl` and pass every
+spec-provided URL through it before rendering:
+
+```tsx
+import { sanitizeUrl } from "@json-render/core";
+
+function Link({ props }: { props: { href?: string; text: string } }) {
+  const href = sanitizeUrl(props.href);
+  return (
+    <a
+      href={href ?? "#"}
+      onClick={href ? undefined : (event) => event.preventDefault()}
+    >
+      {props.text}
+    </a>
+  );
+}
+```
+
+To allow a scheme the built-in list does not cover, add it explicitly:
+
+```ts
+const href = sanitizeUrl(props.href, { additionalSchemes: ["sms"] });
+```
+
+Add only schemes you trust. Keep `javascript:` and `data:` blocked unless a
+component needs an inline payload and handles it without navigation.

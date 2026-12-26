@@ -4,6 +4,68 @@ title: "Changelog"
 
 Notable changes and updates to json-render.
 
+## v0.24.0
+
+December 9, 2026
+
+### New: TUI Renderer
+
+Added `@json-render/tui`, a terminal renderer built on Vercel Labs `tui` that runs on Node.js 24 or later and compiles to a native executable with `scriptc`. It includes a 16-component catalog, immediate-mode layout, `runTui` and `createTestTui`, and a session state machine for streamed JSONL patches. The `examples/tui-agent` CLI shows approval forms, a diff picker, and a service inspector, and exposes the running app to agents through `tui/agent` MCP.
+
+### New: Server Rendering
+
+`evaluateStaticSpec` resolves visibility, dynamic props, repeats, slots, and catalog checks into a static tree in one pass. React, Vue, Svelte, and Solid now ship `/server` entry points, React includes RSC support, and the Next.js and TanStack Start server entry points add `renderPage`. Server-rendered specs ship without the renderer runtime in browser chunks.
+
+### New: MCP Tasks, Elicitation, Events, and WebMCP
+
+`@json-render/mcp` adds subpaths for long-running task tools (`/tasks`), form and URL elicitation with signed request state (`/elicitation`), SEP-3415 events over poll and push streams (`/events`), and browser-side WebMCP tools registered on `document.modelContext` (`/webmcp`).
+
+### New: Action Follow-ups and `$value` Conditions
+
+`onSuccess` and `onError` accept an ordered array of steps, so a handler can update state and then invoke an action or navigate. Visibility conditions accept `$value` as the left-hand source, and comparison operands can use custom directives.
+
+### New: React Email Options
+
+`renderToHtml` and `renderToPlainText` accept `functions` and `directives`, warn on unknown components, and `Image` supports `className` and `href`.
+
+### Fixed: Validation and Catalog Schema
+
+`catalog.validate()` checks concrete props against each component's schema when a catalog registers more than one component, with full issue paths. `catalog.jsonSchema()` now includes element-level `on` bindings, and `catalog.validate()` keeps them.
+
+### Fixed: Streaming Paths and Prose
+
+Patch paths that walk through `null` no longer throw. Stream transforms batch prose, preserve line breaks, and share path and text-splitting rules with `splitSpecText`.
+
+### Fixed: React Streams and Bound Inputs
+
+Aborting a superseded stream no longer clears `isStreaming` on its replacement, bound inputs render independently, and catalog validation keeps top-level `state`.
+
+### Fixed: Chat Action IDs
+
+Duplicate button IDs inside an `Actions` group are reported as validation errors, and partial cards keep only the first button of each ID while streaming.
+
+### Fixed: Directives
+
+`$t` substitutes parameters literally, and `$truncate` slices by Unicode code points.
+
+### Fixed: MCP Apps
+
+`useJsonRenderApp` reads specs from `structuredContent`, closed app instances can no longer overwrite an active connection, ESM resolves the right types, and `createMcpApp()` is awaited.
+
+### Improved: React 18 Support
+
+React, Devtools React, MCP, and Remotion accept React `^18.0.0 || ^19.0.0` and emit declarations that work with `@types/react` 18.0 through 18.2.
+
+### Improved: MCP Tool Schema
+
+`createMcpApp` builds a catalog-driven spec schema that keeps `watch` and `state`, rejects unknown props, returns `isError` on validation failures, and uses a shorter default description.
+
+### Improved: Documentation
+
+Added the `@json-render/tui` API reference, package README, and skill, documented `evaluateStaticSpec` and the server entry points, refreshed the API docs, rewrote the README, and added a CONTRIBUTING guide.
+
+---
+
 ## v0.23.2
 
 November 18, 2026

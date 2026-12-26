@@ -13,7 +13,7 @@
     "start": "next start",
     "test:routes": "node scripts/test-routes.mjs",
     "lint": "eslint --max-warnings 0",
-    "check-types": "fumadocs-mdx && next typegen && tsc --noEmit"
+    "check-types": "fumadocs-mdx && next typegen && fumadocs-mdx && tsc --noEmit"
   },
   "dependencies": {
     "@ai-sdk/gateway": "^3.0.13",

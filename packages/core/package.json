@@ -1,6 +1,6 @@
 {
   "name": "@json-render/core",
-  "version": "0.23.2",
+  "version": "0.24.0",
   "license": "Apache-2.0",
   "description": "JSON becomes real things. Define your catalog, register your components, let AI generate.",
   "keywords": [
@@ -50,13 +50,11 @@
     "check-types": "tsc -p tsconfig.check.json",
     "typecheck": "tsc --noEmit"
   },
-  "dependencies": {
-    "zod": "^4.3.6"
-  },
   "devDependencies": {
     "@internal/typescript-config": "workspace:*",
     "tsup": "^8.0.2",
-    "typescript": "^5.4.5"
+    "typescript": "^5.4.5",
+    "zod": "^4.3.6"
   },
   "peerDependencies": {
     "zod": "^4.0.0"

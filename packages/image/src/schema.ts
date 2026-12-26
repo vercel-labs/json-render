@@ -22,6 +22,7 @@ export const schema = defineSchema(
           repeat: { ...s.any(), ...s.optional() },
         }),
       ),
+      state: { ...s.record(s.any()), ...s.optional() },
     }),
 
     catalog: s.object({

@@ -24,7 +24,14 @@ export type {
 export { standardComponents } from "./components";
 
 // Server-side render functions
-export { renderToSvg, renderToPng, type RenderOptions } from "./render";
+export {
+  renderToSvg,
+  renderToPng,
+  buildTree,
+  type RenderOptions,
+  type BuildTreeResult,
+  type SatoriExtraOptions,
+} from "./render";
 
 // Catalog definitions
 export {

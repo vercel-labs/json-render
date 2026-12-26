@@ -2,6 +2,7 @@
   import type { Snippet } from "svelte";
   import type { BaseComponentProps } from "@json-render/svelte";
   import type { ShadcnProps } from "./catalog.js";
+  import { cn } from "./lib/utils.js";
 
   interface Props extends BaseComponentProps<ShadcnProps<"Stack">> {
     children?: Snippet;
@@ -14,6 +15,7 @@
     sm: "gap-2",
     md: "gap-3",
     lg: "gap-4",
+    xl: "gap-6",
   };
 
   const alignMap: Record<string, string> = {
@@ -33,7 +35,14 @@
 </script>
 
 <div
-  class={`flex ${props.direction === "horizontal" ? "flex-row flex-wrap" : "flex-col"} ${gapMap[props.gap ?? "md"] ?? "gap-3"} ${alignMap[props.align ?? "start"] ?? "items-start"} ${justifyMap[props.justify ?? "start"] ?? ""}`}
+  class={cn(
+    "flex min-w-0 [:where(&)>*]:min-w-0",
+    props.direction === "horizontal" ? "flex-row flex-wrap" : "flex-col",
+    gapMap[props.gap ?? "md"] ?? "gap-3",
+    alignMap[props.align ?? "start"] ?? "items-start",
+    justifyMap[props.justify ?? "start"] ?? "",
+    props.className,
+  )}
 >
   {@render children?.()}
 </div>

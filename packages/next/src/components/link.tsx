@@ -2,6 +2,7 @@
 
 import React, { type ReactNode } from "react";
 import NextLink from "next/link";
+import { sanitizeUrl } from "@json-render/core";
 import type { ComponentRenderProps } from "@json-render/react";
 
 /**
@@ -38,9 +39,18 @@ export function Link({ element, children }: ComponentRenderProps<LinkProps>) {
   const { href, replace, prefetch, className, style } =
     element.props as LinkProps;
 
+  const safeHref = sanitizeUrl(href);
+  if (safeHref === undefined) {
+    return (
+      <span className={className} style={style}>
+        {children}
+      </span>
+    );
+  }
+
   return (
     <NextLink
-      href={href}
+      href={safeHref}
       replace={replace}
       prefetch={prefetch}
       className={className}

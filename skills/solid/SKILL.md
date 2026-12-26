@@ -201,3 +201,11 @@ await stream.send("Create a support dashboard");
 ```
 
 Use `useChatUI` for chat + UI generation flows.
+
+## Server Rendering (`@json-render/solid/server`)
+
+Use `@json-render/solid/server` for SSR with `renderToString` from `solid-js/web` without DOM-only builds:
+
+- Exports: `renderSpec(spec, options)`, `ServerRenderer`, and types `ServerComponentProps`, `ServerElementInfo`, `ServerComponent`, `ServerComponents<C>`, `ServerRegistry`, `ServerRenderOptions`, `ServerRendererProps`.
+- Components receive `{ props, element, children, slots }`, where `element` is `{ key, type, repeatIndex? }` (`repeatIndex` only on repeated children, keeping the original array index after filtering). Evaluates static errors eagerly and resolves `children` and `slots` lazily inside parent Solid context providers.
+- Fatal evaluation errors always throw `StaticEvalError`; element errors throw unless `onError` is provided.

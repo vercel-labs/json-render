@@ -117,3 +117,28 @@ The layout is a Client Component because `registry` holds functions. Keep `<html
 ## Documentation
 
 See the [json-render documentation](https://json-render.dev/docs/api/next) for full API reference.
+
+## Server-only rendering (`renderPage`)
+
+Use `renderPage` from `@json-render/next/server` in Next.js App Router Server Components to render `getPageData()` output (including `layoutSpec` and `Slot`) without mounting the client `PageRenderer` or shipping `@json-render/react` and Zod to the browser.
+
+```tsx
+import { notFound } from "next/navigation";
+import { renderPage } from "@json-render/next/server";
+import { getPageData } from "@/lib/app";
+import { catalog } from "@/lib/catalog";
+import { components } from "@/lib/server-components";
+
+export default async function Page({
+  params,
+}: {
+  params: Promise<{ slug?: string[] }>;
+}) {
+  const data = await getPageData({ params });
+  if (!data) notFound();
+  return renderPage(data, { components, catalog });
+}
+```
+
+- Merges `data.initialState` beneath `options.state`, injects the page into `layoutSpec`'s `Slot`, and enforces a composed node budget across layout and page.
+- Sync Server Components, `async` Server Components, and `"use client"` islands all work in `components`.

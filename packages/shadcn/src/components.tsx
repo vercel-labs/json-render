@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { sanitizeUrl } from "@json-render/core";
 import {
   useBoundProp,
   useStateBinding,
@@ -229,8 +230,13 @@ export const shadcnComponents = {
     return (
       <div
         className={cn(
-          "flex",
+          "flex min-w-0",
           isHorizontal ? "flex-row flex-wrap" : "flex-col",
+          // Let flex children (e.g. a wide Table) shrink and scroll inside
+          // their own box instead of widening the page. `:where()` keeps the
+          // child selector at zero specificity so a child's own deliberate
+          // `min-w-*` (e.g. Toggle `min-w-9`) still wins the cascade.
+          "[:where(&)>*]:min-w-0",
           gapClass,
           alignClass,
           justifyClass,
@@ -243,13 +249,16 @@ export const shadcnComponents = {
   },
 
   Grid: ({ props, children }: BaseComponentProps<ShadcnProps<"Grid">>) => {
+    // Responsive stair-step: generated specs pick `columns` for a desktop
+    // layout, so each tier collapses toward a single column on small screens.
+    // Keep these as full class strings so Tailwind can statically scan them.
     const colsMap: Record<number, string> = {
       1: "grid-cols-1",
-      2: "grid-cols-2",
-      3: "grid-cols-3",
-      4: "grid-cols-4",
-      5: "grid-cols-5",
-      6: "grid-cols-6",
+      2: "grid-cols-1 sm:grid-cols-2",
+      3: "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3",
+      4: "grid-cols-1 sm:grid-cols-2 lg:grid-cols-4",
+      5: "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5",
+      6: "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6",
     };
     const gridGapMap: Record<string, string> = {
       sm: "gap-2",
@@ -263,7 +272,19 @@ export const shadcnComponents = {
     const gridGap = gridGapMap[props.gap ?? "md"] ?? "gap-3";
 
     return (
-      <div className={cn("grid", cols, gridGap, props.className)}>
+      <div
+        className={cn(
+          "grid min-w-0",
+          // Grid items default to `min-width: auto`; letting them shrink keeps
+          // wide children (e.g. a Table) scrolling in their own box. Wrapped in
+          // `:where()` so the zero-specificity child rule never beats a child's
+          // own `min-w-*` in Tailwind 4's cascade.
+          "[:where(&)>*]:min-w-0",
+          cols,
+          gridGap,
+          props.className,
+        )}
+      >
         {children}
       </div>
     );
@@ -504,10 +525,11 @@ export const shadcnComponents = {
   },
 
   Image: ({ props }: BaseComponentProps<ShadcnProps<"Image">>) => {
-    if (props.src) {
+    const src = sanitizeUrl(props.src);
+    if (src) {
       return (
         <img
-          src={props.src}
+          src={src}
           alt={props.alt ?? ""}
           width={props.width ?? undefined}
           height={props.height ?? undefined}
@@ -526,6 +548,7 @@ export const shadcnComponents = {
   },
 
   Avatar: ({ props }: BaseComponentProps<ShadcnProps<"Avatar">>) => {
+    const src = sanitizeUrl(props.src);
     const name = props.name || "?";
     const initials = name
       .split(" ")
@@ -542,7 +565,7 @@ export const shadcnComponents = {
 
     return (
       <AvatarPrimitive className={sizeClass}>
-        {props.src && <AvatarImage src={props.src} alt={name} />}
+        {src && <AvatarImage src={src} alt={name} />}
         <AvatarFallback>{initials}</AvatarFallback>
       </AvatarPrimitive>
     );
@@ -885,12 +908,17 @@ export const shadcnComponents = {
       bindings?.value ?? "",
       hasValidation ? { checks: props.checks ?? [], validateOn } : undefined,
     );
-
     return (
       <div className="space-y-2">
         {props.label && <Label>{props.label}</Label>}
         <RadioGroup
           value={value}
+          orientation={props.direction ?? undefined}
+          className={
+            props.direction === "horizontal"
+              ? "flex flex-wrap items-center gap-4"
+              : undefined
+          }
           onValueChange={(v) => {
             setValue(v);
             if (hasValidation && validateOn === "change") validate();
@@ -1021,11 +1049,19 @@ export const shadcnComponents = {
   },
 
   Link: ({ props, on }: BaseComponentProps<ShadcnProps<"Link">>) => {
+    const href = sanitizeUrl(props.href);
+    const target =
+      props.target === "_blank" || props.target === "_self"
+        ? props.target
+        : undefined;
     return (
       <a
-        href={props.href ?? "#"}
+        href={href ?? "#"}
+        target={target}
+        rel={target === "_blank" ? "noopener noreferrer" : undefined}
         className="text-primary underline-offset-4 hover:underline text-sm font-medium"
         onClick={(e) => {
+          if (href === undefined) e.preventDefault();
           const press = on("press");
           if (press.shouldPreventDefault) e.preventDefault();
           press.emit();

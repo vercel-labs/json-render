@@ -7,6 +7,12 @@ import {
   _resetWarnedComputedFns,
 } from "./props";
 import type { PropResolutionContext } from "./props";
+import {
+  DEFAULT_MAX_EXPANDED_STRING,
+  DEFAULT_MAX_EXPANDED_TEXT,
+  TextBudget,
+  TextBudgetError,
+} from "./text-budget";
 
 // =============================================================================
 // resolvePropValue
@@ -661,5 +667,92 @@ describe("$template expressions", () => {
       ctx,
     );
     expect(result).toBe("Alice - ok");
+  });
+});
+
+// =============================================================================
+// Expanded text budgets
+// =============================================================================
+
+describe("expanded text budgets", () => {
+  it("rejects a template that doubles past its shared budget", () => {
+    const budget = new TextBudget({
+      maxStringLength: 4_096,
+      maxTotalChars: 65_536,
+    });
+    const stateModel: Record<string, unknown> = { text: "x".repeat(64) };
+    let failure: unknown;
+    let steps = 0;
+    for (let step = 0; step < 20 && failure === undefined; step += 1) {
+      try {
+        stateModel.text = resolvePropValue(
+          { $template: "${/text}${/text}" },
+          { stateModel, textBudget: budget },
+        );
+        steps += 1;
+      } catch (cause) {
+        failure = cause;
+      }
+    }
+    expect(failure).toBeInstanceOf(TextBudgetError);
+    expect(steps).toBeGreaterThan(0);
+    expect(String(stateModel.text).length).toBeLessThanOrEqual(4_096);
+  });
+
+  it("shares one budget across every prop of an element", () => {
+    const budget = new TextBudget({
+      maxStringLength: 1_000,
+      maxTotalChars: 1_500,
+    });
+    const ctx: PropResolutionContext = {
+      stateModel: { text: "y".repeat(800) },
+      textBudget: budget,
+    };
+    expect(resolveElementProps({ a: { $template: "${/text}" } }, ctx)).toEqual({
+      a: "y".repeat(800),
+    });
+    expect(() =>
+      resolveElementProps({ a: { $template: "${/text}" } }, ctx),
+    ).toThrow(TextBudgetError);
+  });
+
+  it("bounds a template that resolves without a shared budget", () => {
+    const stateModel = { text: "z".repeat(DEFAULT_MAX_EXPANDED_STRING) };
+    expect(() =>
+      resolvePropValue({ $template: "${/text}${/text}" }, { stateModel }),
+    ).toThrow(TextBudgetError);
+  });
+
+  it("still resolves ordinary templates with a budget", () => {
+    const budget = new TextBudget();
+    const ctx: PropResolutionContext = {
+      stateModel: { user: { name: "Ada" }, count: 2 },
+      textBudget: budget,
+    };
+    expect(
+      resolvePropValue({ $template: "Hi ${/user/name}, ${/count} items" }, ctx),
+    ).toBe("Hi Ada, 2 items");
+    expect(budget.remainingChars).toBeLessThan(DEFAULT_MAX_EXPANDED_TEXT);
+  });
+
+  it("charges a literal $template against the shared budget", () => {
+    const budget = new TextBudget({ maxStringLength: 8, maxTotalChars: 20 });
+    const ctx: PropResolutionContext = { stateModel: {}, textBudget: budget };
+    expect(resolvePropValue({ $template: "12345678" }, ctx)).toBe("12345678");
+    expect(budget.remainingChars).toBe(12);
+    expect(() => resolvePropValue({ $template: "123456789" }, ctx)).toThrow(
+      /exceeds 8 characters/,
+    );
+  });
+
+  it("rejects a template reference that has no text form", () => {
+    const budget = new TextBudget();
+    const ctx: PropResolutionContext = {
+      stateModel: { row: { id: 1 } },
+      textBudget: budget,
+    };
+    expect(() => resolvePropValue({ $template: "${/row}" }, ctx)).toThrow(
+      TextBudgetError,
+    );
   });
 });

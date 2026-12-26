@@ -1,6 +1,6 @@
 {
   "name": "@json-render/next",
-  "version": "0.23.2",
+  "version": "0.24.0",
   "license": "Apache-2.0",
   "description": "Next.js renderer for @json-render/core. JSON becomes full Next.js applications with routes, layouts, metadata, and SSR.",
   "keywords": [
@@ -59,7 +59,9 @@
   },
   "devDependencies": {
     "@internal/typescript-config": "workspace:*",
+    "@types/node": "^22.0.0",
     "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
     "next": "16.2.1",
     "tsup": "^8.0.2",
     "typescript": "^5.4.5"

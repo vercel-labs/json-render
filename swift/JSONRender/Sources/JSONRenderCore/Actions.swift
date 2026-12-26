@@ -150,60 +150,190 @@ public struct ResolvedAction: Equatable, Sendable {
 /// had their turn, so a host cannot accidentally shadow `setState`.
 public typealias ActionHandler = @Sendable ([String: JSONValue]) async throws -> Void
 
+/// The steps one chain of action dispatches may still run.
+///
+/// A chain starts at one dispatch and follows the chained steps in the
+/// `onSuccess` and `onError` lists of the bindings it runs. A list can repeat
+/// the same step thousands of times, and a watch reruns the list on every
+/// state change, so each step draws from this budget and the chain stops once
+/// it is spent.
+///
+/// A budget can also charge a bound its owner keeps, such as a watch tracker's
+/// cascade budget, so one dispatch honors both limits. The own limit is checked
+/// first, so an exhausted limit never spends an owner slot.
+public final class ActionChainBudget: @unchecked Sendable {
+    private let lock = NSLock()
+    private var remaining: Int
+    private var reportedExhausted = false
+    /// Runs once, when the budget refuses its first step.
+    private let onExhausted: (@Sendable () -> Void)?
+    /// The bound the owner keeps for the whole chain. Each step has to fit it
+    /// too.
+    private let takeFromOwner: (@Sendable () -> Bool)?
+
+    /// A budget that allows `limit` steps and, when `takeFromOwner` is set,
+    /// charges each step to the owner's bound as well.
+    public init(
+        limit: Int,
+        takeFromOwner: (@Sendable () -> Bool)? = nil,
+        onExhausted: (@Sendable () -> Void)? = nil
+    ) {
+        self.remaining = max(0, limit)
+        self.reportedExhausted = false
+        self.onExhausted = onExhausted
+        self.takeFromOwner = takeFromOwner
+    }
+
+    /// Takes one step from the budget and reports whether it may run.
+    public func consume() -> Bool {
+        lock.lock()
+        guard remaining > 0 else {
+            let report = !reportedExhausted
+            reportedExhausted = true
+            lock.unlock()
+            // Report outside the lock: the handler logs and may call back in.
+            if report {
+                onExhausted?()
+            }
+            return false
+        }
+        remaining -= 1
+        lock.unlock()
+        // The owner's bound is checked without this lock, so an owner that
+        // reports through its own logger cannot deadlock here. Refund the
+        // reserved local slot if the owner rejects the step.
+        if let takeFromOwner, !takeFromOwner() {
+            lock.lock()
+            remaining += 1
+            lock.unlock()
+            return false
+        }
+        return true
+    }
+}
+
 /// Context for one action execution, mirroring core's `ActionExecutionContext`.
 public struct ActionExecutionContext {
     public var action: ResolvedAction
     public var handler: ActionHandler
     public var setState: (String, JSONValue) -> Void
     public var navigate: ((String) -> Void)?
-    public var executeAction: ((ActionBinding) async -> Void)?
+    /// Runs another action binding. A step that throws reaches the enclosing
+    /// handler's `onError` steps, the way core's `executeAction` propagates.
+    public var executeAction: ((ActionBinding) async throws -> Void)?
+    /// The steps this execution may still run, including chained steps. Steps
+    /// past the budget are skipped. Without a budget every step runs.
+    public var chainSteps: ActionChainBudget?
 
     public init(
         action: ResolvedAction,
         handler: @escaping ActionHandler,
         setState: @escaping (String, JSONValue) -> Void,
         navigate: ((String) -> Void)? = nil,
-        executeAction: ((ActionBinding) async -> Void)? = nil
+        executeAction: ((ActionBinding) async throws -> Void)? = nil,
+        chainSteps: ActionChainBudget? = nil
     ) {
         self.action = action
         self.handler = handler
         self.setState = setState
         self.navigate = navigate
         self.executeAction = executeAction
+        self.chainSteps = chainSteps
+    }
+
+    /// Takes one step from the chain budget. Returns false when the chain has
+    /// spent its budget and the step must not run.
+    func takeChainStep() -> Bool {
+        chainSteps?.consume() ?? true
     }
 }
 
-/// Runs a handler and then its `onSuccess` or `onError` handler. Errors are
-/// rethrown when the binding has no `onError`, the same way core behaves.
+extension ActionOnSuccess {
+    /// The ordered steps this handler runs, normalizing a single step and a
+    /// list of steps the way core's `toSteps` does.
+    public var steps: [ActionOnSuccessStep] {
+        switch self {
+        case .actionOnSuccessStep(let step):
+            return [step]
+        case .array(let steps):
+            return steps
+        }
+    }
+}
+
+extension ActionOnError {
+    /// The ordered steps this handler runs, normalizing a single step and a
+    /// list of steps the way core's `toSteps` does.
+    public var steps: [ActionOnErrorStep] {
+        switch self {
+        case .actionOnErrorStep(let step):
+            return [step]
+        case .array(let steps):
+            return steps
+        }
+    }
+}
+
+/// Runs one success step: `navigate`, `set`, or a chained action.
+func runOnSuccessStep(_ step: ActionOnSuccessStep, context: ActionExecutionContext) async throws {
+    switch step {
+    case .navigate(let path):
+        context.navigate?(path)
+    case .set(let values):
+        for (path, value) in values {
+            context.setState(path, value)
+        }
+    case .action(let chained):
+        try await context.executeAction?(ActionBinding(action: chained.action, params: chained.params))
+    }
+}
+
+/// Runs one error step, resolving a `$error.message` value to the thrown
+/// error's message.
+func runOnErrorStep(
+    _ step: ActionOnErrorStep,
+    error: Error,
+    context: ActionExecutionContext
+) async throws {
+    switch step {
+    case .set(let values):
+        for (path, value) in values {
+            let resolved: JSONValue
+            if value == .string("$error.message") {
+                resolved = .string(error.localizedDescription)
+            } else {
+                resolved = value
+            }
+            context.setState(path, resolved)
+        }
+    case .action(let chained):
+        try await context.executeAction?(ActionBinding(action: chained.action, params: chained.params))
+    }
+}
+
+/// Runs a handler and then its `onSuccess` or `onError` steps, in order.
+///
+/// A single step and a list of steps take the same path, matching core's
+/// `toSteps`. A step that throws stops the remaining success steps and runs the
+/// error steps; a throwing error step propagates. Errors are rethrown when the
+/// binding has no `onError`, the same way core behaves.
+///
+/// Each step draws one unit from `context.chainSteps`, so a handler list that
+/// repeats a step stops once the chain budget is spent instead of running the
+/// whole list.
 public func executeAction(_ context: ActionExecutionContext) async throws {
     do {
         try await context.handler(context.action.params)
         guard let onSuccess = context.action.onSuccess else { return }
-        switch onSuccess {
-        case .navigate(let path):
-            context.navigate?(path)
-        case .set(let values):
-            for (path, value) in values {
-                context.setState(path, value)
-            }
-        case .action(let chained):
-            await context.executeAction?(ActionBinding(action: chained.action, params: chained.params))
+        for step in onSuccess.steps {
+            guard context.takeChainStep() else { return }
+            try await runOnSuccessStep(step, context: context)
         }
     } catch {
         guard let onError = context.action.onError else { throw error }
-        switch onError {
-        case .set(let values):
-            for (path, value) in values {
-                let resolved: JSONValue
-                if value == .string("$error.message") {
-                    resolved = .string(error.localizedDescription)
-                } else {
-                    resolved = value
-                }
-                context.setState(path, resolved)
-            }
-        case .action(let chained):
-            await context.executeAction?(ActionBinding(action: chained.action, params: chained.params))
+        for step in onError.steps {
+            guard context.takeChainStep() else { return }
+            try await runOnErrorStep(step, error: error, context: context)
         }
     }
 }
@@ -246,6 +376,15 @@ public final class ActionDispatcher: @unchecked Sendable {
     /// The deepest nesting a state write may have. A value nested deeper is
     /// dropped with the byte limit's warning.
     public var maxStateWriteDepth = 100
+    /// The most steps one dispatch may run, including the chained steps in the
+    /// `onSuccess` and `onError` lists of the bindings it runs.
+    ///
+    /// A list can repeat the same step thousands of times, so an unbounded
+    /// list would run all of them from one click or one watch pass.
+    public var maxChainSteps = ActionDispatcher.defaultMaxChainSteps
+
+    /// The default number of steps one dispatch may run.
+    public static let defaultMaxChainSteps = 64
 
     private let store: StateStore
 
@@ -265,7 +404,62 @@ public final class ActionDispatcher: @unchecked Sendable {
     }
 
     /// Resolves and runs one binding.
+    ///
+    /// A failure the binding does not handle is logged, so a spec cannot
+    /// unbalance the host.
     public func dispatch(_ binding: ActionBinding, resolvedParams: [String: JSONValue]? = nil) async {
+        await dispatch(
+            binding,
+            resolvedParams: resolvedParams,
+            chainSteps: makeChainBudget(for: binding.action)
+        )
+    }
+
+    /// Resolves and runs one binding with a caller's chain budget, which lets a
+    /// watch pass share its cascade budget with the steps the binding chains.
+    func dispatch(
+        _ binding: ActionBinding,
+        resolvedParams: [String: JSONValue]? = nil,
+        chainSteps: ActionChainBudget
+    ) async {
+        do {
+            try await perform(binding, resolvedParams: resolvedParams, chainSteps: chainSteps)
+        } catch {
+            JSONRenderLog.warn("Action \"\(binding.action)\" failed: \(error.localizedDescription)")
+        }
+    }
+
+    /// A budget for one dispatch of `action`, cut short when its handlers chain
+    /// more steps than `maxChainSteps`.
+    ///
+    /// A watch pass passes its cascade budget as `takeFromOwner`, so the
+    /// dispatch honors both limits.
+    func makeChainBudget(
+        for action: String,
+        takeFromOwner: (@Sendable () -> Bool)? = nil
+    ) -> ActionChainBudget {
+        let limit = maxChainSteps
+        return ActionChainBudget(
+            limit: limit,
+            takeFromOwner: takeFromOwner,
+            onExhausted: {
+                JSONRenderLog.warn(
+                    "Stopped chained steps for action \"\(action)\" after \(limit) steps; the handlers keep chaining steps."
+                )
+            }
+        )
+    }
+
+    /// Resolves and runs one binding, letting a failure reach the caller.
+    ///
+    /// Chained `onSuccess` and `onError` steps run through this path, so a step
+    /// that throws stops the remaining success steps and hands the error to the
+    /// enclosing `onError` handler.
+    func perform(
+        _ binding: ActionBinding,
+        resolvedParams: [String: JSONValue]? = nil,
+        chainSteps: ActionChainBudget? = nil
+    ) async throws {
         let resolved = resolveAction(binding, stateModel: store.snapshot, resolvedParams: resolvedParams)
 
         if let confirm = resolved.confirm, let requestConfirmation {
@@ -274,11 +468,20 @@ public final class ActionDispatcher: @unchecked Sendable {
         }
 
         onDispatch?(resolved)
-        await run(resolved)
+        try await runAction(resolved, chainSteps: chainSteps)
     }
 
-    /// Runs an already resolved action.
+    /// Runs an already resolved action. A failure the action does not handle is
+    /// logged.
     public func run(_ resolved: ResolvedAction) async {
+        do {
+            try await runAction(resolved, chainSteps: makeChainBudget(for: resolved.action))
+        } catch {
+            JSONRenderLog.warn("Action \"\(resolved.action)\" failed: \(error.localizedDescription)")
+        }
+    }
+
+    private func runAction(_ resolved: ResolvedAction, chainSteps: ActionChainBudget?) async throws {
         if runBuiltIn(resolved) { return }
 
         guard let handler = handlers[resolved.action] else {
@@ -298,15 +501,12 @@ public final class ActionDispatcher: @unchecked Sendable {
                 }
             },
             executeAction: { [weak self] binding in
-                await self?.dispatch(binding)
-            }
+                try await self?.perform(binding, chainSteps: chainSteps)
+            },
+            chainSteps: chainSteps
         )
 
-        do {
-            try await executeAction(context)
-        } catch {
-            JSONRenderLog.warn("Action \"\(resolved.action)\" failed: \(error.localizedDescription)")
-        }
+        try await executeAction(context)
     }
 
     /// Whether a value fits the state write limits.

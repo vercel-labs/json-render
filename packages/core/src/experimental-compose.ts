@@ -202,12 +202,19 @@ function validateCandidate(
     )
       throw new Error(`Invalid parameters for action: ${binding.action}`);
     for (const callback of [binding.onSuccess, binding.onError]) {
-      if (!callback) continue;
-      if (typeof callback !== "object" || !("action" in callback))
-        throw new Error(
-          "Composition callbacks must reference catalog actions.",
-        );
-      checkAction(callback);
+      // A missing callback is fine; any other value has to be a step or a list
+      // of steps, so `null`, `false`, `0`, and `""` are rejected the way
+      // ActionBindingSchema rejects them.
+      if (callback === undefined) continue;
+      // A callback is one step or a list of steps run in order, and each step
+      // that names an action is checked against the same catalog.
+      for (const step of Array.isArray(callback) ? callback : [callback]) {
+        if (typeof step !== "object" || step === null || !("action" in step))
+          throw new Error(
+            "Composition callbacks must reference catalog actions.",
+          );
+        checkAction(step as ActionBinding);
+      }
     }
   }
   for (const [event, bindings] of Object.entries(element.on ?? {})) {

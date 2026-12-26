@@ -4,32 +4,65 @@ import type {
   StateCondition,
   ItemCondition,
   IndexCondition,
+  ValueCondition,
   SingleCondition,
   AndCondition,
   OrCondition,
   StateModel,
 } from "./types";
 import { getByPath } from "./types";
+import {
+  BUILT_IN_PROP_EXPRESSION_KEYS,
+  type DirectiveRegistry,
+} from "./directives";
+import { toFiniteNumber } from "./numeric";
+import {
+  isPropExpression,
+  resolvePropValue,
+  type ComputedFunction,
+} from "./props";
+import type { TextBudget } from "./text-budget";
 
 // =============================================================================
 // Schemas
 // =============================================================================
 
 /**
- * Schema for a single state condition.
+ * Operand of a comparison operator: a number, a prop expression such as
+ * `{ $state }`, `{ $item }`, `{ $template }`, or a custom directive such as
+ * `{ "$count": ... }`. Custom directives may carry ordinary, non-`$` sibling
+ * arguments (`{ "$scale": 2, arg: 2 }`) as long as at least one key is a
+ * directive name. Objects that only contain built-in keys must match that
+ * built-in's shape, so malformed reserved shapes such as `{ "$index": false }`
+ * are still rejected.
  */
-const numericOrStateRef = z.union([
+const comparisonOperandSchema = z.union([
   z.number(),
   z.object({ $state: z.string() }),
+  z.custom<Record<string, unknown>>(
+    (value) =>
+      typeof value === "object" &&
+      value !== null &&
+      !Array.isArray(value) &&
+      (isPropExpression(value) ||
+        Object.keys(value).some(
+          (key) =>
+            key.startsWith("$") && !BUILT_IN_PROP_EXPRESSION_KEYS.has(key),
+        )),
+    {
+      message:
+        "Expected a number, a prop expression, or an object with a custom directive key",
+    },
+  ),
 ]);
 
 const comparisonOps = {
   eq: z.unknown().optional(),
   neq: z.unknown().optional(),
-  gt: numericOrStateRef.optional(),
-  gte: numericOrStateRef.optional(),
-  lt: numericOrStateRef.optional(),
-  lte: numericOrStateRef.optional(),
+  gt: comparisonOperandSchema.optional(),
+  gte: comparisonOperandSchema.optional(),
+  lt: comparisonOperandSchema.optional(),
+  lte: comparisonOperandSchema.optional(),
   not: z.literal(true).optional(),
 };
 
@@ -48,10 +81,22 @@ const IndexConditionSchema = z.object({
   ...comparisonOps,
 });
 
+/**
+ * `$value` accepts any prop expression. Presence is checked explicitly here:
+ * `z.unknown()` on its own would also match objects without a `$value` key.
+ */
+const valueSource = z.custom<unknown>((value) => value !== undefined);
+
+const ValueConditionSchema = z.object({
+  $value: valueSource,
+  ...comparisonOps,
+});
+
 const SingleConditionSchema = z.union([
   StateConditionSchema,
   ItemConditionSchema,
   IndexConditionSchema,
+  ValueConditionSchema,
 ]);
 
 /**
@@ -70,39 +115,156 @@ export const VisibilityConditionSchema: z.ZodType<VisibilityCondition> = z.lazy(
     ]),
 );
 
-const StrictSingleConditionSchema = z.union([
-  z.strictObject({ $state: z.string(), ...comparisonOps }),
-  z.strictObject({ $item: z.string(), ...comparisonOps }),
-  z.strictObject({ $index: z.literal(true), ...comparisonOps }),
-]);
-
 /**
  * Strict variant for spec validation: rejects unknown keys, so malformed
  * conditions (e.g. mixing $state and $item in one object) are caught at
  * validation time instead of silently evaluating to hidden at runtime.
  */
+const StrictSingleConditionSchema = z.union([
+  z.strictObject({ $state: z.string(), ...comparisonOps }),
+  z.strictObject({ $item: z.string(), ...comparisonOps }),
+  z.strictObject({ $index: z.literal(true), ...comparisonOps }),
+  z.strictObject({ $value: valueSource, ...comparisonOps }),
+]);
+
+/** Comparison operator keys whose operand can carry a prop expression. */
+const COMPARISON_OPERAND_KEYS = [
+  "eq",
+  "neq",
+  "gt",
+  "gte",
+  "lt",
+  "lte",
+] as const;
+
+/**
+ * True when a `${name}` reference reads the repeat-item scope: a bare name
+ * resolves against the current item first, while `${/path}` is absolute.
+ */
+function templateUsesItemScope(template: string): boolean {
+  const pattern = /\$\{([^}]+)\}/g;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(template)) !== null) {
+    const path = match[1] ?? "";
+    if (path !== "" && !path.startsWith("/")) return true;
+  }
+  return false;
+}
+
+/**
+ * True when a prop expression reads the repeat-item scope (`$item`, `$index`,
+ * `$bindItem`, or an item-relative `${field}` template) where resolution
+ * actually evaluates it.
+ *
+ * Only the parts resolution visits are walked, in the same order
+ * `resolvePropValue` dispatches on them: `$state` and `$bindState` return
+ * before their other keys are read, `$computed` resolves `args`, `$cond`
+ * evaluates its condition and one branch, and `$template` interpolates only
+ * when no earlier shape matched. A plain object is resolved member by member,
+ * so its values are walked.
+ */
+function expressionUsesItemScope(
+  value: unknown,
+  directives?: DirectiveRegistry,
+): boolean {
+  if (Array.isArray(value)) {
+    return value.some((item) => expressionUsesItemScope(item, directives));
+  }
+  if (typeof value !== "object" || value === null) return false;
+  const record = value as Record<string, unknown>;
+  // The checks below follow `resolvePropValue`'s dispatch order: the first
+  // shape it recognizes decides the expression, so keys it never reads
+  // cannot make the expression item-scoped. `{ $cond, $then, $else,
+  // $template }` resolves the condition and ignores `$template`, while
+  // `{ $template, $state }` reads state and never interpolates.
+  if (typeof record.$state === "string") return false;
+  if (typeof record.$item === "string") return true;
+  if (record.$index === true) return true;
+  if (typeof record.$bindState === "string") return false;
+  if (typeof record.$bindItem === "string") return true;
+  if ("$cond" in record && "$then" in record && "$else" in record) {
+    return (
+      conditionUsesItemScope(record.$cond as VisibilityCondition, directives) ||
+      expressionUsesItemScope(record.$then, directives) ||
+      expressionUsesItemScope(record.$else, directives)
+    );
+  }
+  if (typeof record.$computed === "string") {
+    const args = record.args;
+    if (typeof args !== "object" || args === null || Array.isArray(args)) {
+      return false;
+    }
+    return Object.values(args).some((arg) =>
+      expressionUsesItemScope(arg, directives),
+    );
+  }
+  if (typeof record.$template === "string") {
+    return templateUsesItemScope(record.$template);
+  }
+  return Object.values(record).some((child) =>
+    expressionUsesItemScope(child, directives),
+  );
+}
+
+/**
+ * True when an `eq` / `neq` operand is a prop expression that reads the item
+ * scope. A literal operand is returned unchanged by evaluation, so it is
+ * never item-scoped even when a nested value uses a `$` key.
+ */
+function operandUsesItemScope(
+  value: unknown,
+  directives?: DirectiveRegistry,
+): boolean {
+  return (
+    isPropExpression(value, directives) &&
+    expressionUsesItemScope(value, directives)
+  );
+}
+
+/** True when any comparison operand of a single condition reads the item scope. */
+function operandsUseItemScope(
+  condition: Record<string, unknown>,
+  directives?: DirectiveRegistry,
+): boolean {
+  return COMPARISON_OPERAND_KEYS.some(
+    (key) =>
+      condition[key] !== undefined &&
+      operandUsesItemScope(condition[key], directives),
+  );
+}
+
 /**
  * True when a condition references the repeat-item scope ($item or $index)
- * anywhere in its tree. Renderers use this to apply a repeat container's own
- * visible condition as a per-item filter instead of evaluating it (and
- * failing) outside the repeat scope.
+ * anywhere in its tree, including inside a `$value` expression or a comparison
+ * operand. Renderers use this to apply a repeat container's own visible
+ * condition as a per-item filter instead of evaluating it (and failing)
+ * outside the repeat scope.
  */
 export function conditionUsesItemScope(
   condition: VisibilityCondition | undefined,
+  directives?: DirectiveRegistry,
 ): boolean {
   if (condition === undefined || typeof condition === "boolean") return false;
-  if (Array.isArray(condition)) return condition.some(conditionUsesItemScope);
+  if (Array.isArray(condition)) {
+    return condition.some((child) => conditionUsesItemScope(child, directives));
+  }
   if (typeof condition !== "object" || condition === null) return false;
   if ("$item" in condition || "$index" in condition) return true;
+  if (
+    "$value" in condition &&
+    expressionUsesItemScope(condition.$value, directives)
+  ) {
+    return true;
+  }
   if ("$and" in condition)
-    return (condition as { $and: VisibilityCondition[] }).$and.some(
-      conditionUsesItemScope,
+    return (condition as { $and: VisibilityCondition[] }).$and.some((child) =>
+      conditionUsesItemScope(child, directives),
     );
   if ("$or" in condition)
-    return (condition as { $or: VisibilityCondition[] }).$or.some(
-      conditionUsesItemScope,
+    return (condition as { $or: VisibilityCondition[] }).$or.some((child) =>
+      conditionUsesItemScope(child, directives),
     );
-  return false;
+  return operandsUseItemScope(condition as Record<string, unknown>, directives);
 }
 
 /**
@@ -115,16 +277,24 @@ export function conditionUsesItemScope(
  */
 export function splitRepeatVisibility(
   condition: VisibilityCondition | undefined,
+  directives?: DirectiveRegistry,
 ): {
   container: VisibilityCondition | undefined;
   itemFilter: VisibilityCondition | undefined;
 } {
-  if (condition === undefined || !conditionUsesItemScope(condition)) {
+  if (
+    condition === undefined ||
+    !conditionUsesItemScope(condition, directives)
+  ) {
     return { container: condition, itemFilter: undefined };
   }
   const partition = (parts: VisibilityCondition[]) => {
-    const container = parts.filter((part) => !conditionUsesItemScope(part));
-    const item = parts.filter((part) => conditionUsesItemScope(part));
+    const container = parts.filter(
+      (part) => !conditionUsesItemScope(part, directives),
+    );
+    const item = parts.filter((part) =>
+      conditionUsesItemScope(part, directives),
+    );
     return {
       container: container.length > 0 ? { $and: container } : undefined,
       itemFilter: item.length > 0 ? { $and: item } : undefined,
@@ -162,6 +332,10 @@ export const VisibilityConditionStrictSchema: z.ZodType<VisibilityCondition> =
  *
  * `repeatItem` and `repeatIndex` are only present inside a `repeat` scope
  * and enable `$item` / `$index` conditions.
+ *
+ * Conditions may compare prop expressions on either side — a `$value` source,
+ * or an operator operand such as `{ "$count": ... }` — so the same
+ * `functions` and `directives` used for props belong in this context too.
  */
 export interface VisibilityContext {
   stateModel: StateModel;
@@ -169,6 +343,21 @@ export interface VisibilityContext {
   repeatItem?: unknown;
   /** The current repeat array index (set inside a repeat scope). */
   repeatIndex?: number;
+  /**
+   * Absolute state path to the current repeat item (e.g. `/todos/0`). Set
+   * inside repeat scopes so `$bindItem` operands can resolve.
+   */
+  repeatBasePath?: string;
+  /** Named functions available for `$computed` expressions. */
+  functions?: Record<string, ComputedFunction>;
+  /** Custom directive registry for user-defined `$`-prefixed dynamic values. */
+  directives?: DirectiveRegistry;
+  /**
+   * Shared budget for text expanded while resolving this context, so repeated
+   * or chained interpolation stays bounded across visibility and prop
+   * resolution.
+   */
+  textBudget?: TextBudget;
 }
 
 // =============================================================================
@@ -176,22 +365,15 @@ export interface VisibilityContext {
 // =============================================================================
 
 /**
- * Resolve a comparison value. If it's a `{ $state }` reference, look it up;
- * otherwise return the literal.
+ * Resolve a comparison operand. Prop expressions — `$state`, `$item`,
+ * `$index`, `$computed`, `$template`, or a custom directive — resolve against
+ * the context. Everything else is returned unchanged, so a plain object
+ * operand keeps its identity for `eq`/`neq`.
  */
-function resolveComparisonValue(
-  value: unknown,
-  ctx: VisibilityContext,
-): unknown {
-  if (typeof value === "object" && value !== null) {
-    if (
-      "$state" in value &&
-      typeof (value as Record<string, unknown>).$state === "string"
-    ) {
-      return getByPath(ctx.stateModel, (value as { $state: string }).$state);
-    }
-  }
-  return value;
+function resolveOperand(value: unknown, ctx: VisibilityContext): unknown {
+  return isPropExpression(value, ctx.directives)
+    ? resolvePropValue(value, ctx)
+    : value;
 }
 
 /**
@@ -203,6 +385,10 @@ function isItemCondition(cond: SingleCondition): cond is ItemCondition {
 
 function isIndexCondition(cond: SingleCondition): cond is IndexCondition {
   return "$index" in cond;
+}
+
+function isValueCondition(cond: SingleCondition): cond is ValueCondition {
+  return "$value" in cond;
 }
 
 /**
@@ -221,8 +407,57 @@ function resolveConditionValue(
       ? ctx.repeatItem
       : getByPath(ctx.repeatItem, cond.$item);
   }
+  // `$value` resolves any prop expression: literals, `$state`, `$item`,
+  // `$index`, `$computed`, `$template`, and custom directives.
+  if (isValueCondition(cond)) {
+    return resolvePropValue(cond.$value, ctx);
+  }
   // StateCondition
   return getByPath(ctx.stateModel, (cond as StateCondition).$state);
+}
+
+type OrderedOperator = "gt" | "gte" | "lt" | "lte";
+
+const ORDERED_OPERATORS: readonly OrderedOperator[] = [
+  "gt",
+  "gte",
+  "lt",
+  "lte",
+];
+
+const orderedComparisons: Record<
+  OrderedOperator,
+  (left: number, right: number) => boolean
+> = {
+  gt: (left, right) => left > right,
+  gte: (left, right) => left >= right,
+  lt: (left, right) => left < right,
+  lte: (left, right) => left <= right,
+};
+
+/**
+ * Compare `value` against the first ordering operator present on `cond`, or
+ * return `undefined` when the condition has none. Both sides go through
+ * {@link toFiniteNumber}, so anything that is not a finite number compares
+ * `false` instead of falling back to a lexicographic string comparison.
+ */
+function compareOrdered(
+  cond: SingleCondition,
+  value: unknown,
+  ctx: VisibilityContext,
+): boolean | undefined {
+  for (const operator of ORDERED_OPERATORS) {
+    const operand = cond[operator];
+    if (operand === undefined) continue;
+    const left = toFiniteNumber(value);
+    const right = toFiniteNumber(resolveOperand(operand, ctx));
+    return (
+      left !== undefined &&
+      right !== undefined &&
+      orderedComparisons[operator](left, right)
+    );
+  }
+  return undefined;
 }
 
 /**
@@ -243,49 +478,13 @@ function evaluateCondition(
 
   // Equality
   if (cond.eq !== undefined) {
-    const rhs = resolveComparisonValue(cond.eq, ctx);
-    result = value === rhs;
+    result = value === resolveOperand(cond.eq, ctx);
   }
   // Inequality
   else if (cond.neq !== undefined) {
-    const rhs = resolveComparisonValue(cond.neq, ctx);
-    result = value !== rhs;
-  }
-  // Greater than
-  else if (cond.gt !== undefined) {
-    const rhs = resolveComparisonValue(cond.gt, ctx);
-    result =
-      typeof value === "number" && typeof rhs === "number"
-        ? value > rhs
-        : false;
-  }
-  // Greater than or equal
-  else if (cond.gte !== undefined) {
-    const rhs = resolveComparisonValue(cond.gte, ctx);
-    result =
-      typeof value === "number" && typeof rhs === "number"
-        ? value >= rhs
-        : false;
-  }
-  // Less than
-  else if (cond.lt !== undefined) {
-    const rhs = resolveComparisonValue(cond.lt, ctx);
-    result =
-      typeof value === "number" && typeof rhs === "number"
-        ? value < rhs
-        : false;
-  }
-  // Less than or equal
-  else if (cond.lte !== undefined) {
-    const rhs = resolveComparisonValue(cond.lte, ctx);
-    result =
-      typeof value === "number" && typeof rhs === "number"
-        ? value <= rhs
-        : false;
-  }
-  // Truthiness (no operator)
-  else {
-    result = Boolean(value);
+    result = value !== resolveOperand(cond.neq, ctx);
+  } else {
+    result = compareOrdered(cond, value, ctx) ?? Boolean(value);
   }
 
   // `not` inverts the result of any condition

@@ -1,6 +1,6 @@
 {
   "name": "@json-render/image",
-  "version": "0.23.2",
+  "version": "0.24.0",
   "license": "Apache-2.0",
   "description": "Image renderer for @json-render/core. JSON becomes SVG and PNG images via Satori.",
   "keywords": [
@@ -63,7 +63,7 @@
   },
   "dependencies": {
     "@json-render/core": "workspace:*",
-    "satori": "^0.19.2"
+    "satori": "^0.65.0"
   },
   "devDependencies": {
     "@internal/typescript-config": "workspace:*",

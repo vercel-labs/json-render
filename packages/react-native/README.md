@@ -195,6 +195,30 @@ Any prop value can be a dynamic expression resolved at render time:
 
 See [@json-render/core](../core/README.md) for full expression syntax.
 
+## Functions and Directives
+
+Pass `functions` for `$computed` expressions and `directives` for custom `$`-prefixed values. Both resolve in props, visibility conditions, and `useIsVisible`. Set them on `VisibilityProvider` or `JSONUIProvider`, or pass them as props to the component returned by `createRenderer` (not to the `createRenderer` factory).
+
+```tsx
+import { defineDirective, resolvePropValue } from "@json-render/core";
+import { z } from "zod";
+
+const double = defineDirective({
+  name: "$double",
+  schema: z.object({ $double: z.unknown() }),
+  resolve: (value, ctx) => Number(resolvePropValue(value.$double, ctx)) * 2,
+});
+
+<VisibilityProvider
+  functions={{ shout: (args) => `${String(args.value).toUpperCase()}!` }}
+  directives={[double]}
+>
+  <Renderer spec={spec} registry={registry} />
+</VisibilityProvider>
+```
+
+A repeat container whose `visible` condition uses `$item` or `$index` filters items instead of hiding the container. AND-composed `$state` conditions still gate the container, and filtered items keep their original array indices. Inside a nested repeat, the container's `visible` condition reads the outer repeat scope and gates the inner container instead of filtering its items.
+
 ## Tab Navigation Pattern
 
 Combine `Pressable`, `setState`, visibility conditions, and dynamic props for functional tabs:

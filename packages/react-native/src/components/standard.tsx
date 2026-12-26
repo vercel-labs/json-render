@@ -15,6 +15,7 @@ import {
   Share,
   Linking,
 } from "react-native";
+import { safeImageSource } from "../image-url";
 import type { ComponentRenderProps } from "../renderer";
 import type { ComponentRegistry } from "../renderer";
 import { useBoundProp } from "../hooks";
@@ -311,9 +312,12 @@ function ImageComponent({ element }: ComponentRenderProps) {
     borderRadius?: number;
   };
 
+  const src = safeImageSource(p.src);
+  if (!src) return null;
+
   return (
     <RNImage
-      source={{ uri: p.src }}
+      source={{ uri: src }}
       accessibilityLabel={p.alt ?? undefined}
       resizeMode={p.resizeMode ?? "cover"}
       style={{
@@ -342,11 +346,12 @@ function AvatarComponent({ element }: ComponentRenderProps) {
 
   const size = avatarSizeMap[p.size ?? "md"];
   const bgColor = p.backgroundColor ?? "#6366f1";
+  const src = safeImageSource(p.src);
 
-  if (p.src) {
+  if (src) {
     return (
       <RNImage
-        source={{ uri: p.src }}
+        source={{ uri: src }}
         style={{
           width: size,
           height: size,

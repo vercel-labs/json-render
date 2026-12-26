@@ -16,19 +16,28 @@ export default defineConfig({
     }),
     solid({
       // Only transform files in the solid package to avoid interfering with React JSX
-      include: ["packages/solid/**/*.{ts,tsx}"],
+      include: [
+        "packages/solid/**/*.{ts,tsx}",
+        "packages/devtools-solid/**/*.{ts,tsx}",
+      ],
     }),
   ],
   resolve: {
     // Ensure Svelte resolves to browser bundle, not server
     conditions: ["browser"],
     // Deduplicate React, Vue, and Solid so tests don't get two copies
-    // (pnpm strict resolution can cause packages to resolve different copies)
+    // (pnpm strict resolution can cause packages to resolve different copies).
+    // `chat/workflow` imports the optional `workflow` peer dependency, which
+    // this repo does not install, so tests resolve it to a stub and mock it.
     alias: {
       react: path.resolve(__dirname, "node_modules/react"),
       "react-dom": path.resolve(__dirname, "node_modules/react-dom"),
       vue: path.resolve(__dirname, "packages/vue/node_modules/vue"),
       "solid-js": path.resolve(__dirname, "node_modules/solid-js"),
+      workflow: path.resolve(
+        __dirname,
+        "packages/chat/vitest.stubs/workflow.ts",
+      ),
     },
   },
   test: {
@@ -42,7 +51,15 @@ export default defineConfig({
     ],
     server: {
       deps: {
-        inline: [/bits-ui/, /runed/, /vaul-svelte/, /@lucide\/svelte/],
+        inline: [
+          /bits-ui/,
+          /runed/,
+          /vaul-svelte/,
+          /@lucide\/svelte/,
+          // `chat` is inlined so its optional `workflow` import goes through
+          // the alias above and tests can mock the approval runtime.
+          /node_modules\/\.pnpm\/chat@/,
+        ],
       },
     },
     coverage: {

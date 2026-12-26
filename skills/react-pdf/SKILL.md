@@ -69,7 +69,11 @@ stream.pipe(res);
 await renderToFile(spec, "./output.pdf");
 ```
 
-All render functions accept an optional second argument: `{ registry?, state?, handlers? }`.
+`renderToBuffer(spec, options?)` and `renderToStream(spec, options?)` accept options as the second argument; `renderToFile(spec, filePath, options?)` accepts them as the third.
+
+Options: `{ registry?, includeStandard?, state?, functions?, directives? }`.
+
+`JSONUIProvider` and `createRenderer` outputs also accept `functions` for `$computed` and `directives` for custom `$`-prefixed values, including repeat visibility filters.
 
 ## Standard Components
 

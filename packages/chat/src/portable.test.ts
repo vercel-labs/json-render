@@ -133,14 +133,16 @@ describe("portable choices", () => {
       },
       children: [],
     };
-    expect(() => toCard(spec)).toThrow(/option values must be unique/);
+    expect(() => toCard(spec)).toThrow(/duplicates option value "a"/);
     spec.elements.choice!.props = {
       id: "pick",
       label: "Pick",
       initialOption: "missing",
       options: [{ label: "A", value: "a" }],
     };
-    expect(() => toCard(spec)).toThrow(/initialOption must match/);
+    expect(() => toCard(spec)).toThrow(
+      /initialOption: must match one of the option values/,
+    );
   });
 });
 

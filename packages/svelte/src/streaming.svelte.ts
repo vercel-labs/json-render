@@ -476,8 +476,8 @@ export function createChatUI({
               : m,
           );
         },
-        onText(line) {
-          accumulatedText += (accumulatedText ? "\n" : "") + line;
+        onText(text) {
+          accumulatedText += text;
           messages = messages.map((m) =>
             m.id === assistantId ? { ...m, text: accumulatedText } : m,
           );

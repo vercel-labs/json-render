@@ -22,7 +22,7 @@
   );
 </script>
 
-<Card.Root class={cn(maxWidthClass, props.centered ? "mx-auto" : "") }>
+<Card.Root class={cn(maxWidthClass, props.centered ? "mx-auto" : "", props.className)}>
   {#if props.title || props.description}
     <Card.Header>
       {#if props.title}
