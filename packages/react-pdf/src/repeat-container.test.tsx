@@ -96,6 +96,38 @@ const expected = [
   "[Tasks]",
 ];
 
+const tasks = [
+  { id: "1", title: "Auth flow", status: "todo" },
+  { id: "2", title: "Push notifications", status: "in-progress" },
+  { id: "3", title: "Dark mode", status: "todo" },
+  { id: "4", title: "App icon", status: "done" },
+];
+
+function listSpec(
+  visible: Spec["elements"][string]["visible"],
+  state: Record<string, unknown> = { tasks },
+): Spec {
+  return {
+    root: "doc",
+    state,
+    elements: {
+      doc: { type: "Doc", props: {}, children: ["list"] },
+      list: {
+        type: "Section",
+        props: { title: "Tasks" },
+        repeat: { statePath: "/tasks", key: "id" },
+        visible,
+        children: ["card"],
+      },
+      card: {
+        type: "Text",
+        props: { text: { $item: "title" } },
+        children: [],
+      },
+    },
+  };
+}
+
 async function drawServerWalk(spec: Spec): Promise<string[]> {
   drawn = [];
   await renderToBuffer(spec, { registry, includeStandard: false });
@@ -126,5 +158,42 @@ describe.each([
       state: { domains: [] },
     };
     expect(await draw(spec)).toEqual(["[Appendix B]"]);
+  });
+
+  it("filters repeat items by $item and keeps original indexes", async () => {
+    const spec = listSpec({ $item: "status", eq: "todo" });
+    expect(await draw(spec)).toEqual(["[Tasks]", "Auth flow", "Dark mode"]);
+    spec.elements.card!.props = { text: { $index: true } };
+    expect(await draw(spec)).toEqual(["[Tasks]", "0", "2"]);
+  });
+
+  it("filters repeat items by $index", async () => {
+    expect(await draw(listSpec({ $index: true, lt: 2 }))).toEqual([
+      "[Tasks]",
+      "Auth flow",
+      "Push notifications",
+    ]);
+  });
+
+  it("gates the container with $state conjuncts and filters items", async () => {
+    const visible = [{ $state: "/showList" }, { $item: "status", eq: "todo" }];
+    expect(await draw(listSpec(visible, { tasks, showList: true }))).toEqual([
+      "[Tasks]",
+      "Auth flow",
+      "Dark mode",
+    ]);
+    expect(await draw(listSpec(visible, { tasks, showList: false }))).toEqual(
+      [],
+    );
+  });
+
+  it("renders every item when no filter is set", async () => {
+    expect(await draw(listSpec(undefined))).toEqual([
+      "[Tasks]",
+      "Auth flow",
+      "Push notifications",
+      "Dark mode",
+      "App icon",
+    ]);
   });
 });

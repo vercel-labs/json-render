@@ -4,8 +4,15 @@ import {
   renderToStream as pdfRenderToStream,
   render as pdfRender,
 } from "@react-pdf/renderer";
-import type { Spec, UIElement } from "@json-render/core";
+import type {
+  ComputedFunction,
+  DirectiveDefinition,
+  DirectiveRegistry,
+  Spec,
+  UIElement,
+} from "@json-render/core";
 import {
+  createDirectiveRegistry,
   resolveElementProps,
   resolveRepeatItemStatePath,
   resolveRepeatStatePath,
@@ -14,6 +21,10 @@ import {
   type PropResolutionContext,
 } from "@json-render/core";
 import { standardComponents } from "./components/standard";
+import {
+  filterRepeatEntries,
+  splitContainerRepeatVisibility,
+} from "./repeat-visibility";
 
 // Re-export the standard components for use in custom registries
 export { standardComponents };
@@ -24,6 +35,10 @@ export interface RenderOptions {
   registry?: RenderComponentRegistry;
   includeStandard?: boolean;
   state?: Record<string, unknown>;
+  /** Named functions for `$computed` expressions. */
+  functions?: Record<string, ComputedFunction>;
+  /** Custom directives for user-defined `$`-prefixed values. */
+  directives?: DirectiveDefinition[];
 }
 
 const noopEmit = () => {};
@@ -33,6 +48,8 @@ function renderElement(
   spec: Spec,
   registry: RenderComponentRegistry,
   stateModel: Record<string, unknown>,
+  functions: Record<string, ComputedFunction> | undefined,
+  directives: DirectiveRegistry | undefined,
   repeatItem?: unknown,
   repeatIndex?: number,
   repeatBasePath?: string,
@@ -42,13 +59,20 @@ function renderElement(
 
   const ctx: PropResolutionContext = {
     stateModel,
+    functions,
+    directives,
     repeatItem,
     repeatIndex,
     repeatBasePath,
   };
 
-  if (element.visible !== undefined) {
-    if (!evaluateVisibility(element.visible, ctx)) {
+  const repeatVisibility = splitContainerRepeatVisibility(
+    element,
+    repeatBasePath !== undefined,
+    ctx.directives,
+  );
+  if (repeatVisibility.container !== undefined) {
+    if (!evaluateVisibility(repeatVisibility.container, ctx)) {
       return null;
     }
   }
@@ -74,8 +98,14 @@ function renderElement(
 
     const items =
       (getByPath(stateModel, statePath) as unknown[] | undefined) ?? [];
+    const entries = filterRepeatEntries(
+      items,
+      statePath,
+      repeatVisibility.itemFilter,
+      ctx,
+    );
 
-    const itemChildren = items.map((item, index) => {
+    const itemChildren = entries.map(({ item, index }) => {
       const key =
         repeat.key && typeof item === "object" && item !== null
           ? String((item as Record<string, unknown>)[repeat.key!] ?? index)
@@ -88,6 +118,8 @@ function renderElement(
           spec,
           registry,
           stateModel,
+          functions,
+          directives,
           item,
           index,
           childPath,
@@ -110,6 +142,8 @@ function renderElement(
       spec,
       registry,
       stateModel,
+      functions,
+      directives,
       repeatItem,
       repeatIndex,
       repeatBasePath,
@@ -131,6 +165,8 @@ function buildDocument(
     registry: customRegistry,
     includeStandard = true,
     state = {},
+    functions,
+    directives,
   } = options;
 
   const mergedState: Record<string, unknown> = {
@@ -143,7 +179,18 @@ function buildDocument(
     ...customRegistry,
   };
 
-  const root = renderElement(spec.root, spec, registry, mergedState);
+  const directiveRegistry = directives
+    ? createDirectiveRegistry(directives)
+    : undefined;
+
+  const root = renderElement(
+    spec.root,
+    spec,
+    registry,
+    mergedState,
+    functions,
+    directiveRegistry,
+  );
   return root ?? <></>;
 }
 

@@ -24,7 +24,7 @@ export function RepeatScopeProvider({
   index,
   basePath,
   children,
-}: RepeatScopeValue & { children: ReactNode }) {
+}: RepeatScopeValue & { children: ReactNode }): React.ReactElement {
   return (
     <RepeatScopeContext.Provider value={{ item, index, basePath }}>
       {children}

@@ -40,19 +40,42 @@ export function createI18nDirective(config: I18nConfig): DirectiveDefinition {
       const fallbackMessages = config.fallbackLocale
         ? config.messages[config.fallbackLocale]
         : undefined;
-      let template = localeMessages?.[key] ?? fallbackMessages?.[key] ?? key;
+      const template = localeMessages?.[key] ?? fallbackMessages?.[key] ?? key;
 
-      if (raw.params) {
-        for (const [paramKey, paramValue] of Object.entries(raw.params)) {
-          const resolved = resolvePropValue(paramValue, ctx);
-          template = template.replace(
-            new RegExp(`\\{\\{${paramKey}\\}\\}`, "g"),
-            resolved != null ? String(resolved) : "",
-          );
-        }
+      if (!raw.params) return template;
+
+      // Resolve every param before touching the template so values are
+      // inserted verbatim: `$` replacement patterns stay literal, `{{...}}`
+      // text inside a value is never scanned again, and keys are matched
+      // literally instead of being compiled as regular expression source.
+      const values = new Map<string, string>();
+      for (const [paramKey, paramValue] of Object.entries(raw.params)) {
+        const resolved = resolvePropValue(paramValue, ctx);
+        values.set(paramKey, resolved != null ? String(resolved) : "");
       }
 
-      return template;
+      if (values.size === 0) return template;
+
+      // Build one matcher from the provided keys instead of a
+      // `{{([^{}]*)}}` placeholder pattern, which cannot match keys that
+      // themselves contain braces (e.g. `{{customer{primary}}}`). Keys are
+      // regex-escaped so metacharacters never throw, and the longest keys are
+      // tried first so overlapping keys match deterministically.
+      const alternatives = [...values.keys()]
+        .sort((a, b) => b.length - a.length)
+        .map(escapeRegExp)
+        .join("|");
+      const matcher = new RegExp(`\\{\\{(?:${alternatives})\\}\\}`, "g");
+
+      return template.replace(
+        matcher,
+        (placeholder: string) => values.get(placeholder.slice(2, -2))!,
+      );
     },
   });
+}
+
+/** Escape a literal string so it can be used as regular expression source. */
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }

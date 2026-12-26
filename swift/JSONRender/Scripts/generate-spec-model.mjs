@@ -131,10 +131,16 @@ const declarations = new Map();
 for (const file of SOURCE_FILES) {
   const fullPath = path.join(coreSrc, file);
   const source = fs.readFileSync(fullPath, "utf8");
-  const sourceFile = ts.createSourceFile(fullPath, source, ts.ScriptTarget.Latest, true);
+  const sourceFile = ts.createSourceFile(
+    fullPath,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+  );
   for (const statement of sourceFile.statements) {
     if (
-      (ts.isInterfaceDeclaration(statement) || ts.isTypeAliasDeclaration(statement)) &&
+      (ts.isInterfaceDeclaration(statement) ||
+        ts.isTypeAliasDeclaration(statement)) &&
       statement.name &&
       !declarations.has(statement.name.text)
     ) {
@@ -166,16 +172,28 @@ class Emitter {
   emitNamed(name) {
     const entry = declarations.get(name);
     if (!entry) {
-      throw new Error(`Unknown core type referenced from the spec model: ${name}`);
+      throw new Error(
+        `Unknown core type referenced from the spec model: ${name}`,
+      );
     }
     if (this.emitted.has(name) || this.active.has(name)) return name;
     this.active.add(name);
     try {
       if (ts.isInterfaceDeclaration(entry.decl)) {
         const typeParams = genericDefaults(entry.decl);
-        this.emitStruct(name, entry.decl.members, typeParams, `packages/core/src/${entry.file}`);
+        this.emitStruct(
+          name,
+          entry.decl.members,
+          typeParams,
+          `packages/core/src/${entry.file}`,
+        );
       } else {
-        this.emitAlias(name, entry.decl.type, entry.decl, `packages/core/src/${entry.file}`);
+        this.emitAlias(
+          name,
+          entry.decl.type,
+          entry.decl,
+          `packages/core/src/${entry.file}`,
+        );
       }
     } finally {
       this.active.delete(name);
@@ -226,7 +244,9 @@ class Emitter {
     lines.push("    }");
     lines.push("");
     lines.push("    public init(from decoder: Decoder) throws {");
-    lines.push("        let container = try decoder.container(keyedBy: CodingKeys.self)");
+    lines.push(
+      "        let container = try decoder.container(keyedBy: CodingKeys.self)",
+    );
     for (const property of properties) {
       const fallback = DECODE_DEFAULTS.get(`${swiftName}.${property.name}`);
       if (fallback) {
@@ -257,12 +277,18 @@ class Emitter {
     lines.push("    }");
     lines.push("");
     lines.push("    public func encode(to encoder: Encoder) throws {");
-    lines.push("        var container = encoder.container(keyedBy: CodingKeys.self)");
+    lines.push(
+      "        var container = encoder.container(keyedBy: CodingKeys.self)",
+    );
     for (const property of properties) {
       if (property.optional) {
-        lines.push(`        try container.encodeIfPresent(${property.name}, forKey: .${property.name})`);
+        lines.push(
+          `        try container.encodeIfPresent(${property.name}, forKey: .${property.name})`,
+        );
       } else {
-        lines.push(`        try container.encode(${property.name}, forKey: .${property.name})`);
+        lines.push(
+          `        try container.encode(${property.name}, forKey: .${property.name})`,
+        );
       }
     }
     lines.push("    }");
@@ -315,23 +341,36 @@ class Emitter {
         break;
     }
     if (node.kind === ts.SyntaxKind.LiteralType) {
-      if (node.literal.kind === ts.SyntaxKind.StringLiteral) return { text: "String" };
-      if (node.literal.kind === ts.SyntaxKind.NumericLiteral) return { text: "Double" };
+      if (node.literal.kind === ts.SyntaxKind.StringLiteral)
+        return { text: "String" };
+      if (node.literal.kind === ts.SyntaxKind.NumericLiteral)
+        return { text: "Double" };
       return { text: "Bool" };
     }
     if (ts.isArrayTypeNode(node)) {
-      return { text: `[${this.typeText(node.elementType, typeParams, `${contextName}Element`)}]` };
+      return {
+        text: `[${this.typeText(node.elementType, typeParams, `${contextName}Element`)}]`,
+      };
     }
-    if (ts.isTypeOperatorNode(node)) return this.resolve(node.type, typeParams, contextName);
-    if (ts.isUnionTypeNode(node)) return this.emitUnion(contextName, node.types, typeParams);
+    if (ts.isTypeOperatorNode(node))
+      return this.resolve(node.type, typeParams, contextName);
+    if (ts.isUnionTypeNode(node))
+      return this.emitUnion(contextName, node.types, typeParams);
     if (ts.isIntersectionTypeNode(node)) {
-      return this.emitStructFromMembers(contextName, intersectionMembers(node), typeParams);
+      return this.emitStructFromMembers(
+        contextName,
+        intersectionMembers(node),
+        typeParams,
+      );
     }
     if (ts.isTypeLiteralNode(node)) {
       return this.emitStructFromMembers(contextName, node.members, typeParams);
     }
-    if (ts.isTypeReferenceNode(node)) return this.resolveReference(node, typeParams, contextName);
-    throw new Error(`Unsupported TypeScript node in the spec model: ${node.getText()}`);
+    if (ts.isTypeReferenceNode(node))
+      return this.resolveReference(node, typeParams, contextName);
+    throw new Error(
+      `Unsupported TypeScript node in the spec model: ${node.getText()}`,
+    );
   }
 
   resolveReference(node, typeParams, contextName) {
@@ -348,7 +387,11 @@ class Emitter {
       // The map value keeps the property's context name so inline types such
       // as `Record<string, ActionBinding | ActionBinding[]>` resolve through
       // INLINE_NAMES.
-      const value = this.typeText(node.typeArguments[1], typeParams, contextName);
+      const value = this.typeText(
+        node.typeArguments[1],
+        typeParams,
+        contextName,
+      );
       return { text: `[String: ${value}]` };
     }
     return { text: this.emitNamed(name) };
@@ -358,7 +401,12 @@ class Emitter {
     const swiftName = inlineName(contextName);
     if (this.emitted.has(swiftName)) return { text: swiftName };
     this.active.add(swiftName);
-    this.emitStruct(swiftName, members, typeParams, "packages/core (inline object type)");
+    this.emitStruct(
+      swiftName,
+      members,
+      typeParams,
+      "packages/core (inline object type)",
+    );
     this.active.delete(swiftName);
     this.emitted.add(swiftName);
     return { text: swiftName, kind: "inline" };
@@ -369,7 +417,9 @@ class Emitter {
     if (this.emitted.has(swiftName)) return { text: swiftName };
     const lines = [];
     lines.push("/// Generated from packages/core (string literal union).");
-    lines.push(`public enum ${swiftName}: String, Codable, CaseIterable, Sendable {`);
+    lines.push(
+      `public enum ${swiftName}: String, Codable, CaseIterable, Sendable {`,
+    );
     for (const branch of branches) {
       const value = branch.literal.text;
       lines.push(`    case ${enumCaseFor(value)} = "${value}"`);
@@ -395,48 +445,77 @@ class Emitter {
     // cannot swallow `{"$state": "/path"}` style expressions.
     const ordered = [
       ...cases.filter((item) => item.key !== null),
-      ...cases.filter((item) => item.key === null && item.associated !== "JSONValue"),
-      ...cases.filter((item) => item.key === null && item.associated === "JSONValue"),
+      ...cases.filter(
+        (item) => item.key === null && item.associated !== "JSONValue",
+      ),
+      ...cases.filter(
+        (item) => item.key === null && item.associated === "JSONValue",
+      ),
     ];
 
     const lines = [];
     lines.push("/// Generated from packages/core (union type).");
-    lines.push(`public indirect enum ${swiftName}: Codable, Equatable, Sendable {`);
+    lines.push(
+      `public indirect enum ${swiftName}: Codable, Equatable, Sendable {`,
+    );
     for (const item of cases) {
-      lines.push(`    case ${item.caseName}${item.associated ? `(${item.associated})` : ""}`);
+      lines.push(
+        `    case ${item.caseName}${item.associated ? `(${item.associated})` : ""}`,
+      );
     }
     lines.push("");
     lines.push("    public init(from decoder: Decoder) throws {");
     const objectCases = ordered.filter((item) => item.key !== null);
     if (objectCases.length > 0) {
-      lines.push("        if let container = try? decoder.container(keyedBy: DynamicCodingKey.self) {");
+      lines.push(
+        "        if let container = try? decoder.container(keyedBy: DynamicCodingKey.self) {",
+      );
       for (const item of objectCases) {
         const key = new DynamicCodingKeyExpression(item.key);
         lines.push(`            if container.contains(${key.expression}) {`);
+        const guardedString = !item.whole && item.associated === "String";
         if (item.whole) {
           // A multi-property object branch is keyed by its first property,
           // but the payload is the object itself, not the value under that key.
-          lines.push(`                self = .${item.caseName}(try ${item.associated}(from: decoder))`);
+          lines.push(
+            `                self = .${item.caseName}(try ${item.associated}(from: decoder))`,
+          );
+        } else if (guardedString) {
+          // A non-string payload (for example `{ "$state": false, "$item":
+          // "qty" }`) is not this branch: fall through to the other shapes
+          // instead of throwing out of the initializer.
+          lines.push(
+            `                if let value = try? container.decode(String.self, forKey: ${key.expression}) {`,
+          );
+          lines.push(`                    self = .${item.caseName}(value)`);
+          lines.push("                    return");
+          lines.push("                }");
         } else {
           lines.push(
             `                self = .${item.caseName}(try container.decode(${item.associated}.self, forKey: ${key.expression}))`,
           );
         }
-        lines.push("                return");
+        if (!guardedString) {
+          lines.push("                return");
+        }
         lines.push("            }");
       }
       lines.push("        }");
     }
     lines.push("        let single = try decoder.singleValueContainer()");
     for (const item of ordered.filter((item) => item.key === null)) {
-      lines.push(`        if let value = try? single.decode(${item.associated}.self) {`);
+      lines.push(
+        `        if let value = try? single.decode(${item.associated}.self) {`,
+      );
       lines.push(`            self = .${item.caseName}(value)`);
       lines.push("            return");
       lines.push("        }");
     }
     lines.push("        throw DecodingError.dataCorruptedError(");
     lines.push("            in: single,");
-    lines.push(`            debugDescription: "${swiftName} does not match any known shape"`);
+    lines.push(
+      `            debugDescription: "${swiftName} does not match any known shape"`,
+    );
     lines.push("        )");
     lines.push("    }");
     lines.push("");
@@ -449,15 +528,23 @@ class Emitter {
         if (item.whole) {
           lines.push("            try value.encode(to: encoder)");
         } else if (item.associated) {
-          lines.push("            var container = encoder.container(keyedBy: DynamicCodingKey.self)");
-          lines.push(`            try container.encode(value, forKey: ${key.expression})`);
+          lines.push(
+            "            var container = encoder.container(keyedBy: DynamicCodingKey.self)",
+          );
+          lines.push(
+            `            try container.encode(value, forKey: ${key.expression})`,
+          );
         } else {
-          lines.push("            var container = encoder.singleValueContainer()");
+          lines.push(
+            "            var container = encoder.singleValueContainer()",
+          );
           lines.push("            try container.encode(true)");
         }
       } else {
         lines.push(`        case .${item.caseName}(let value):`);
-        lines.push("            var container = encoder.singleValueContainer()");
+        lines.push(
+          "            var container = encoder.singleValueContainer()",
+        );
         lines.push("            try container.encode(value)");
       }
     }
@@ -471,7 +558,8 @@ class Emitter {
   }
 
   describeUnionBranch(branch, typeParams, owner, index) {
-    const node = branch.kind === ts.SyntaxKind.ParenthesizedType ? branch.type : branch;
+    const node =
+      branch.kind === ts.SyntaxKind.ParenthesizedType ? branch.type : branch;
     if (node.kind === ts.SyntaxKind.StringKeyword) {
       return { caseName: "string", associated: "String", key: null };
     }
@@ -499,13 +587,21 @@ class Emitter {
       if (typeParams.has(raw)) {
         return {
           caseName: "value",
-          associated: this.typeText(typeParams.get(raw), typeParams, `${owner}Value`),
+          associated: this.typeText(
+            typeParams.get(raw),
+            typeParams,
+            `${owner}Value`,
+          ),
           key: null,
         };
       }
       return {
         caseName: lowerFirst(raw),
-        associated: this.resolveReference(node, typeParams, `${owner}${capitalize(raw)}`).text,
+        associated: this.resolveReference(
+          node,
+          typeParams,
+          `${owner}${capitalize(raw)}`,
+        ).text,
         key: null,
       };
     }
@@ -513,7 +609,11 @@ class Emitter {
       return this.describeObjectBranch(node.members, typeParams, owner);
     }
     if (ts.isIntersectionTypeNode(node)) {
-      return this.describeObjectBranch(intersectionMembers(node), typeParams, owner);
+      return this.describeObjectBranch(
+        intersectionMembers(node),
+        typeParams,
+        owner,
+      );
     }
     throw new Error(`${owner}: unsupported union branch ${node.getText()}`);
   }
@@ -530,12 +630,21 @@ class Emitter {
       const typeNode = first.type ?? { kind: ts.SyntaxKind.UnknownKeyword };
       const associated = ts.isLiteralTypeNode(typeNode)
         ? "Bool"
-        : this.typeText(typeNode, typeParams, `${owner}${capitalize(caseName)}`);
+        : this.typeText(
+            typeNode,
+            typeParams,
+            `${owner}${capitalize(caseName)}`,
+          );
       return { caseName, associated, key: jsonKey };
     }
     const structName = `${owner}${capitalize(caseName)}`;
     if (!this.emitted.has(structName)) {
-      this.emitStruct(structName, members, typeParams, "packages/core (inline object type)");
+      this.emitStruct(
+        structName,
+        members,
+        typeParams,
+        "packages/core (inline object type)",
+      );
       this.emitted.add(structName);
     }
     return { caseName, associated: structName, key: jsonKey, whole: true };
@@ -565,7 +674,10 @@ function genericDefaults(decl) {
   const params = new Map();
   if (decl.typeParameters) {
     for (const param of decl.typeParameters) {
-      params.set(param.name.text, param.default ?? { kind: ts.SyntaxKind.UnknownKeyword });
+      params.set(
+        param.name.text,
+        param.default ?? { kind: ts.SyntaxKind.UnknownKeyword },
+      );
     }
   }
   return params;
@@ -574,7 +686,8 @@ function genericDefaults(decl) {
 function intersectionMembers(node) {
   const members = [];
   for (const part of node.types) {
-    const inner = part.kind === ts.SyntaxKind.ParenthesizedType ? part.type : part;
+    const inner =
+      part.kind === ts.SyntaxKind.ParenthesizedType ? part.type : part;
     if (ts.isTypeLiteralNode(inner)) {
       members.push(...inner.members);
       continue;
@@ -599,7 +712,8 @@ function intersectionMembers(node) {
 }
 
 function nameOf(nameNode) {
-  if (ts.isStringLiteral(nameNode) || ts.isIdentifier(nameNode)) return nameNode.text;
+  if (ts.isStringLiteral(nameNode) || ts.isIdentifier(nameNode))
+    return nameNode.text;
   return nameNode.getText();
 }
 
@@ -639,7 +753,9 @@ emitter.emitRoots();
 const output = emitter.text();
 
 if (process.argv.includes("--check")) {
-  const existing = fs.existsSync(outputFile) ? fs.readFileSync(outputFile, "utf8") : "";
+  const existing = fs.existsSync(outputFile)
+    ? fs.readFileSync(outputFile, "utf8")
+    : "";
   if (existing !== output) {
     console.error(
       "generate-spec-model: SpecModel.swift is out of date. " +
@@ -651,5 +767,7 @@ if (process.argv.includes("--check")) {
 } else {
   fs.mkdirSync(path.dirname(outputFile), { recursive: true });
   fs.writeFileSync(outputFile, output);
-  console.log(`generate-spec-model: wrote ${path.relative(repoRoot, outputFile)}`);
+  console.log(
+    `generate-spec-model: wrote ${path.relative(repoRoot, outputFile)}`,
+  );
 }

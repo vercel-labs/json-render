@@ -1,9 +1,15 @@
 import { describe, it, expect } from "vitest";
+import { z } from "zod";
 import {
+  conditionUsesItemScope,
   evaluateVisibility,
   splitRepeatVisibility,
   visibility,
+  VisibilityConditionSchema,
+  VisibilityConditionStrictSchema,
 } from "./visibility";
+import { createDirectiveRegistry, defineDirective } from "./directives";
+import { resolvePropValue, type PropResolutionContext } from "./props";
 
 describe("evaluateVisibility", () => {
   describe("undefined / boolean", () => {
@@ -313,6 +319,84 @@ describe("evaluateVisibility", () => {
         evaluateVisibility(
           { $state: "/name", gt: 5 },
           { stateModel: { name: "Alice" } },
+        ),
+      ).toBe(false);
+    });
+
+    it("coerces numeric strings for every ordering operator", () => {
+      expect(
+        evaluateVisibility(
+          { $state: "/count", gt: 3 },
+          { stateModel: { count: "5" } },
+        ),
+      ).toBe(true);
+      expect(
+        evaluateVisibility(
+          { $state: "/count", gte: 42.5 },
+          { stateModel: { count: " 42.5 " } },
+        ),
+      ).toBe(true);
+      expect(
+        evaluateVisibility(
+          { $state: "/count", lt: 0 },
+          { stateModel: { count: "-1.5" } },
+        ),
+      ).toBe(true);
+      expect(
+        evaluateVisibility(
+          { $state: "/count", lte: 5 },
+          { stateModel: { count: "5" } },
+        ),
+      ).toBe(true);
+    });
+
+    it("compares two numeric strings by value, not lexicographically", () => {
+      expect(
+        evaluateVisibility(
+          { $state: "/count", gt: { $state: "/limit" } },
+          { stateModel: { count: "10", limit: "2" } },
+        ),
+      ).toBe(true);
+    });
+
+    it("compares a number against a numeric string operand", () => {
+      expect(
+        evaluateVisibility(
+          { $state: "/count", gt: { $state: "/limit" } },
+          { stateModel: { count: 5, limit: "3" } },
+        ),
+      ).toBe(true);
+    });
+
+    it("returns false when the operand is not numeric", () => {
+      expect(
+        evaluateVisibility(
+          { $state: "/count", gt: { $state: "/limit" } },
+          { stateModel: { count: 5, limit: "Alice" } },
+        ),
+      ).toBe(false);
+    });
+
+    it.each([
+      { label: "an empty string", value: "" },
+      { label: "a whitespace-only string", value: "   " },
+      { label: "a non-numeric string", value: "Alice" },
+      { label: "NaN", value: NaN },
+      { label: "Infinity", value: Infinity },
+      { label: "-Infinity", value: -Infinity },
+      { label: 'the string "Infinity"', value: "Infinity" },
+      { label: 'the string "-Infinity"', value: "-Infinity" },
+      { label: "true", value: true },
+      { label: "false", value: false },
+      { label: "null", value: null },
+      { label: "undefined", value: undefined },
+      { label: "an object", value: {} },
+      { label: "an array", value: [] },
+    ])("returns false when the value is $label", ({ value }) => {
+      expect(
+        evaluateVisibility(
+          { $state: "/value", gt: -100 },
+          { stateModel: { value } },
         ),
       ).toBe(false);
     });
@@ -777,5 +861,321 @@ describe("splitRepeatVisibility", () => {
       container: undefined,
       itemFilter: cond,
     });
+  });
+});
+
+describe("$value conditions", () => {
+  const cartCount = defineDirective({
+    name: "$cartCount",
+    schema: z.object({ $cartCount: z.unknown() }),
+    resolve(_value, ctx) {
+      const items = resolvePropValue({ $state: "/cart/items" }, ctx);
+      return Array.isArray(items) ? items.length : 0;
+    },
+  });
+  const directives = createDirectiveRegistry([cartCount]);
+  const withItems = (items: unknown[]): PropResolutionContext => ({
+    stateModel: { cart: { items } },
+    directives,
+  });
+
+  it("resolves a custom directive on the left-hand side", () => {
+    const condition = { $value: { $cartCount: {} }, gt: 0 };
+    expect(evaluateVisibility(condition, withItems(["a", "b"]))).toBe(true);
+    expect(evaluateVisibility(condition, withItems([]))).toBe(false);
+  });
+
+  it("compares a directive result with a literal", () => {
+    expect(
+      evaluateVisibility(
+        { $value: { $cartCount: {} }, eq: 2 },
+        withItems(["a", "b"]),
+      ),
+    ).toBe(true);
+  });
+
+  it("resolves literals and nested $state", () => {
+    expect(evaluateVisibility({ $value: 5, gte: 5 }, { stateModel: {} })).toBe(
+      true,
+    );
+    expect(
+      evaluateVisibility(
+        { $value: { $state: "/count" }, lt: 3 },
+        { stateModel: { count: 2 } },
+      ),
+    ).toBe(true);
+  });
+
+  it("resolves $item inside a repeat scope", () => {
+    expect(
+      evaluateVisibility(
+        { $value: { $item: "qty" }, gte: 2 },
+        { stateModel: {}, repeatItem: { qty: 3 } },
+      ),
+    ).toBe(true);
+  });
+
+  it("resolves $computed", () => {
+    const ctx: PropResolutionContext = {
+      stateModel: { a: 2, b: 3 },
+      functions: { sum: (args) => (args.a as number) + (args.b as number) },
+    };
+    expect(
+      evaluateVisibility(
+        {
+          $value: {
+            $computed: "sum",
+            args: { a: { $state: "/a" }, b: { $state: "/b" } },
+          },
+          eq: 5,
+        },
+        ctx,
+      ),
+    ).toBe(true);
+  });
+
+  it("inverts with not", () => {
+    const condition = { $value: { $cartCount: {} }, gt: 0, not: true } as const;
+    expect(evaluateVisibility(condition, withItems([]))).toBe(true);
+    expect(evaluateVisibility(condition, withItems(["a"]))).toBe(false);
+  });
+
+  it("checks truthiness without an operator", () => {
+    expect(
+      evaluateVisibility({ $value: { $cartCount: {} } }, withItems(["a"])),
+    ).toBe(true);
+    expect(
+      evaluateVisibility({ $value: { $cartCount: {} } }, withItems([])),
+    ).toBe(false);
+  });
+
+  it("works inside $cond in props", () => {
+    const value = {
+      $cond: { $value: { $cartCount: {} }, gt: 0 },
+      $then: "checkout",
+      $else: "empty",
+    };
+    expect(resolvePropValue(value, withItems(["a"]))).toBe("checkout");
+    expect(resolvePropValue(value, withItems([]))).toBe("empty");
+  });
+
+  it("is accepted by the loose and strict schemas", () => {
+    const condition = { $value: { $cartCount: {} }, gt: 0 };
+    expect(VisibilityConditionSchema.safeParse(condition).success).toBe(true);
+    expect(VisibilityConditionStrictSchema.safeParse(condition).success).toBe(
+      true,
+    );
+  });
+
+  it("strict schema rejects $value mixed with another source", () => {
+    expect(
+      VisibilityConditionStrictSchema.safeParse({
+        $value: 1,
+        $state: "/x",
+        eq: 1,
+      }).success,
+    ).toBe(false);
+  });
+
+  it("does not swallow $and/$or in the loose schema", () => {
+    const condition = { $or: [{ $state: "/a" }, { $value: 1, eq: 1 }] };
+    expect(VisibilityConditionSchema.parse(condition)).toEqual(condition);
+  });
+
+  it("interpolates an item-relative $template", () => {
+    expect(
+      evaluateVisibility(
+        { $value: { $template: "${qty}" }, eq: "2" },
+        { stateModel: {}, repeatItem: { qty: 2 } },
+      ),
+    ).toBe(true);
+  });
+});
+
+describe("conditionUsesItemScope with $value", () => {
+  it("is true when $item or $index appears inside $value", () => {
+    expect(conditionUsesItemScope({ $value: { $item: "qty" }, gt: 0 })).toBe(
+      true,
+    );
+    expect(
+      conditionUsesItemScope({
+        $value: { $computed: "double", args: { n: { $index: true } } },
+        gt: 1,
+      }),
+    ).toBe(true);
+  });
+
+  it("is false when $value only reads state or directives", () => {
+    expect(conditionUsesItemScope({ $value: { $cartCount: {} }, gt: 0 })).toBe(
+      false,
+    );
+    expect(conditionUsesItemScope({ $value: { $state: "/n" }, gt: 0 })).toBe(
+      false,
+    );
+  });
+
+  it("follows resolvePropValue's dispatch order for mixed expression keys", () => {
+    // `$cond` resolves before `$template`, so the item-reading branch is the
+    // one resolution evaluates and the unused template is ignored.
+    expect(
+      conditionUsesItemScope({
+        $value: {
+          $cond: true,
+          $then: { $item: "qty" },
+          $else: 0,
+          $template: "unused",
+        },
+        gt: 0,
+      }),
+    ).toBe(true);
+    expect(
+      conditionUsesItemScope({
+        $value: {
+          $template: "unused",
+          $cond: true,
+          $then: { $item: "qty" },
+          $else: 0,
+        },
+        gt: 0,
+      }),
+    ).toBe(true);
+
+    // The reverse: state resolves before `$template`, so an item-reading
+    // template that resolution never interpolates does not count.
+    expect(
+      conditionUsesItemScope({
+        $value: { $template: "${qty}", $state: "/qty" },
+        gt: 0,
+      }),
+    ).toBe(false);
+    // `$computed` resolves before `$template` too.
+    expect(
+      conditionUsesItemScope({
+        $value: {
+          $computed: "pick",
+          args: { value: { $state: "/n" } },
+          $template: "${qty}",
+        },
+        gt: 0,
+      }),
+    ).toBe(false);
+    expect(
+      conditionUsesItemScope({
+        $value: {
+          $computed: "pick",
+          args: { value: { $item: "qty" } },
+          $template: "${/n}",
+        },
+        gt: 0,
+      }),
+    ).toBe(true);
+  });
+});
+
+describe("conditionUsesItemScope with comparison operands", () => {
+  it("is true when an ordering operand reads $item", () => {
+    expect(conditionUsesItemScope({ $state: "/n", gt: { $item: "qty" } })).toBe(
+      true,
+    );
+  });
+
+  it("is true when eq compares against $item or $index", () => {
+    expect(conditionUsesItemScope({ $state: "/n", eq: { $item: "sku" } })).toBe(
+      true,
+    );
+    expect(
+      conditionUsesItemScope({
+        $value: { $state: "/n" },
+        eq: { $index: true },
+      }),
+    ).toBe(true);
+  });
+
+  it("is true for item-relative $template expressions", () => {
+    expect(
+      conditionUsesItemScope({ $value: { $template: "${qty}" }, eq: "2" }),
+    ).toBe(true);
+    expect(
+      conditionUsesItemScope({ $state: "/n", eq: { $template: "${qty}" } }),
+    ).toBe(true);
+  });
+
+  it("is false for state-only operands and absolute templates", () => {
+    expect(
+      conditionUsesItemScope({ $state: "/n", gt: { $state: "/limit" } }),
+    ).toBe(false);
+    expect(
+      conditionUsesItemScope({ $value: { $template: "total ${/n}" }, eq: "2" }),
+    ).toBe(false);
+  });
+
+  it("ignores a $item key nested inside a literal operand object", () => {
+    const condition = {
+      $state: "/show",
+      eq: { note: { $item: "qty" } },
+    } as never;
+    expect(conditionUsesItemScope(condition)).toBe(false);
+    expect(splitRepeatVisibility(condition)).toEqual({
+      container: condition,
+      itemFilter: undefined,
+    });
+  });
+
+  it("still follows a $item nested inside an evaluated operand expression", () => {
+    expect(
+      conditionUsesItemScope({
+        $state: "/n",
+        eq: { $computed: "pick", args: { value: { $item: "qty" } } },
+      }),
+    ).toBe(true);
+  });
+});
+
+describe("comparison operand schemas", () => {
+  it("accepts custom directives with ordinary sibling args", () => {
+    const condition = { $state: "/total", gt: { $scale: 2, arg: 2 } };
+    expect(VisibilityConditionSchema.safeParse(condition).success).toBe(true);
+    expect(VisibilityConditionStrictSchema.safeParse(condition).success).toBe(
+      true,
+    );
+  });
+
+  it("accepts built-in prop expressions as operands", () => {
+    expect(
+      VisibilityConditionStrictSchema.safeParse({
+        $state: "/total",
+        gte: { $item: "qty" },
+      }).success,
+    ).toBe(true);
+    expect(
+      VisibilityConditionStrictSchema.safeParse({
+        $state: "/total",
+        lt: { $template: "${qty}" },
+      }).success,
+    ).toBe(true);
+  });
+
+  it("rejects malformed reserved built-in shapes", () => {
+    expect(
+      VisibilityConditionStrictSchema.safeParse({
+        $state: "/total",
+        gt: { $index: false },
+      }).success,
+    ).toBe(false);
+    expect(
+      VisibilityConditionStrictSchema.safeParse({
+        $state: "/total",
+        gte: { $state: 42 },
+      }).success,
+    ).toBe(false);
+  });
+
+  it("rejects objects without any directive key", () => {
+    expect(
+      VisibilityConditionStrictSchema.safeParse({
+        $state: "/total",
+        lt: { count: 2 },
+      }).success,
+    ).toBe(false);
   });
 });

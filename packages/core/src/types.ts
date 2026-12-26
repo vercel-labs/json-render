@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ActionBinding } from "./actions";
+import { addByPath, getByPath, removeByPath, setByPath } from "./pointer";
 
 /**
  * Dynamic value - can be a literal or a `{ $state }` reference to the state model.
@@ -96,6 +97,22 @@ export interface FlatElement<
 }
 
 /**
+ * Operand of a comparison operator: a number, a prop expression such as
+ * `{ $state }`, `{ $item }`, or `{ $template }`, or a custom directive such as
+ * `{ "$count": ... }`. Custom directives may carry ordinary sibling arguments
+ * (`{ "$scale": 2, arg: 2 }`).
+ *
+ * Resolved at evaluation time against the visibility context. Spec validation
+ * requires either a valid built-in expression shape or at least one
+ * non-reserved `$`-prefixed key, so malformed objects such as
+ * `{ "$index": false }` are rejected there.
+ */
+export type ComparisonValue =
+  | number
+  | { $state: string }
+  | Record<string, unknown>;
+
+/**
  * Shared comparison operators for visibility conditions.
  *
  * Use at most ONE comparison operator per condition. If multiple are
@@ -104,14 +121,17 @@ export interface FlatElement<
  *
  * `not` inverts the final result of whichever operator (or truthiness
  * check) is used.
+ *
+ * `eq`/`neq` accept any value or prop expression; the ordering operators take
+ * a {@link ComparisonValue}.
  */
 type ComparisonOperators = {
   eq?: unknown;
   neq?: unknown;
-  gt?: number | { $state: string };
-  gte?: number | { $state: string };
-  lt?: number | { $state: string };
-  lte?: number | { $state: string };
+  gt?: ComparisonValue;
+  gte?: ComparisonValue;
+  lt?: ComparisonValue;
+  lte?: ComparisonValue;
   not?: true;
 };
 
@@ -139,8 +159,25 @@ export type ItemCondition = { $item: string } & ComparisonOperators;
  */
 export type IndexCondition = { $index: true } & ComparisonOperators;
 
-/** A single visibility condition (state, item, or index). */
-export type SingleCondition = StateCondition | ItemCondition | IndexCondition;
+/**
+ * A condition whose left-hand side is any prop expression — a literal,
+ * `$state`, `$item`, `$index`, `$computed`, or a custom directive — resolved
+ * the same way props are resolved before the operator is applied.
+ *
+ * Use exactly one source per condition object.
+ *
+ * @example { $value: { $cartCount: {} }, gt: 0 }
+ */
+export type ValueCondition = { $value: unknown } & ComparisonOperators;
+
+/**
+ * A single visibility condition (state, item, index, or value).
+ */
+export type SingleCondition =
+  | StateCondition
+  | ItemCondition
+  | IndexCondition
+  | ValueCondition;
 
 /**
  * AND wrapper — all child conditions must be true.
@@ -157,7 +194,7 @@ export type OrCondition = { $or: VisibilityCondition[] };
 /**
  * Visibility condition types.
  * - `boolean` — always/never
- * - `SingleCondition` — single condition (`$state`, `$item`, or `$index`)
+ * - `SingleCondition` — single condition (`$state`, `$item`, `$index`, or `$value`)
  * - `SingleCondition[]` — implicit AND (all must be true)
  * - `AndCondition` — `{ $and: [...] }`, explicit AND (all must be true)
  * - `OrCondition` — `{ $or: [...] }`, at least one must be true
@@ -264,69 +301,75 @@ export function resolveDynamicValue<T>(
   return value as T;
 }
 
-/**
- * Unescape a JSON Pointer token per RFC 6901 Section 4.
- * ~1 is decoded to / and ~0 is decoded to ~ (order matters).
- */
-function unescapeJsonPointer(token: string): string {
-  return token.replace(/~1/g, "/").replace(/~0/g, "~");
+export {
+  addByPath,
+  getByPath,
+  hasNonFinalAppendToken,
+  parseArrayIndex,
+  parseJsonPointer,
+  removeByPath,
+  setByPath,
+} from "./pointer";
+
+/** Whether `value` is a plain object rather than an array or class instance. */
+export function isPlainRecord(
+  value: unknown,
+): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
 }
 
+/** Normalized reading of an element's `repeat` field. */
+export type ParsedRepeatConfig =
+  | { status: "absent" }
+  | { status: "invalid"; reason: string }
+  | { status: "valid"; statePath: RepeatStatePath; key?: string };
+
 /**
- * Parse a JSON Pointer path into unescaped segments.
+ * Read an element's `repeat` field into one of three states: absent, invalid
+ * with a reason, or valid with a typed state path and optional key.
  */
-export function parseJsonPointer(path: string): string[] {
-  const raw = path.startsWith("/") ? path.slice(1).split("/") : path.split("/");
-  return raw.map(unescapeJsonPointer);
+export function parseRepeatConfig(repeat: unknown): ParsedRepeatConfig {
+  if (repeat === undefined) return { status: "absent" };
+  if (!isPlainRecord(repeat)) {
+    return { status: "invalid", reason: "must be an object" };
+  }
+  const statePath = readRepeatStatePath(repeat.statePath);
+  if (statePath === undefined) {
+    return {
+      status: "invalid",
+      reason: 'statePath must be a string or {"$item":"field"}',
+    };
+  }
+  const { key } = repeat;
+  if (key === undefined) return { status: "valid", statePath };
+  if (typeof key !== "string") {
+    return { status: "invalid", reason: "key must be a string" };
+  }
+  return { status: "valid", statePath, key };
 }
 
-/**
- * Get a value from an object by JSON Pointer path (RFC 6901)
- */
-export function getByPath(obj: unknown, path: string): unknown {
-  if (!path || path === "/") {
-    return obj;
-  }
-
-  const segments = parseJsonPointer(path);
-
-  let current: unknown = obj;
-
-  for (const segment of segments) {
-    if (current === null || current === undefined) {
-      return undefined;
-    }
-
-    if (Array.isArray(current)) {
-      const index = parseInt(segment, 10);
-      current = current[index];
-    } else if (typeof current === "object" && Object.hasOwn(current, segment)) {
-      current = (current as Record<string, unknown>)[segment];
-    } else {
-      return undefined;
-    }
-  }
-
-  return current;
+function readRepeatStatePath(statePath: unknown): RepeatStatePath | undefined {
+  if (typeof statePath === "string") return statePath;
+  if (!isPlainRecord(statePath)) return undefined;
+  return typeof statePath.$item === "string"
+    ? { $item: statePath.$item }
+    : undefined;
 }
 
 export function resolveRepeatStatePath(
-  statePath: RepeatStatePath,
+  statePath: unknown,
   repeatBasePath?: string | null,
 ): string | undefined {
-  if (typeof statePath === "string") {
-    return statePath;
-  }
-
-  if (repeatBasePath == null) {
-    return undefined;
-  }
-
-  if (statePath.$item === "" || statePath.$item === "/") {
-    return repeatBasePath;
-  }
-
-  return joinStatePath(repeatBasePath, statePath.$item);
+  const parsed = readRepeatStatePath(statePath);
+  if (parsed === undefined) return undefined;
+  if (typeof parsed === "string") return parsed;
+  if (repeatBasePath == null) return undefined;
+  if (parsed.$item === "" || parsed.$item === "/") return repeatBasePath;
+  return joinStatePath(repeatBasePath, parsed.$item);
 }
 
 export function resolveRepeatItemStatePath(
@@ -342,170 +385,6 @@ function joinStatePath(basePath: string, childPath: string): string {
     return `/${child}`;
   }
   return `${basePath}/${child}`;
-}
-
-/**
- * Check if a string is a numeric index
- */
-function isNumericIndex(str: string): boolean {
-  return /^\d+$/.test(str);
-}
-
-/** Returns the index a segment names in `arr`, or undefined unless it is a number no larger than the length, so writes never leave holes. */
-function denseIndex(arr: unknown[], segment: string): number | undefined {
-  return isNumericIndex(segment) && Number(segment) <= arr.length
-    ? Number(segment)
-    : undefined;
-}
-
-/**
- * Set a value in an object by JSON Pointer path (RFC 6901).
- * Automatically creates arrays when the path segment is a numeric index.
- */
-export function setByPath(
-  obj: Record<string, unknown>,
-  path: string,
-  value: unknown,
-): void {
-  const segments = parseJsonPointer(path);
-
-  if (segments.length === 0 || segments.includes("__proto__")) return;
-
-  let current: Record<string, unknown> | unknown[] = obj;
-
-  for (let i = 0; i < segments.length - 1; i++) {
-    const segment = segments[i]!;
-    const nextSegment = segments[i + 1];
-    const nextIsNumeric =
-      nextSegment !== undefined &&
-      (isNumericIndex(nextSegment) || nextSegment === "-");
-
-    if (Array.isArray(current)) {
-      const index = denseIndex(current, segment);
-      if (index === undefined) return;
-      if (current[index] === undefined || typeof current[index] !== "object") {
-        current[index] = nextIsNumeric ? [] : {};
-      }
-      current = current[index] as Record<string, unknown> | unknown[];
-    } else {
-      if (
-        !Object.hasOwn(current, segment) ||
-        typeof current[segment] !== "object"
-      ) {
-        current[segment] = nextIsNumeric ? [] : {};
-      }
-      current = current[segment] as Record<string, unknown> | unknown[];
-    }
-  }
-
-  const lastSegment = segments[segments.length - 1]!;
-  if (Array.isArray(current)) {
-    if (lastSegment === "-") {
-      current.push(value);
-    } else {
-      const index = denseIndex(current, lastSegment);
-      if (index !== undefined) current[index] = value;
-    }
-  } else {
-    current[lastSegment] = value;
-  }
-}
-
-/**
- * Add a value per RFC 6902 "add" semantics.
- * For objects: create-or-replace the member.
- * For arrays: insert before the given index, or append if "-".
- */
-export function addByPath(
-  obj: Record<string, unknown>,
-  path: string,
-  value: unknown,
-): void {
-  const segments = parseJsonPointer(path);
-
-  if (segments.length === 0 || segments.includes("__proto__")) return;
-
-  let current: Record<string, unknown> | unknown[] = obj;
-
-  for (let i = 0; i < segments.length - 1; i++) {
-    const segment = segments[i]!;
-    const nextSegment = segments[i + 1];
-    const nextIsNumeric =
-      nextSegment !== undefined &&
-      (isNumericIndex(nextSegment) || nextSegment === "-");
-
-    if (Array.isArray(current)) {
-      const index = denseIndex(current, segment);
-      if (index === undefined) return;
-      if (current[index] === undefined || typeof current[index] !== "object") {
-        current[index] = nextIsNumeric ? [] : {};
-      }
-      current = current[index] as Record<string, unknown> | unknown[];
-    } else {
-      if (
-        !Object.hasOwn(current, segment) ||
-        typeof current[segment] !== "object"
-      ) {
-        current[segment] = nextIsNumeric ? [] : {};
-      }
-      current = current[segment] as Record<string, unknown> | unknown[];
-    }
-  }
-
-  const lastSegment = segments[segments.length - 1]!;
-  if (Array.isArray(current)) {
-    if (lastSegment === "-") {
-      current.push(value);
-    } else {
-      const index = denseIndex(current, lastSegment);
-      if (index !== undefined) current.splice(index, 0, value);
-    }
-  } else {
-    current[lastSegment] = value;
-  }
-}
-
-/**
- * Remove a value per RFC 6902 "remove" semantics.
- * For objects: delete the property.
- * For arrays: splice out the element at the given index.
- */
-export function removeByPath(obj: Record<string, unknown>, path: string): void {
-  const segments = parseJsonPointer(path);
-
-  if (segments.length === 0 || segments.includes("__proto__")) return;
-
-  let current: Record<string, unknown> | unknown[] = obj;
-
-  for (let i = 0; i < segments.length - 1; i++) {
-    const segment = segments[i]!;
-
-    if (Array.isArray(current)) {
-      const index = parseInt(segment, 10);
-      if (current[index] === undefined || typeof current[index] !== "object") {
-        return; // path does not exist
-      }
-      current = current[index] as Record<string, unknown> | unknown[];
-    } else {
-      if (
-        !Object.hasOwn(current, segment) ||
-        typeof current[segment] !== "object"
-      ) {
-        return; // path does not exist
-      }
-      current = current[segment] as Record<string, unknown> | unknown[];
-    }
-  }
-
-  const lastSegment = segments[segments.length - 1]!;
-  if (Array.isArray(current)) {
-    const index = parseInt(lastSegment, 10);
-    if (index >= 0 && index < current.length) {
-      current.splice(index, 1);
-    }
-  } else {
-    delete current[lastSegment];
-  }
 }
 
 /**
@@ -947,13 +826,173 @@ export function createSpecStreamCompiler<T = Record<string, unknown>>(
 // Mixed Stream Parser — for chat + GenUI (text interleaved with JSONL patches)
 // =============================================================================
 
+/** The opening fence for a spec block (e.g. ` ```spec `). */
+const SPEC_FENCE_OPEN = "```spec";
+/** The closing fence for a spec block. */
+const SPEC_FENCE_CLOSE = "```";
+
+/** Receives the lines a {@link createStreamScanner} classifies. */
+interface StreamScannerHandlers {
+  /** Prose that cannot turn out to be a spec line any more. */
+  onText: (text: string) => void;
+  /** A line that parsed as a JSON patch. */
+  onPatch: (patch: SpecStreamLine) => void;
+  /** A non-empty line inside a spec fence that is not a patch. */
+  onInvalidLine?: (line: string) => void;
+}
+
+/**
+ * A stateful line scanner, shared by {@link createMixedStreamParser},
+ * {@link splitSpecText} and {@link createJsonRenderTransform} so that all three
+ * read the same text the same way.
+ */
+interface StreamScanner {
+  /** Feed text. Emits prose and patches in document order. */
+  write(text: string): void;
+  /** Classify the unterminated tail of the input. */
+  finish(): void;
+  /** `finish()`, then act as if the next character starts a fresh line. */
+  reset(): void;
+}
+
+/** One classified piece of a stream, in document order. */
+type ClassifiedEvent =
+  | { type: "text"; text: string }
+  | { type: "patch"; patch: SpecStreamLine };
+
+/**
+ * Create the line scanner behind the streaming helpers.
+ *
+ * A line is buffered only while it could still belong to a spec block: its
+ * leading whitespace until the first other character, a line that starts with
+ * `{` or a backtick, and every line inside a spec fence. Prose is emitted as
+ * soon as it cannot become a patch, so indentation never leaks into the text
+ * and long prose keeps flowing.
+ */
+function createStreamScanner(handlers: StreamScannerHandlers): StreamScanner {
+  let inSpecFence = false;
+  let line = "";
+  let lineKind: "undecided" | "candidate" | "prose" = "undecided";
+  let pending = "";
+
+  function emitPending(): void {
+    if (!pending) return;
+    const text = pending;
+    pending = "";
+    handlers.onText(text);
+  }
+
+  /** Classify the buffered line, with or without its trailing line break. */
+  function classifyLine(terminated: boolean): void {
+    const raw = line;
+    const trimmed = raw.trim();
+    const lineBreak = terminated ? "\n" : "";
+    line = "";
+
+    if (!inSpecFence && trimmed.startsWith(SPEC_FENCE_OPEN)) {
+      inSpecFence = true;
+      return;
+    }
+    if (inSpecFence && trimmed === SPEC_FENCE_CLOSE) {
+      inSpecFence = false;
+      return;
+    }
+
+    if (inSpecFence) {
+      if (!trimmed) return;
+      const patch = parseSpecStreamLine(trimmed);
+      if (patch) {
+        emitPending();
+        handlers.onPatch(patch);
+      } else {
+        handlers.onInvalidLine?.(raw);
+      }
+      return;
+    }
+
+    if (trimmed) {
+      const patch = parseSpecStreamLine(trimmed);
+      if (patch) {
+        // Prose that came before the patch goes out first.
+        emitPending();
+        handlers.onPatch(patch);
+        return;
+      }
+    }
+
+    // Ordinary prose, a line that only looks like a patch, or a blank line:
+    // keep its own bytes, including any indentation.
+    pending += raw + lineBreak;
+  }
+
+  function finish(): void {
+    if (lineKind !== "prose") classifyLine(false);
+    lineKind = "undecided";
+    emitPending();
+  }
+
+  return {
+    write(text: string): void {
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i]!;
+
+        if (ch === "\n") {
+          if (lineKind === "prose") {
+            pending += "\n";
+          } else {
+            classifyLine(true);
+          }
+          lineKind = "undecided";
+          continue;
+        }
+
+        if (inSpecFence || lineKind === "candidate") {
+          line += ch;
+          lineKind = "candidate";
+          continue;
+        }
+
+        if (lineKind === "prose") {
+          pending += ch;
+          continue;
+        }
+
+        if (ch.trim() === "") {
+          // Leading whitespace is held until the line is classified.
+          line += ch;
+          continue;
+        }
+
+        if (ch === "{" || ch === "`") {
+          line += ch;
+          lineKind = "candidate";
+          continue;
+        }
+
+        lineKind = "prose";
+        pending += line + ch;
+        line = "";
+      }
+
+      emitPending();
+    },
+
+    finish,
+
+    reset(): void {
+      finish();
+      inSpecFence = false;
+    },
+  };
+}
+
 /**
  * Callbacks for the mixed stream parser.
  */
 export interface MixedStreamCallbacks {
   /** Called when a JSONL patch line is parsed */
   onPatch: (patch: SpecStreamLine) => void;
-  /** Called when a text (non-JSONL) line is received */
+  /** Called for prose, including its line breaks */
   onText: (text: string) => void;
 }
 
@@ -977,6 +1016,12 @@ export interface MixedStreamParser {
  * incoming chunks, splits them into lines, and classifies each line as either
  * a JSONL patch (via `parseSpecStreamLine`) or plain text.
  *
+ * `onText` receives the prose exactly as {@link createJsonRenderTransform}
+ * streams it, line breaks included: a prose line arrives with its trailing
+ * newline, a blank line arrives as `"\n"`, and the ```spec fence lines are
+ * swallowed together with their own line break. Concatenating the `onText`
+ * arguments therefore reproduces the transform's prose for the same text.
+ *
  * @example
  * const parser = createMixedStreamParser({
  *   onText: (text) => appendToMessage(text),
@@ -992,61 +1037,131 @@ export interface MixedStreamParser {
 export function createMixedStreamParser(
   callbacks: MixedStreamCallbacks,
 ): MixedStreamParser {
-  let buffer = "";
-  let inSpecFence = false;
+  let pendingText = "";
 
-  function processLine(line: string): void {
-    const trimmed = line.trim();
-
-    // Fence detection
-    if (!inSpecFence && trimmed.startsWith("```spec")) {
-      inSpecFence = true;
-      return;
-    }
-    if (inSpecFence && trimmed === "```") {
-      inSpecFence = false;
-      return;
-    }
-
-    if (!trimmed) return;
-
-    if (inSpecFence) {
-      const patch = parseSpecStreamLine(trimmed);
-      if (patch) {
-        callbacks.onPatch(patch);
-      }
-      return;
-    }
-
-    // Outside fence: heuristic mode
-    const patch = parseSpecStreamLine(trimmed);
-    if (patch) {
-      callbacks.onPatch(patch);
-    } else {
-      callbacks.onText(line);
+  /** Hand complete lines to `onText`, each with its own line break. */
+  function emitCompleteLines(): void {
+    let lineBreak = pendingText.indexOf("\n");
+    while (lineBreak !== -1) {
+      callbacks.onText(pendingText.slice(0, lineBreak + 1));
+      pendingText = pendingText.slice(lineBreak + 1);
+      lineBreak = pendingText.indexOf("\n");
     }
   }
 
+  const scanner = createStreamScanner({
+    onText(text) {
+      pendingText += text;
+      emitCompleteLines();
+    },
+    onPatch(patch) {
+      callbacks.onPatch(patch);
+    },
+  });
+
   return {
     push(chunk: string): void {
-      buffer += chunk;
-
-      // Process complete lines
-      const lines = buffer.split("\n");
-      buffer = lines.pop() || ""; // Keep incomplete line in buffer
-
-      for (const line of lines) {
-        processLine(line);
-      }
+      scanner.write(chunk);
     },
 
     flush(): void {
-      if (buffer.trim()) {
-        processLine(buffer);
+      scanner.finish();
+      if (pendingText) {
+        callbacks.onText(pendingText);
+        pendingText = "";
       }
-      buffer = "";
     },
   };
+}
+
+// =============================================================================
+// Splitting a complete text the way the transform streams it
+// =============================================================================
+
+/** A prose segment produced by {@link splitSpecText}. */
+export interface SpecTextSegment {
+  type: "text";
+  /** The prose exactly as `createJsonRenderTransform` would stream it. */
+  text: string;
+}
+
+/** A patch segment produced by {@link splitSpecText}. */
+export interface SpecPatchSegment {
+  type: "patch";
+  patch: SpecStreamLine;
+}
+
+/** A segment produced by {@link splitSpecText}, in document order. */
+export type SpecSegment = SpecTextSegment | SpecPatchSegment;
+
+/**
+ * The result of {@link splitSpecText}.
+ *
+ * `invalid` holds the lines that sat inside a ```spec fence but did not parse
+ * as a patch. The transform drops them, and so do `segments`.
+ */
+export interface SplitSpecTextResult {
+  segments: SpecSegment[];
+  invalid: string[];
+}
+
+/**
+ * Split a complete text into the prose and patch segments that
+ * {@link createJsonRenderTransform} would stream for it.
+ *
+ * Use this when the raw transcript is stored and later split again, for example
+ * when a conversation reloads: concatenating the text segments gives exactly
+ * the prose the user saw live. Adjacent prose is merged into one segment.
+ *
+ * Pass an array to replay several text blocks, for example the `text` parts of
+ * a stored SDK transcript. Each entry is read as one block, the same way the
+ * transform reads the deltas between `text-start` and `text-end`: the line in
+ * progress is closed at the end of a block, an unterminated line does not join
+ * the next block, and a ```spec fence left open in one block does not carry
+ * over into the next one.
+ *
+ * @example
+ * const { segments, invalid } = splitSpecText(transcript);
+ * for (const segment of segments) {
+ *   if (segment.type === "text") renderProse(segment.text);
+ *   else applySpecPatch(spec, segment.patch);
+ * }
+ *
+ * // A stored multi-block transcript replays like the live stream.
+ * splitSpecText(textParts);
+ */
+export function splitSpecText(
+  text: string | readonly string[],
+): SplitSpecTextResult {
+  const segments: SpecSegment[] = [];
+  const invalid: string[] = [];
+
+  const scanner = createStreamScanner({
+    onText(chunk) {
+      const last = segments[segments.length - 1];
+      if (last?.type === "text") {
+        last.text += chunk;
+      } else {
+        segments.push({ type: "text", text: chunk });
+      }
+    },
+    onPatch(patch) {
+      segments.push({ type: "patch", patch });
+    },
+    onInvalidLine(line) {
+      invalid.push(line);
+    },
+  });
+
+  const blocks = typeof text === "string" ? [text] : text;
+  for (const block of blocks) {
+    scanner.write(block);
+    // Block boundary: classify the line in progress, as `text-end` does, and
+    // start the next block on a fresh line, outside any fence.
+    scanner.reset();
+  }
+
+  return { segments, invalid };
 }
 
 // =============================================================================
@@ -1066,11 +1181,6 @@ export type StreamChunk =
   | { type: "text-end"; id: string; [k: string]: unknown }
   | { type: string; [k: string]: unknown };
 
-/** The opening fence for a spec block (e.g. ` ```spec `). */
-const SPEC_FENCE_OPEN = "```spec";
-/** The closing fence for a spec block. */
-const SPEC_FENCE_CLOSE = "```";
-
 /**
  * Creates a `TransformStream` that intercepts AI SDK UI message stream chunks
  * and classifies text content as either prose or json-render JSONL patches.
@@ -1083,6 +1193,12 @@ const SPEC_FENCE_CLOSE = "```";
  *    with `{` are buffered and tested with `parseSpecStreamLine`. Valid patches
  *    are emitted as {@link SPEC_DATA_PART_TYPE} parts; everything else is
  *    flushed as text.
+ *
+ * Only text that could still become a spec line is held back: the indentation
+ * at the start of a line, a line that starts with `{` or a backtick, and the
+ * line in progress inside a fence. Prose is batched, so the prose carried by
+ * one `text-delta` leaves as a single `text-delta` instead of one per
+ * character.
  *
  * Non-text chunks (tool events, step markers, etc.) are passed through unchanged.
  *
@@ -1105,17 +1221,24 @@ export function createJsonRenderTransform(): TransformStream<
   StreamChunk,
   StreamChunk
 > {
-  let lineBuffer = "";
   let currentTextId = "";
-  // Whether the current incomplete line might be JSONL (starts with '{')
-  let buffering = false;
-  // Whether we are inside a ```spec fence
-  let inSpecFence = false;
   // Whether we are currently inside a text block (between text-start/text-end).
   // Used to split text blocks around spec data so the AI SDK creates separate
   // text parts, preserving interleaving of prose and UI in message.parts.
   let inTextBlock = false;
   let textIdCounter = 0;
+  // Prose classified during the current chunk, emitted as one text-delta.
+  let proseBuffer = "";
+  let classified: ClassifiedEvent[] = [];
+
+  const scanner = createStreamScanner({
+    onText(text) {
+      classified.push({ type: "text", text });
+    },
+    onPatch(patch) {
+      classified.push({ type: "patch", patch });
+    },
+  });
 
   /** Close the current text block if one is open. */
   function closeTextBlock(
@@ -1139,11 +1262,13 @@ export function createJsonRenderTransform(): TransformStream<
     }
   }
 
-  /** Emit a text-delta, opening a text block first if necessary. */
-  function emitTextDelta(
-    delta: string,
+  /** Emit the prose held so far as one text-delta. */
+  function flushProse(
     controller: TransformStreamDefaultController<StreamChunk>,
   ) {
+    if (!proseBuffer) return;
+    const delta = proseBuffer;
+    proseBuffer = "";
     ensureTextBlock(controller);
     controller.enqueue({ type: "text-delta", id: currentTextId, delta });
   }
@@ -1159,87 +1284,29 @@ export function createJsonRenderTransform(): TransformStream<
     });
   }
 
-  function flushBuffer(
+  /** Emit what the scanner classified during the current call, in order. */
+  function emitClassified(
     controller: TransformStreamDefaultController<StreamChunk>,
   ) {
-    if (!lineBuffer) return;
-
-    const trimmed = lineBuffer.trim();
-
-    // Inside a fence, everything is spec data
-    if (inSpecFence) {
-      if (trimmed) {
-        const patch = parseSpecStreamLine(trimmed);
-        if (patch) emitPatch(patch, controller);
-        // Non-patch lines inside the fence are silently dropped
-      }
-      lineBuffer = "";
-      buffering = false;
-      return;
-    }
-
-    if (trimmed) {
-      const patch = parseSpecStreamLine(trimmed);
-      if (patch) {
-        emitPatch(patch, controller);
+    for (const event of classified) {
+      if (event.type === "text") {
+        proseBuffer += event.text;
       } else {
-        // Was buffered but isn't JSONL — flush as text
-        emitTextDelta(lineBuffer, controller);
+        flushProse(controller);
+        emitPatch(event.patch, controller);
       }
-    } else {
-      // Whitespace-only buffer — forward as-is (preserves blank lines)
-      emitTextDelta(lineBuffer, controller);
     }
-    lineBuffer = "";
-    buffering = false;
-  }
-
-  function processCompleteLine(
-    line: string,
-    controller: TransformStreamDefaultController<StreamChunk>,
-  ) {
-    const trimmed = line.trim();
-
-    // --- Fence detection ---
-    if (!inSpecFence && trimmed.startsWith(SPEC_FENCE_OPEN)) {
-      inSpecFence = true;
-      return; // Swallow the opening fence
-    }
-    if (inSpecFence && trimmed === SPEC_FENCE_CLOSE) {
-      inSpecFence = false;
-      return; // Swallow the closing fence
-    }
-
-    // Inside a fence: parse as spec data
-    if (inSpecFence) {
-      if (trimmed) {
-        const patch = parseSpecStreamLine(trimmed);
-        if (patch) emitPatch(patch, controller);
-      }
-      return;
-    }
-
-    // --- Outside fence: heuristic mode ---
-    if (!trimmed) {
-      // Empty line — forward for markdown paragraph breaks
-      emitTextDelta("\n", controller);
-      return;
-    }
-
-    const patch = parseSpecStreamLine(trimmed);
-    if (patch) {
-      emitPatch(patch, controller);
-    } else {
-      emitTextDelta(line + "\n", controller);
-    }
+    classified = [];
+    // One incoming chunk produces at most one text-delta for its prose.
+    flushProse(controller);
   }
 
   function endTextBlock(
     controller: TransformStreamDefaultController<StreamChunk>,
   ) {
-    flushBuffer(controller);
+    scanner.reset();
+    emitClassified(controller);
     closeTextBlock(controller);
-    inSpecFence = false;
   }
 
   return new TransformStream<StreamChunk, StreamChunk>({
@@ -1260,38 +1327,8 @@ export function createJsonRenderTransform(): TransformStream<
 
         case "text-delta": {
           const delta = chunk as { id: string; delta: string };
-          const text = delta.delta;
-
-          for (let i = 0; i < text.length; i++) {
-            const ch = text.charAt(i);
-
-            if (ch === "\n") {
-              // Line complete — classify and emit
-              if (buffering) {
-                processCompleteLine(lineBuffer, controller);
-                lineBuffer = "";
-                buffering = false;
-              } else {
-                // Outside fence, emit newline; inside fence, swallow it
-                if (!inSpecFence) {
-                  emitTextDelta("\n", controller);
-                }
-              }
-            } else if (lineBuffer.length === 0 && !buffering) {
-              // Start of a new line — decide whether to buffer or stream
-              if (inSpecFence || ch === "{" || ch === "`") {
-                // Buffer: inside fence (everything), or heuristic mode ({), or potential fence (`)
-                buffering = true;
-                lineBuffer += ch;
-              } else {
-                emitTextDelta(ch, controller);
-              }
-            } else if (buffering) {
-              lineBuffer += ch;
-            } else {
-              emitTextDelta(ch, controller);
-            }
-          }
+          scanner.write(delta.delta);
+          emitClassified(controller);
           break;
         }
 
@@ -1316,8 +1353,7 @@ export function createJsonRenderTransform(): TransformStream<
     },
 
     flush(controller) {
-      flushBuffer(controller);
-      closeTextBlock(controller);
+      endTextBlock(controller);
     },
   });
 }

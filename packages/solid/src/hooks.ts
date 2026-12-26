@@ -818,8 +818,8 @@ export function useChatUI(options: UseChatUIOptions): UseChatUIReturn {
             ),
           );
         },
-        onText(line) {
-          accumulatedText += (accumulatedText ? "\n" : "") + line;
+        onText(text) {
+          accumulatedText += text;
           setMessages((prev) =>
             prev.map((m) =>
               m.id === assistantId ? { ...m, text: accumulatedText } : m,

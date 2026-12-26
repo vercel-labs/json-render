@@ -465,7 +465,7 @@ Interpolate state values into strings using `${/path}` syntax:
 }
 ```
 
-Missing paths resolve to an empty string.
+Missing paths resolve to an empty string. Arrays are joined with commas, any other object value is rejected rather than stringified, and an empty `${}` stays literal text.
 
 ### Computed (`$computed`)
 
@@ -609,14 +609,56 @@ console.log(formatSpecIssues(issues));
 const { spec: fixed, fixes, fixDetails } = autoFixSpec(spec);
 ```
 
-`validateSpec` checks structure beyond the catalog schema: missing or dangling `children` and named `slots` references, malformed `visible` conditions (anything outside the documented forms evaluates to hidden at runtime, so it is rejected with code `invalid_visible`), `repeat` containers with no children (`repeat_without_children`), relative repeat paths outside an enclosing repeat (`repeat_item_outside_scope`), and `repeat.statePath` values that do not reference an array in the spec's own `state` (`repeat_state_mismatch`).
+`validateSpec` checks structure beyond the catalog schema: element fields that belong on the element but appear inside `props` (`visible_in_props`, `on_in_props`, `repeat_in_props`, `watch_in_props`, `children_in_props`, `action_in_props`, `actionParams_in_props`, `state_in_props`), missing or dangling `children` and named `slots` references, malformed `visible` conditions (anything outside the documented forms evaluates to hidden at runtime, so it is rejected with code `invalid_visible`), `repeat` containers with no children (`repeat_without_children`), a `repeat` without a `statePath` that is a string or `{ "$item": "field" }`, such as `repeat: null` (`invalid_repeat`), relative repeat paths outside an enclosing repeat (`repeat_item_outside_scope`), and `repeat.statePath` values that do not reference an array in the spec's own `state` (`repeat_state_mismatch`).
 
-`autoFixSpec` distinguishes lossless fixes (relocating `visible`/`on`/`repeat`/`watch` out of `props`) from lossy ones (pruning `children` or named `slots` references to elements that were never defined). Each entry in `fixDetails` carries `{ message, lossy }`. Callers with a repair loop should apply lossless fixes immediately and prefer re-prompting over lossy fixes, passing `{ lossy: false }` to withhold pruning until retries are exhausted:
+`autoFixSpec` distinguishes lossless fixes (relocating `visible`/`on`/`repeat`/`watch` out of `props` when not already set on the element) from lossy ones (pruning `children` or named `slots` references to elements that were never defined). Each entry in `fixDetails` carries `{ message, lossy }`. Callers with a repair loop should apply lossless fixes immediately and prefer re-prompting over lossy fixes, passing `{ lossy: false }` to withhold pruning until retries are exhausted:
 
 ```typescript
 const lastAttempt = retriesUsed >= maxRetries;
 const { spec: fixed, fixDetails } = autoFixSpec(spec, { lossy: lastAttempt });
 ```
+
+## Static evaluation
+
+`evaluateStaticSpec` resolves a spec without a framework runtime. It checks element structure, resolves prop expressions, evaluates visibility, expands repeats, and applies catalog prop schemas. It returns a render tree or a fatal issue.
+
+```typescript
+import { evaluateStaticSpec, StaticEvalError } from "@json-render/core";
+
+const result = evaluateStaticSpec(spec, {
+  state: { user: { name: "Ada" } },
+  functions: { fullName: ({ first, last }) => `${first} ${last}` },
+  maxDepth: 128,
+  maxNodes: 10_000,
+  maxValues: 100_000,
+});
+
+if (result.status === "fatal") {
+  throw new StaticEvalError(result.issue);
+}
+
+console.log(result.root, result.nodeCount);
+```
+
+Options:
+
+| Option | Purpose |
+|--------|---------|
+| `state` | State model merged over the spec's own `state` |
+| `functions` | Named functions for `$computed` props |
+| `directives` | Custom prop directives |
+| `catalog` | Component prop schemas and slot names used for validation |
+| `hasComponent` | Predicate that rejects unknown element types |
+| `clientFeatures` | `"error"` rejects client-only props and handlers; `"strip"` resolves them and records a warning. Defaults to `"error"` |
+| `maxDepth` | Maximum element depth. Defaults to `128` |
+| `maxNodes` | Maximum node visits, including named slot entries. Defaults to `10_000` |
+| `maxValues` | Maximum evaluated values across the whole spec. Defaults to `100_000` |
+| `maxStringLength` | Largest single string read from the spec or produced by resolving it. Defaults to `1_048_576` |
+| `maxTextChars` | Most characters of string content one evaluation may read and produce. Defaults to `8_388_608` |
+
+A `status: "ok"` result carries the resolved `root` (or `null` when the root is hidden), `warnings`, and `nodeCount`. A `status: "fatal"` result carries one `issue` with a code such as `invalid_spec`, `limit`, or `resolution_failed`. Construct `StaticEvalError` from the issue to throw it.
+
+Template (`$template`) references are expanded against one shared text budget for the whole evaluation. Each appended segment is charged before it is built, including a template that has no references, so a spec that repeats a large state string across templates or shared elements stops at the `maxStringLength` or `maxTextChars` limit instead of allocating the result. Child and slot arrays are validated once per element; their entries are charged to the `maxValues` budget, their element references and slot names are charged to the text budget, and generated node keys (including repeat item keys read from state) are charged before they are serialized.
 
 ## State Watchers
 
@@ -656,6 +698,8 @@ Watchers only fire on value changes, not on initial render. Multiple action bind
 | `maxLength` | Maximum string length | `{ max: number }` |
 | `min` | Minimum value for numbers and finite decimal strings | `{ min: number }` |
 | `max` | Maximum value for numbers and finite decimal strings | `{ max: number }` |
+| `between` | Inclusive range for numbers and finite decimal strings | `{ min: number, max: number }` |
+| `lengthBetween` | Inclusive range for string length | `{ min: number, max: number }` |
 | `pattern` | Must match regex | `{ pattern: string }` |
 | `matches` | Must equal another field | `{ other: { $state: "/path" } }` |
 | `equalTo` | Alias for matches | `{ other: { $state: "/path" } }` |

@@ -1,75 +1,107 @@
 import { createMcpApp } from "@json-render/mcp";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { createMcpExpressApp } from "@modelcontextprotocol/sdk/server/express.js";
+import { createMcpHandler } from "@modelcontextprotocol/server";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import {
+  localhostHostValidation,
+  localhostOriginValidation,
+  toNodeHandler,
+} from "@modelcontextprotocol/node";
+import { createServer } from "node:http";
 import fs from "node:fs";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { catalog } from "./src/catalog.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+const htmlPath = path.join(__dirname, "dist", "index.html");
+const fontPath = fileURLToPath(
+  new URL(
+    "./node_modules/geist/dist/fonts/geist-sans/Geist-Regular.ttf",
+    import.meta.url,
+  ),
+);
+
+let htmlData: string | undefined;
+let fontData: Promise<Buffer> | undefined;
+
 function loadHtml(): string {
-  const htmlPath = path.join(__dirname, "dist", "index.html");
+  if (htmlData !== undefined) return htmlData;
   if (!fs.existsSync(htmlPath)) {
     throw new Error(
       `Built HTML not found at ${htmlPath}. Run 'pnpm build' first.`,
     );
   }
-  return fs.readFileSync(htmlPath, "utf-8");
+  htmlData = fs.readFileSync(htmlPath, "utf-8");
+  return htmlData;
+}
+
+function loadFont(): Promise<Buffer> {
+  fontData ??= readFile(fontPath);
+  return fontData;
+}
+
+async function createApp() {
+  const [html, font] = await Promise.all([loadHtml(), loadFont()]);
+  return createMcpApp({
+    name: "json-render Example",
+    version: "1.0.0",
+    mode: {
+      kind: "ui+image",
+      catalog,
+      html,
+      image: {
+        fonts: [
+          { name: "Geist Sans", data: font, weight: 400, style: "normal" },
+        ],
+      },
+    },
+  });
 }
 
 async function startStdio() {
-  const html = loadHtml();
-  const server = await createMcpApp({
-    name: "json-render Example",
-    version: "1.0.0",
-    catalog,
-    html,
-  });
-  await server.connect(new StdioServerTransport());
+  await Promise.all([loadHtml(), loadFont()]);
+  serveStdio(createApp);
 }
 
 async function startHttp() {
-  const html = loadHtml();
+  await Promise.all([loadHtml(), loadFont()]);
+  const host = process.env.HOST ?? "127.0.0.1";
   const port = parseInt(process.env.PORT ?? "3001", 10);
+  const handler = createMcpHandler(createApp);
+  const handleRequest = toNodeHandler(handler);
+  const validateHost = localhostHostValidation();
+  const validateOrigin = localhostOriginValidation();
 
-  const expressApp = createMcpExpressApp({ host: "0.0.0.0" });
-
-  expressApp.all("/mcp", async (req, res) => {
-    const server = await createMcpApp({
-      name: "json-render Example",
-      version: "1.0.0",
-      catalog,
-      html,
-    });
-
-    const transport = new StreamableHTTPServerTransport({
-      sessionIdGenerator: undefined,
-    });
-
-    res.on("close", () => {
-      transport.close().catch(() => {});
-      server.close().catch(() => {});
-    });
-
+  const server = createServer((req, res) => {
+    if (!validateHost(req, res) || !validateOrigin(req, res)) return;
+    let pathname: string;
     try {
-      await server.connect(transport);
-      await transport.handleRequest(req, res, req.body);
-    } catch (error) {
+      pathname = new URL(req.url ?? "/", "http://localhost").pathname;
+    } catch {
+      res.statusCode = 400;
+      res.end("Bad Request");
+      return;
+    }
+    if (pathname !== "/mcp") {
+      res.statusCode = 404;
+      res.end("Not Found");
+      return;
+    }
+    handleRequest(req, res).catch((error) => {
       console.error("MCP error:", error);
       if (!res.headersSent) {
-        res.status(500).json({
-          jsonrpc: "2.0",
-          error: { code: -32603, message: "Internal server error" },
-          id: null,
-        });
+        res.statusCode = 500;
+        res.end("Internal Server Error");
+      } else if (!res.writableEnded) {
+        res.end();
       }
-    }
+    });
   });
 
-  expressApp.listen(port, () => {
-    console.log(`MCP server listening on http://localhost:${port}/mcp`);
+  server.listen(port, host, () => {
+    console.log(`MCP server listening on http://${host}:${port}/mcp`);
   });
 }
 
