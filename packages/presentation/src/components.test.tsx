@@ -168,6 +168,22 @@ describe("Presentation", () => {
     expect(wrapper("product").style.opacity).toBe("1");
   });
 
+  it("makes a leaving scene inert while it fades out", () => {
+    const spec = deck();
+    spec.elements.deck!.props = {
+      ...spec.elements.deck!.props,
+      transitionMs: 300,
+    };
+    const { root } = setup(spec);
+    const wrapper = (key: string) =>
+      document.querySelector<HTMLElement>(`section[data-scene="${key}"]`)!
+        .parentElement!;
+    expect(wrapper("problem").hasAttribute("inert")).toBe(false);
+    fireEvent.keyDown(root, { key: "ArrowRight" });
+    expect(wrapper("problem").hasAttribute("inert")).toBe(true);
+    expect(wrapper("product").hasAttribute("inert")).toBe(false);
+  });
+
   it("rejects out-of-range sizes", () => {
     const spec = deck();
     spec.elements.deck!.props = {

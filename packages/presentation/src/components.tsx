@@ -376,10 +376,11 @@ function SceneTransition({
 }) {
   const reduced = usePrefersReducedMotion();
   const fade = reduced || !duration ? 0 : duration;
-  // Inactive scenes stay mounted but invisible (visibility also hides them from assistive technology and the tab
-  // order), so opacity can fade. On the way out, visibility switches only after the fade.
+  // Inactive scenes stay mounted but invisible, so opacity can fade. On the way out, visibility switches only after
+  // the fade, so `inert` takes the leaving scene out of the tab order and stops its controls right away.
   return (
     <div
+      inert={!active}
       aria-hidden={active ? undefined : true}
       data-scene-active={active ? "" : undefined}
       style={{
