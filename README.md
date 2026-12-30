@@ -11,6 +11,18 @@ json-render is a framework for generative UI. AI generates interfaces from natur
 
 json-render does not call a model itself. Generate specs with any AI SDK and stream them into a renderer; SpecStream renders the UI progressively while the model is still responding. The same catalog works across React, Vue, Svelte, Solid, and React Native.
 
+## How it works
+
+This is the flow with `@json-render/react`:
+
+![Diagram of the json-render flow: a catalog defines the prompt and registry, a model streams a spec through your API route, and Renderer draws it with your components.](./.github/assets/how-it-works.svg)
+
+1. `useUIStream` sends the user's prompt to your API route.
+2. The route calls the model with that prompt and `catalog.prompt()`, a system prompt generated from your catalog.
+3. The model streams a spec as JSON patches, one per line, and the route returns the stream to the client.
+4. `useUIStream` applies each patch to the spec, and `Renderer` draws every element with the matching component from your registry.
+5. Component events run actions. When an action updates state, the props bound to it re-render.
+
 ## Installation
 
 Install the core package with a renderer using npm:
