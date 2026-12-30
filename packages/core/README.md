@@ -126,6 +126,8 @@ export const catalog = defineCatalog(schema, {
 });
 ```
 
+To explain a single prop to the model, add `.describe()` to its Zod type, for example `z.number().describe("A share from 0 to 1, never a percent")`. The generated prompt lists the description after the prop's type.
+
 ### Generate AI Prompts
 
 ```typescript

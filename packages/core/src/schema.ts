@@ -1382,8 +1382,8 @@ Note: state patches appear right after the elements that use them, so the UI fil
   const hasChecksComponents = allComponents
     ? Object.entries(allComponents).some(([, def]) => {
         if (!def.props) return false;
-        const formatted = formatZodType(def.props);
-        return formatted.includes("checks");
+        // Match the prop name, since descriptions can also mention checks.
+        return /\bchecks\??:/.test(formatZodType(def.props));
       })
     : false;
 
@@ -1675,9 +1675,17 @@ function getZodTypeName(schema: z.ZodType): string {
 }
 
 /**
- * Format a Zod type into a human-readable string
+ * Format a Zod type into a human-readable string, followed by its
+ * `.describe()` text in parentheses.
  */
 function formatZodType(schema: z.ZodType): string {
+  const type = formatZodTypeName(schema);
+  // Each catalog entry is a single line in the prompt.
+  const description = schema?.description?.replace(/\s+/g, " ").trim();
+  return description ? `${type} (${description})` : type;
+}
+
+function formatZodTypeName(schema: z.ZodType): string {
   if (!schema || !schema._def) return "unknown";
   const def = schema._def as unknown as Record<string, unknown>;
   const typeName = getZodTypeName(schema);
@@ -1808,8 +1816,16 @@ function normalizeTypeName(raw: string): string {
  * When `strict` is true the output conforms to the JSON Schema subset required
  * by LLM structured output APIs (no `propertyNames`, `additionalProperties: false`
  * everywhere, all properties listed in `required`).
+ *
+ * `.describe()` text becomes `description` in both modes.
  */
 function zodToJsonSchema(schema: z.ZodType, strict = false): object {
+  const jsonSchema = zodTypeToJsonSchema(schema, strict);
+  const { description } = schema;
+  return description ? { ...jsonSchema, description } : jsonSchema;
+}
+
+function zodTypeToJsonSchema(schema: z.ZodType, strict: boolean): object {
   const def = schema._def as unknown as Record<string, unknown>;
   const kind = normalizeTypeName(zodTypeName(def));
 

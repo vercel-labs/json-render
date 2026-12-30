@@ -62,6 +62,8 @@ export const catalog = defineCatalog(schema, {
 });
 ```
 
+Add `.describe()` to a prop's Zod type when its name and type don't tell the model what to send. The generated prompt lists the description after the prop's type.
+
 ## Generating AI Prompts
 
 ```typescript

@@ -4,6 +4,7 @@ import { buildEditInstructions } from "@json-render/core";
 
 interface ZodLike {
   _def?: Record<string, unknown>;
+  description?: string;
 }
 
 export interface YamlPromptOptions {
@@ -41,6 +42,13 @@ function getZodTypeName(schema: ZodLike): string {
 }
 
 function formatZodType(schema: ZodLike): string {
+  const type = formatZodTypeName(schema);
+  // Each catalog entry is a single line in the prompt.
+  const description = schema?.description?.replace(/\s+/g, " ").trim();
+  return description ? `${type} (${description})` : type;
+}
+
+function formatZodTypeName(schema: ZodLike): string {
   if (!schema?._def) return "unknown";
   const def = schema._def;
   const typeName = getZodTypeName(schema);
@@ -537,7 +545,8 @@ export function yamlPrompt(
   const hasChecks = allComponents
     ? Object.values(allComponents).some((def) => {
         if (!def.props) return false;
-        return formatZodType(def.props).includes("checks");
+        // Match the prop name, since descriptions can also mention checks.
+        return /\bchecks\??:/.test(formatZodType(def.props));
       })
     : false;
 
