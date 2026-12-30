@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560" role="img" aria-labelledby="title desc">
+  <title id="title">How json-render works</title>
+  <desc id="desc">Your catalog generates the system prompt and types the registry. useUIStream sends a prompt to your API route, the route calls the model, the model streams JSON patches back through the route, and Renderer draws the spec with components from the registry. Component events run actions, actions update state, and state changes re-render the UI.</desc>
+  <style>
+    svg { --bg: #fff; --panel: #fafafa; --box: #fff; --line: #d4d4d4; --ink: #171717; --sub: #5c5c5c; --gen: #0060d1; --loop: #0a7a4b; --on: #fff; font-family: Geist, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+    @media (prefers-color-scheme: dark) {
+      svg { --bg: #0a0a0a; --panel: #141414; --box: #1f1f1f; --line: #404040; --ink: #ededed; --sub: #a8a8a8; --gen: #52a8ff; --loop: #4cc38a; --on: #0a0a0a; }
+    }
+    .bg { fill: var(--bg); }
+    .panel { fill: var(--panel); stroke: var(--line); }
+    .box { fill: var(--box); stroke: var(--line); stroke-width: 1.5; }
+    text { fill: var(--sub); font-size: 14px; }
+    .h { fill: var(--ink); font-size: 15px; font-weight: 600; }
+    .t { fill: var(--ink); font-size: 16px; font-weight: 600; }
+    .l { fill: var(--ink); text-anchor: middle; }
+    .c { font-family: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
+    .n { fill: var(--on); font-size: 13px; font-weight: 600; text-anchor: middle; }
+    path { fill: none; stroke-width: 2; stroke-linejoin: round; }
+    .def { stroke: var(--sub); stroke-dasharray: 5 4; }
+    .gen { stroke: var(--gen); }
+    .loop { stroke: var(--loop); }
+    .gen-fill { fill: var(--gen); }
+    .loop-fill { fill: var(--loop); }
+    .def-fill { fill: var(--sub); }
+    marker path { stroke: none; }
+  </style>
+  <defs>
+    <marker id="def" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path class="def-fill" d="M0 0 10 5 0 10z"/></marker>
+    <marker id="gen" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path class="gen-fill" d="M0 0 10 5 0 10z"/></marker>
+    <marker id="loop" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path class="loop-fill" d="M0 0 10 5 0 10z"/></marker>
+  </defs>
+  <rect class="bg" width="960" height="560" rx="12"/>
+
+  <!-- Panels -->
+  <rect class="panel" x="24" y="24" width="912" height="132" rx="10"/>
+  <text class="h" x="44" y="51">You define</text>
+  <rect class="panel" x="248" y="212" width="216" height="164" rx="10"/>
+  <text class="h" x="268" y="239">Your server</text>
+  <rect class="panel" x="512" y="212" width="424" height="324" rx="10"/>
+  <text class="h" x="532" y="239">Your client</text>
+  <rect class="panel" x="24" y="408" width="440" height="128" rx="10"/>
+  <text class="h" x="76" y="441">SpecStream: one JSON patch per line</text>
+  <text class="c" x="44" y="477">{"op":"add","path":"/root","value":"card-1"}</text>
+  <text class="c" x="44" y="503">{"op":"add","path":"/elements/card-1","value":{...}}</text>
+
+  <!-- Boxes -->
+  <rect class="box" x="44" y="66" width="400" height="72" rx="8"/>
+  <text class="t" x="60" y="96">Catalog</text>
+  <text x="60" y="120">Components, prop schemas, and actions AI can use</text>
+  <rect class="box" x="532" y="66" width="384" height="72" rx="8"/>
+  <text class="t" x="548" y="96">Registry</text>
+  <text x="548" y="120">Your implementation of each component</text>
+  <rect class="box" x="24" y="256" width="160" height="100" rx="8"/>
+  <text class="t" x="40" y="292">AI model</text>
+  <text x="40" y="316">Writes a spec as</text>
+  <text x="40" y="335">JSON patches</text>
+  <rect class="box" x="268" y="256" width="176" height="100" rx="8"/>
+  <text class="t" x="284" y="292">API route</text>
+  <text x="284" y="316">Calls the model and</text>
+  <text x="284" y="335">returns its stream</text>
+  <rect class="box" x="532" y="256" width="164" height="100" rx="8"/>
+  <text class="t" x="548" y="292">useUIStream</text>
+  <text x="548" y="316">Applies each patch</text>
+  <text x="548" y="335">to the spec</text>
+  <rect class="box" x="752" y="256" width="164" height="100" rx="8"/>
+  <text class="t" x="768" y="292">Renderer</text>
+  <text x="768" y="316">Maps each type to</text>
+  <text x="768" y="335">your component</text>
+  <rect class="box" x="532" y="444" width="164" height="72" rx="8"/>
+  <text class="t" x="548" y="474">State</text>
+  <text x="548" y="498">Bound to props</text>
+  <rect class="box" x="752" y="444" width="164" height="72" rx="8"/>
+  <text class="t" x="768" y="474">Actions</text>
+  <text x="768" y="498">Built-in or your own</text>
+
+  <!-- Definitions -->
+  <path class="def" d="M444 102H532" marker-end="url(#def)"/>
+  <text class="l" x="488" y="93">types</text>
+  <path class="def" d="M412 138V256" marker-end="url(#def)"/>
+  <text class="c" x="424" y="189">catalog.prompt()</text>
+  <path class="def" d="M834 138V256" marker-end="url(#def)"/>
+  <text x="846" y="189">components</text>
+
+  <!-- Generation -->
+  <path class="gen" d="M532 284H444" marker-end="url(#gen)"/>
+  <circle class="gen-fill" cx="488" cy="284" r="12"/><text class="n" x="488" y="288.5">1</text>
+  <path class="gen" d="M268 284H184" marker-end="url(#gen)"/>
+  <circle class="gen-fill" cx="226" cy="284" r="12"/><text class="n" x="226" y="288.5">2</text>
+  <path class="gen" d="M184 328H268" marker-end="url(#gen)"/>
+  <circle class="gen-fill" cx="226" cy="328" r="12"/><text class="n" x="226" y="332.5">3</text>
+  <path class="gen" d="M444 328H532" marker-end="url(#gen)"/>
+  <circle class="gen-fill" cx="488" cy="328" r="12"/><text class="n" x="488" y="332.5">3</text>
+  <circle class="gen-fill" cx="56" cy="436" r="12"/><text class="n" x="56" y="440.5">3</text>
+  <path class="gen" d="M696 306H752" marker-end="url(#gen)"/>
+  <circle class="gen-fill" cx="722" cy="306" r="12"/><text class="n" x="722" y="310.5">4</text>
+
+  <!-- Interaction loop -->
+  <path class="loop" d="M876 356V444" marker-end="url(#loop)"/>
+  <circle class="loop-fill" cx="876" cy="398" r="12"/><text class="n" x="876" y="402.5">5</text>
+  <text class="l" x="838" y="430">Event</text>
+  <path class="loop" d="M752 480H696" marker-end="url(#loop)"/>
+  <path class="loop" d="M640 444V398H788V356" marker-end="url(#loop)"/>
+  <text class="l" x="714" y="420">Re-render</text>
+</svg>
