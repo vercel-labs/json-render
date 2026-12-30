@@ -7,6 +7,8 @@
   <a href="https://www.npmjs.com/package/@json-render/core"><img alt="npm downloads per month: @json-render/core" src="https://img.shields.io/npm/dm/%40json-render%2Fcore.svg?style=for-the-badge&amp;labelColor=000000&amp;label=npm%20downloads" height="28"></a>
 </p>
 
+English | [简体中文](./README.zh-CN.md)
+
 json-render is a framework for generative UI. AI generates interfaces from natural language, and json-render renders them from JSON specs constrained to a catalog of components and actions you define. The catalog keeps generated UI predictable and type-safe, with no arbitrary code execution.
 
 json-render does not call a model itself. Generate specs with any AI SDK and stream them into a renderer; SpecStream renders the UI progressively while the model is still responding. The same catalog works across React, Vue, Svelte, Solid, and React Native.
