@@ -2295,9 +2295,9 @@
       "title": "Catalog",
       "metadataTitle": "Catalog | json-render",
       "prefix": "import { pageMetadata } from \"@/lib/page-metadata\";\nexport const metadata = pageMetadata(\"docs/catalog\");\n\n# Catalog\n",
-      "sourceSha256": "e91bfd64d853e03c5c352257473ea3e1640be259d879bebee21867e32722caae",
-      "bodySha256": "4c41c614ed69e10f0c1d2893960a341b650129c5d9b108461db0aa847940de35",
-      "markdownSha256": "3ba983e34e99ecc1b2f5a4b076f37a5d0016094cd6b3bb8777fc9952a33d7d4c",
+      "sourceSha256": "91bf7a17630aad464383c781471aca166501ad399f9fa614b5105a1dd9e410ea",
+      "bodySha256": "1e0a3151484bd7cb123514cd35e984276c67d4fac57fa7194538f334c8fd6f0e",
+      "markdownSha256": "013c2d67883acfeee3b0f1fdd8a1a7b6f528a9ae91fcef28cb636293a730c41f",
       "headings": [
         {
           "title": "What is a Catalog?",

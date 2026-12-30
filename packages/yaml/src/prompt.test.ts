@@ -107,4 +107,41 @@ describe("yamlPrompt", () => {
     });
     expect(prompt).toContain("You are a dashboard builder.");
   });
+
+  it("includes prop descriptions after the prop type", () => {
+    const catalog = defineCatalog(testSchema, {
+      components: {
+        Metric: {
+          props: z.object({
+            value: z.number().describe("A share from 0 to 1, never a percent"),
+            unit: z.string().describe("Shown after the value").nullable(),
+          }),
+          description: "One number",
+        },
+      },
+      actions: {},
+    });
+
+    expect(yamlPrompt(catalog)).toContain(
+      "- Metric: { value: number (A share from 0 to 1, never a percent), " +
+        "unit?: string (Shown after the value) } - One number",
+    );
+  });
+
+  it("emits the validation section for a checks prop, not a description that mentions checks", () => {
+    const promptFor = (props: z.ZodType) =>
+      yamlPrompt(
+        defineCatalog(testSchema, {
+          components: { Field: { props, description: "" } },
+          actions: {},
+        }),
+      );
+
+    expect(
+      promptFor(z.object({ checks: z.array(z.string()).nullable() })),
+    ).toContain("VALIDATION:");
+    expect(
+      promptFor(z.object({ status: z.string().describe("CI checks status") })),
+    ).not.toContain("VALIDATION:");
+  });
 });

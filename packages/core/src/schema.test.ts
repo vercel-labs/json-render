@@ -570,6 +570,73 @@ describe("catalog.prompt", () => {
     expect(prompt).toContain("Comparison operands");
     expect(prompt).toContain('{ "$scale": ... }');
   });
+
+  it("includes prop descriptions after the prop type", () => {
+    const catalog = defineCatalog(testSchema, {
+      components: {
+        Metric: {
+          props: z.object({
+            value: z.number().describe("A share from 0 to 1, never a percent"),
+            unit: z.string().describe("Shown after the value").nullable(),
+            trend: z
+              .enum(["up", "down"])
+              .optional()
+              .describe("Arrow direction"),
+            points: z.array(z.object({ x: z.number().describe("Unix ms") })),
+            label: z.string(),
+          }),
+          description: "One number",
+          slots: [],
+        },
+      },
+      actions: {},
+    });
+
+    expect(catalog.prompt()).toContain(
+      "- Metric: { value: number (A share from 0 to 1, never a percent), " +
+        "unit?: string (Shown after the value), " +
+        'trend?: "up" | "down" (Arrow direction), ' +
+        "points: Array<{ x: number (Unix ms) }>, " +
+        "label: string } - One number",
+    );
+  });
+
+  it("keeps multi-line prop descriptions on the component's line", () => {
+    const catalog = defineCatalog(testSchema, {
+      components: {
+        Metric: {
+          props: z.object({
+            value: z.number().describe(`
+              A share from 0 to 1,
+              never a percent
+            `),
+          }),
+          description: "",
+          slots: [],
+        },
+      },
+      actions: {},
+    });
+
+    expect(catalog.prompt()).toContain(
+      "- Metric: { value: number (A share from 0 to 1, never a percent) }",
+    );
+  });
+
+  it("emits the validation section for a checks prop, not a description that mentions checks", () => {
+    const promptFor = (props: z.ZodType) =>
+      defineCatalog(testSchema, {
+        components: { Field: { props, description: "", slots: [] } },
+        actions: {},
+      }).prompt();
+
+    expect(
+      promptFor(z.object({ checks: z.array(z.string()).nullable() })),
+    ).toContain("VALIDATION:");
+    expect(
+      promptFor(z.object({ status: z.string().describe("CI checks status") })),
+    ).not.toContain("VALIDATION:");
+  });
 });
 
 // =============================================================================
@@ -1308,6 +1375,38 @@ describe("catalog.jsonSchema", () => {
     expect(typeof jsonSchema).toBe("object");
   });
 
+  it("includes prop descriptions", () => {
+    const catalog = defineCatalog(testSchema, {
+      components: {
+        Metric: {
+          props: z.object({
+            value: z.number().describe("A share from 0 to 1, never a percent"),
+            unit: z.string().describe("Shown after the value").nullable(),
+            tags: z.array(z.string().describe("Tag slug")).describe("Filters"),
+          }),
+          description: "",
+          slots: [],
+        },
+      },
+      actions: {},
+    });
+    const value = {
+      type: "number",
+      description: "A share from 0 to 1, never a percent",
+    };
+    const unit = { type: "string", description: "Shown after the value" };
+    const tags = {
+      type: "array",
+      items: { type: "string", description: "Tag slug" },
+      description: "Filters",
+    };
+
+    expect(catalog.jsonSchema()).toHaveProperty(
+      "properties.elements.additionalProperties.properties.props.properties",
+      { value, unit, tags },
+    );
+  });
+
   describe("strict mode (LLM structured output compatible)", () => {
     function hasNoPropertyNames(obj: unknown): boolean {
       if (typeof obj !== "object" || obj === null) return true;
@@ -1477,6 +1576,36 @@ describe("catalog.jsonSchema", () => {
       const propsRequired = (propsSchema as { required: string[] }).required;
       expect(propsRequired).toContain("heading");
       expect(propsRequired).toContain("caption");
+    });
+
+    it("includes prop descriptions", () => {
+      const elementSchema = defineSchema((s) => ({
+        spec: s.object({ props: s.propsOf("catalog.components") }),
+        catalog: s.object({ components: s.map({ props: s.zod() }) }),
+      }));
+      const catalog = defineCatalog(elementSchema, {
+        components: {
+          Metric: {
+            props: z.object({
+              value: z.number().describe("A share from 0 to 1"),
+              unit: z.string().optional().describe("Shown after the value"),
+            }),
+          },
+        },
+      });
+
+      expect(catalog.jsonSchema({ strict: true })).toHaveProperty(
+        "properties.props.properties",
+        {
+          value: { type: "number", description: "A share from 0 to 1" },
+          unit: {
+            anyOf: [
+              { type: "string", description: "Shown after the value" },
+              { type: "null" },
+            ],
+          },
+        },
+      );
     });
 
     it("does not affect default (non-strict) output", () => {

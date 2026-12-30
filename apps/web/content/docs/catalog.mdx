@@ -86,6 +86,19 @@ Layout: {
 
 React specs use `children` for the default slot and a `slots` object for the other names.
 
+Add `.describe()` to a prop when its name and type don't tell the model what to send:
+
+```typescript
+Metric: {
+  props: z.object({
+    value: z.number().describe("A share from 0 to 1, never a percent"),
+  }),
+  description: "Display a single metric value",
+}
+```
+
+The generated prompt lists the description after the prop's type, as in `value: number (A share from 0 to 1, never a percent)`.
+
 ## Generating AI Prompts
 
 Use the `catalog.prompt()` method to generate a system prompt for AI:
