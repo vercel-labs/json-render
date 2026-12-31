@@ -230,7 +230,8 @@ export function createUIStream({
     context?: Record<string, unknown>,
   ): Promise<void> => {
     abortController?.abort();
-    abortController = new AbortController();
+    const controller = new AbortController();
+    abortController = controller;
 
     isStreaming = true;
     error = null;
@@ -249,8 +250,9 @@ export function createUIStream({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ prompt, context, currentSpec }),
-        signal: abortController.signal,
+        signal: controller.signal,
       });
+      if (controller.signal.aborted) return;
 
       if (!response.ok) {
         let errorMessage = `HTTP error: ${response.status}`;
@@ -272,6 +274,7 @@ export function createUIStream({
 
       while (true) {
         const { done, value } = await reader.read();
+        if (controller.signal.aborted) return;
         if (done) break;
 
         buffer += decoder.decode(value, { stream: true });
@@ -307,14 +310,19 @@ export function createUIStream({
         }
       }
 
+      if (controller.signal.aborted) return;
       onComplete?.(currentSpec);
     } catch (err) {
-      if ((err as Error).name === "AbortError") return;
+      if (controller.signal.aborted || (err as Error).name === "AbortError")
+        return;
       const e = err instanceof Error ? err : new Error(String(err));
       error = e;
       onError?.(e);
     } finally {
-      isStreaming = false;
+      if (abortController === controller) {
+        abortController = null;
+        isStreaming = false;
+      }
     }
   };
 
@@ -403,7 +411,8 @@ export function createChatUI({
     if (!text.trim()) return;
 
     abortController?.abort();
-    abortController = new AbortController();
+    const controller = new AbortController();
+    abortController = controller;
 
     const userMessage: ChatMessage = {
       id: generateChatId(),
@@ -437,8 +446,9 @@ export function createChatUI({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ messages: historyForApi }),
-        signal: abortController.signal,
+        signal: controller.signal,
       });
+      if (controller.signal.aborted) return;
 
       if (!response.ok) {
         let errorMessage = `HTTP error: ${response.status}`;
@@ -486,10 +496,12 @@ export function createChatUI({
 
       while (true) {
         const { done, value } = await reader.read();
+        if (controller.signal.aborted) return;
         if (done) break;
         parser.push(decoder.decode(value, { stream: true }));
       }
       parser.flush();
+      if (controller.signal.aborted) return;
 
       const finalMessage: ChatMessage = {
         id: assistantId,
@@ -505,7 +517,8 @@ export function createChatUI({
       };
       onComplete?.(finalMessage);
     } catch (err) {
-      if ((err as Error).name === "AbortError") return;
+      if (controller.signal.aborted || (err as Error).name === "AbortError")
+        return;
       const e = err instanceof Error ? err : new Error(String(err));
       error = e;
       messages = messages.filter(
@@ -513,7 +526,10 @@ export function createChatUI({
       );
       onError?.(e);
     } finally {
-      isStreaming = false;
+      if (abortController === controller) {
+        abortController = null;
+        isStreaming = false;
+      }
     }
   };
 

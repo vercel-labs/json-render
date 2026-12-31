@@ -117,6 +117,8 @@ const stream = createUIStream({ endpoint: "/api/generate" });
 const chat = createChatUI({ endpoint: "/api/chat" });
 ```
 
+Calling `send()` again cancels the previous request. `isStreaming` stays true while the new request runs.
+
 ## Key Exports
 
 | Export | Purpose |

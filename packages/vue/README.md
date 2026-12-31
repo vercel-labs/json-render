@@ -530,6 +530,8 @@ Nested lists can set `repeat.statePath` to `{ "$item": "field" }` to iterate an 
 | `useBoundProp` | exported | exported | Same API; returns `[value, setValue]` |
 | Streaming hooks | `useUIStream`, `useChatUI` | `useUIStream`, `useChatUI` | Same API; returns Vue `Ref` values |
 
+In `useUIStream` and `useChatUI`, calling `send()` again cancels the previous request. `isStreaming.value` stays true while the new request runs.
+
 ## Server rendering
 
 Import `renderSpec` and `ServerRenderer` from `@json-render/vue/server` to render static specs with `vue/server-renderer` without mounting `JSONUIProvider` or reactive state providers.

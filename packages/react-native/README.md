@@ -260,6 +260,8 @@ When `store` is provided, `initialState` and `onStateChange` are ignored. The st
 
 ## Hooks
 
+In `useUIStream`, calling `send()` again cancels the previous request, including any pending repair. `isStreaming` stays true while the new request runs.
+
 Nested lists can set `repeat.statePath` to `{ "$item": "field" }` to iterate an array on the enclosing repeat item.
 
 | Hook | Purpose |
