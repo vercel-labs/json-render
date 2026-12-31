@@ -209,6 +209,8 @@ const stream = useUIStream({ api: "/api/generate" });
 await stream.send("Build me a dashboard");
 ```
 
+Calling `send()` again cancels the previous request. `isStreaming` stays true while the new request runs.
+
 ## Key Exports
 
 | Export             | Purpose                                                                    |

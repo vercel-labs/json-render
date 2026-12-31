@@ -252,7 +252,8 @@ export function useUIStream(options: UseUIStreamOptions): UseUIStreamReturn {
   const send = async (prompt: string, context?: Record<string, unknown>) => {
     // Abort any existing request
     abortController?.abort();
-    abortController = new AbortController();
+    const controller = new AbortController();
+    abortController = controller;
 
     setIsStreaming(true);
     setError(null);
@@ -276,8 +277,9 @@ export function useUIStream(options: UseUIStreamOptions): UseUIStreamReturn {
           context,
           currentSpec,
         }),
-        signal: abortController.signal,
+        signal: controller.signal,
       });
+      if (controller.signal.aborted) return;
 
       if (!response.ok) {
         // Try to parse JSON error response for better error messages
@@ -305,6 +307,7 @@ export function useUIStream(options: UseUIStreamOptions): UseUIStreamReturn {
 
       while (true) {
         const { done, value } = await reader.read();
+        if (controller.signal.aborted) return;
         if (done) break;
 
         buffer += decoder.decode(value, { stream: true });
@@ -343,16 +346,20 @@ export function useUIStream(options: UseUIStreamOptions): UseUIStreamReturn {
         }
       }
 
+      if (controller.signal.aborted) return;
       options.onComplete?.(currentSpec);
     } catch (err) {
-      if ((err as Error).name === "AbortError") {
+      if (controller.signal.aborted || (err as Error).name === "AbortError") {
         return;
       }
       const resolvedError = err instanceof Error ? err : new Error(String(err));
       setError(resolvedError);
       options.onError?.(resolvedError);
     } finally {
-      setIsStreaming(false);
+      if (abortController === controller) {
+        abortController = null;
+        setIsStreaming(false);
+      }
     }
   };
 
@@ -727,7 +734,8 @@ export function useChatUI(options: UseChatUIOptions): UseChatUIReturn {
 
     // Abort any existing request
     abortController?.abort();
-    abortController = new AbortController();
+    const controller = new AbortController();
+    abortController = controller;
 
     const userMessage: ChatMessage = {
       id: generateChatId(),
@@ -771,8 +779,9 @@ export function useChatUI(options: UseChatUIOptions): UseChatUIReturn {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ messages: historyForApi }),
-        signal: abortController.signal,
+        signal: controller.signal,
       });
+      if (controller.signal.aborted) return;
 
       if (!response.ok) {
         let errorMessage = `HTTP error: ${response.status}`;
@@ -830,10 +839,12 @@ export function useChatUI(options: UseChatUIOptions): UseChatUIReturn {
 
       while (true) {
         const { done, value } = await reader.read();
+        if (controller.signal.aborted) return;
         if (done) break;
         parser.push(decoder.decode(value, { stream: true }));
       }
       parser.flush();
+      if (controller.signal.aborted) return;
 
       // Build final message for onComplete callback
       const finalMessage: ChatMessage = {
@@ -850,7 +861,7 @@ export function useChatUI(options: UseChatUIOptions): UseChatUIReturn {
       };
       options.onComplete?.(finalMessage);
     } catch (err) {
-      if ((err as Error).name === "AbortError") {
+      if (controller.signal.aborted || (err as Error).name === "AbortError") {
         return;
       }
       const resolvedError = err instanceof Error ? err : new Error(String(err));
@@ -861,7 +872,10 @@ export function useChatUI(options: UseChatUIOptions): UseChatUIReturn {
       );
       options.onError?.(resolvedError);
     } finally {
-      setIsStreaming(false);
+      if (abortController === controller) {
+        abortController = null;
+        setIsStreaming(false);
+      }
     }
   };
 

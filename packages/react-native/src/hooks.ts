@@ -335,7 +335,8 @@ export function useUIStream({
       context: Record<string, unknown> | undefined,
       initialSpec: Spec,
       abortOnMalformed: boolean,
-    ): Promise<StreamResult> => {
+      signal: AbortSignal,
+    ): Promise<StreamResult | null> => {
       let currentSpec = initialSpec;
       setSpec(currentSpec);
       const malformedLines: string[] = [];
@@ -348,8 +349,9 @@ export function useUIStream({
           context,
           currentSpec,
         }),
-        signal: abortControllerRef.current!.signal,
+        signal,
       });
+      if (signal.aborted) return null;
 
       if (!response.ok) {
         let errorMessage = `HTTP error: ${response.status}`;
@@ -377,6 +379,7 @@ export function useUIStream({
 
       while (true) {
         const { done, value } = await reader.read();
+        if (signal.aborted) return null;
         if (done) {
           break;
         }
@@ -438,7 +441,8 @@ export function useUIStream({
     async (prompt: string, context?: Record<string, unknown>) => {
       // Abort any existing request
       abortControllerRef.current?.abort();
-      abortControllerRef.current = new AbortController();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
 
       setIsStreaming(true);
       setError(null);
@@ -464,7 +468,9 @@ export function useUIStream({
             currentContext,
             currentSpec,
             enableValidation, // only abort on malformed when validation is on
+            controller.signal,
           );
+          if (!result || controller.signal.aborted) return;
           currentSpec = result.spec;
 
           // ---------------------------------------------------------------
@@ -552,14 +558,17 @@ export function useUIStream({
 
         onComplete?.(currentSpec);
       } catch (err) {
-        if ((err as Error).name === "AbortError") {
+        if (controller.signal.aborted || (err as Error).name === "AbortError") {
           return;
         }
         const error = err instanceof Error ? err : new Error(String(err));
         setError(error);
         onError?.(error);
       } finally {
-        setIsStreaming(false);
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+          setIsStreaming(false);
+        }
       }
     },
     [
