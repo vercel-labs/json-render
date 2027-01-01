@@ -61,4 +61,46 @@ describe("useChatUI streaming", () => {
     expect(assistant?.text).toBe("Here you go.\n\n\nDone.");
     expect(assistant?.spec?.root).toBe("report");
   });
+
+  it("keeps a partly streamed spec when the stream fails", async () => {
+    const patch = '{"op":"add","path":"/root","value":"report"}';
+    let sent = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent) {
+          controller.error(new Error("connection lost"));
+          return;
+        }
+        sent = true;
+        controller.enqueue(new TextEncoder().encode(`${patch}\n`));
+      },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(body)),
+    );
+
+    const { result } = renderHook(() => useChatUI({ api: "/api/chat" }));
+
+    await act(async () => {
+      await result.current.send("hi");
+    });
+
+    expect(result.current.error?.message).toBe("connection lost");
+    const assistant = result.current.messages.at(-1);
+    expect(assistant?.role).toBe("assistant");
+    expect(assistant?.spec?.root).toBe("report");
+  });
+
+  it("removes the assistant message when nothing was streamed", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
+
+    const { result } = renderHook(() => useChatUI({ api: "/api/chat" }));
+
+    await act(async () => {
+      await result.current.send("hi");
+    });
+
+    expect(result.current.messages.map((m) => m.role)).toEqual(["user"]);
+  });
 });
