@@ -509,7 +509,7 @@ export function createChatUI({
       const e = err instanceof Error ? err : new Error(String(err));
       error = e;
       messages = messages.filter(
-        (m) => m.id !== assistantId || m.text.length > 0,
+        (m) => m.id !== assistantId || m.text.length > 0 || m.spec !== null,
       );
       onError?.(e);
     } finally {

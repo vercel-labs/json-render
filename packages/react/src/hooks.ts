@@ -875,9 +875,11 @@ export function useChatUI({
         const resolvedError =
           err instanceof Error ? err : new Error(String(err));
         setError(resolvedError);
-        // Remove empty assistant message on error
+        // Remove the assistant message on error if nothing was streamed
         setMessages((prev) =>
-          prev.filter((m) => m.id !== assistantId || m.text.length > 0),
+          prev.filter(
+            (m) => m.id !== assistantId || m.text.length > 0 || m.spec !== null,
+          ),
         );
         onErrorRef.current?.(resolvedError);
       } finally {

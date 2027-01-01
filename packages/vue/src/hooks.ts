@@ -810,9 +810,9 @@ export function useChatUI({
       }
       const resolvedError = err instanceof Error ? err : new Error(String(err));
       error.value = resolvedError;
-      // Remove empty assistant message on error
+      // Remove the assistant message on error if nothing was streamed
       messages.value = messages.value.filter(
-        (m) => m.id !== assistantId || m.text.length > 0,
+        (m) => m.id !== assistantId || m.text.length > 0 || m.spec !== null,
       );
       onErrorRef.value?.(resolvedError);
     } finally {
